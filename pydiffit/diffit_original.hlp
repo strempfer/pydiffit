@@ -1,0 +1,869 @@
+                          DIFFIT HELP FILE
+
+ 20.8.90                             Thomas Brueckel  ILL19/207 tel:7066
+                                     Mary   Vrtis     ILL19/212 tel:7090
+
+  15.3.96                  HASYLAB-VERSION
+			gelinkt mit xSPECTRA
+				     
+                                      Thomas Brueckel  25b/208 tel: 2603
+
+
+   Program Description:
+
+  A single peak fitting and display program (fitting up to 10 peaks 
+  simultaneously) used with diffraction data. In addition, several types
+  of data manipulation can be performed.
+
+  For the HASYLAB-version, DIFFIT is linked to xSPECTRA (Thorsten Kracht).
+  Before you run DIFFIT on any machine, you have to define some logicals,
+  the terminal-type etc. This can be done by executing a command-file
+  with the VMS-command 
+
+    on the alpha machines:
+  - on HASYLB -:  $ @user_disk:[BRUECKEL.HD_EXE]diffit_setup.com
+  - on VXDESY -:  $ @disk$hsy:[BRUECKEL.HD_EXE]diffit_setup.com
+    on the instrument micro-VAXes:
+  - on ROEWI  -:  $ @user_disk:[W1USER.HD_EXE]diffit_setup.com
+  - on BW5    -:  $ @user_disk:[XERXES.HD_EXE]diffit_setup.com
+
+  It is recommended to put this command-line into your LOGIN.COM-file.
+
+  You should run the program on a X-terminal or similar (MAC,..) to take 
+  advantage of all the options, however star plots of the (fit) data can
+  also be obtained from non-graphics terminals.
+
+  Unlike the standard question and answer data analysis programs, DIFFIT is 
+  designed to be flexible and versatile.  Commands may be issued in any given 
+  order with only a few exceptions.  Therefore, DIFFIT will ask a question 
+  only if it does not have sufficient information for executing a command.  
+  If you are a completely new beginner, it would be advisable to follow the 
+  example below to get started and then read through the attached list of all 
+  possible commands for more difficult data fitting.
+
+  To run the DIFFIT program, first declare the logicals as explained above 
+  and then type
+
+  $ DIFFIT       
+  
+  The programm responds with the prompt "FIT>" and waits for
+  program will then respond with the prompt " FIT> " and now you can give 
+  your commands.  These should follow the prompt directly (without spaces) 
+  and consist of two capital letters, e.g., typing
+
+  FIT>HE        			! HELP
+
+  gives an abbreviated list of the most common commands.  To get a full
+  but not detailed listing of all available DIFFIT commands, type
+
+  FIT>HE FULL                           ! HELP FULL
+
+  The program also provides a longer, interactive help option for every 
+  command.  For example to get complete and detailed information about the 
+  command "GD", type
+
+  FIT>HE GD     			! HELP GET DATA
+ 
+  Commands are in general followed by alphanumerical parameter-values.  One
+  space must separates the first two characters specifying the command and
+  the following parameter-value. The input for the parameter-values is free 
+  format.  For example, the command:
+
+  FIT>GD GDSN_777.FIO       	      	! GET DATA from file GDSN_777.FIO
+
+  will instruct the program to read in the data from the SPECTRA FIO-
+  file GDSN_777.FIO. If you don't specify a parameter-value, the program will
+  either prompt you for a value or print out the program's current value.
+  Every time you issue a command with a new parameter-value, the old value
+  is overwritten.  Hence, to correct an input error, just repeat the same
+  command with the correct parameter-value.
+
+  The following example demonstrates the input commands sequence for a simple 
+  case where data from GDSN_777.FIO is to be read in and fit with gaussian
+  peak shapes.
+
+  $DIFFIT			 ! Run the program
+
+  ******   DIFFIT VERSION 8/90 BRUECKEL, VRTIS   ******
+
+  FIT>GD GDSN_777.FIO            ! Read in the data
+  FIT>ES 			 ! Read in the default fit parameters and
+                                 ! ESTIMATES the number of peaks and the
+                                 ! parameter-values for each peak
+  FIT>LS			 ! Perform a LEAST SQUARES fit to the data
+  FIT>PL			 ! PLOT the data and the fit on the screen
+  FIT>LR SS			 ! Write a short summary of fit results 
+                                 ! to the screen
+  ...
+
+  NOTE:  The program has originally been develloped for ILL neutron data.
+         Some options only make sense for these data, but are still
+         available in the HASYLAB version.
+
+  For automatic fitting of a large number of data sets, a program
+  AUTO_FIT exists, which will create a command-file to run DIFFIT
+  in automatic mode. The program is simple to handle (for details and
+  an example see the DIFFIT manual).  After having the logicals declared
+  by executing DIFFIT_SETUP.COM (see above), you can run AUTO_FIT by
+  simply typing    "$ AUTO_FIT"  .  To display the fit-results you can
+  use the program FITRES which is started by typing    "$ FITRES"  .
+
+********************************************************************************
+ 
+  LIST OF DIFFIT-COMMANDS:
+
+ AF [FILE]      : Defines auto-fit command-file to be executed.
+                  Looks if default command-file "auto_fit.com" is present.
+                  The command-file can be generated with the program AUTO_FIT.
+ AF ON          : Executes sequence of commands given in command-file FILE.
+ AF OFF         : Turns off auto-fit mode. This is done automatically 
+                  after end of command-file.
+
+ AX [IAXES]     : Redefines the type of PLOT-AXES:
+                  IAXES=0 : X LIN, Y LIN
+                  IAXES=1 : X LIN, Y LOG
+                  IAXES=2 : X LOG, Y LIN
+                  IAXES=3 : X LOG, Y LOG
+                    **** NOTE : avoid zero or negative values/scales
+                                with logrithmic axes !
+ AX [AXTEXT]    : For those who forget what 0-3 mean, this will 
+                  redefine the type of plot-axes using a character string.
+                  AXTEXT can be one of the following:
+                  LIN-LIN, LIN-LOG, LOG-LIN, LOG-LOG
+                  (identical to IAXES= 0, 1, 2, 3)
+ AX             : Gives the type of plot-AXES in use: linear or logarithmic.
+
+ BO A           : APPLY a BOSE factor correction to the theory curve for data
+                  from an energy scan. Also allows an intensity correction
+                  that takes into account the normalization of the resolution
+                  ellipsoid according to
+                  B. Dorner, Acta Cryst A28 (1972),319  
+                  for constant KI or constant KF scans.  In case of the latter 
+                  this is generally not meaningful when counting on monitor.
+                    **** NOTE : The correction is applied to the fitted curves
+                                only and not to the background.  Therefore
+                                this option should be chosen in preference to
+                                "BO D" if the background is mainly due to 
+                                scattering NOT from the sample.
+ BO AL          : Similar to "BO A", but also LISTS the correction factor for
+                  each data point on the screen.  The listing can be aborted
+                  by a "CTRL/C".
+ BO R           : RESETs the values for the correction of energy scans to
+                  unity, i.e. a bose correction is not applied to the
+                  theory. 
+                    **** NOTE : Applies only for option "A", i.e. if the
+                                corrections have been applied to the data,
+                                a reset is only possible by re-entering the
+                                data using the "GD =" command.
+ BO D           : Applies the above corrections directly to the DATA (as 
+                  opposed to applying the correction to the fitting curve).
+                  This is recommended if the background is due to scattering
+                  from the sample.
+ BO DL          : Similar to "BO D", but also LISTS of the correction factors.
+                  The listing can be aborted by a "CRTL/C".
+ BO             : Asks for the desired "BOSE" options above.
+                    **** NOTE : Each time new data is read in, the correction
+                                factors are reset to unity! 
+
+
+ CTRL/C         :  ----- NOT YET OPERATIONAL FOR HASYLAB VERSION ! -----
+                  For the PLOT, FIT and OUTPUT, this command stops only the
+                  current action (i.e. printout) and goes to the next.  For
+                  example, if you see that the fit is nonsense or you don't
+                  want all the parameter listing on the side of the plot, you
+                  can come back to the main level immediately by "CTRL/C". 
+ CTRL/Y         : Interrupt. DIFFIT is stopped brutally.
+ CTRL/Z         : Exits the current QUESTION/ANSWER sequence, without changing
+                  previous values.  For example, if you have somehow gotten
+                  into a data manipulation question and answer session without
+                  really wanting to be there, answering "CTRL/Z" to any 
+                  question will exit that session without carrying out any 
+                  actual data manipulation.  Executed from the " FIT> " prompt, 
+                  you exit the DIFFIT program.
+
+ CP [N]         : CHANGES the value of the fit PARAMETER numbered "N". 
+                  Will also allow the fixing or freeing of that variable 
+                  for fitting.
+ CP             : Asks for the parameter number to change.
+
+   CY [ICYCLE]    : Defines the reactor CYCLE number under which the program 
+                  will search for your data.  For convenience,
+                  ICYCLE=0  => current cycle
+                  ICYCLE=-1 => previous cycle
+                    **** NOTE : If the reactor cycle number is NOT the current
+                                one, a backup of the those numors you wish to
+                                look at must be made prior to using DIFFIT.
+                                This is generally done with SPECTRA.
+   CY             : Gives the reactor cycle number in current use. 
+
+ DE [C/L/W]     : Allows listing and changing of a few initial DEFAULT 
+                  values for starting a DIFFIT session.  A first time user 
+                  reads preset values from a general startup file called
+                  "[-]DIFFIT_DEFAULT.PAR".  With experience, you can create 
+                  your own startup file "DIFFIT_MYDEFAULT.PAR", which will be
+                  stored in your subdirectory and automatically used each time 
+                  you run DIFFIT from your area.
+                  The following default parameters are accessible:
+                  * INSTRUMENT NAME  (normally changed by command "IN")
+                  * CYCLE NUMBER     (command "CY")
+                  * MONITOR VALUE to which all intensities are relatively
+                    scaled when using the "LR" option.
+                      ****  NOTE : This value is NOT accessible by any 
+                                   other command!
+                  * RESOLUTION HALF WIDTH    (command "HW")              
+                  * DETECTOR DEADTIME in musec [1.e-6 sec]
+                      ****  NOTE : This value is NOT accessible by any 
+                                   other command!
+                  * OUTPUT DEFAULT: In general results of a fit are only 
+                    printed out after the command "LR".  However, you can 
+                    force a printed output after every fit by changing any of
+                    the three output specifiers found in this default 
+                    file to "1".  These specifiers describe the following:
+                      If the FIRST parameter is "1", the results of each 
+                      fitting will immediately be printed in the OUTPUT FILE  
+                      (command "LR FS"), whereas a "2" will default the output
+                      to the SCREEN (command "LR SS").
+                      If the SECOND parameter is "1",the results will 
+                      immediately go into the RESULT FILE (command "LR RE"). 
+                      If the THIRD is "1", a listing will go immediately into 
+                      the COLL5N FILE (command "LR C5").
+                    As the results of a fit are not always meaningful, some
+                    thought should be given before changing these.
+                  * PLOT SYMBOL and CHARACTER SET (command "SY")
+                  * LEAST SQUARES INPUT-PARAMETERS: these are for LS OUTPUT, 
+                    URF (dynam. underrelaxation factor), NUMBER OF CYCLES 
+                    and LEAST SQUARES/or MAXIMUM LIKELIHOOD refinement.
+ DE C           : CHANGES only the current sessions default values for some
+                  general DIFFIT parameters.
+ DE L           : LISTS the current default values of these parameters.
+ DE W           : WRITES your private startup file as explained above.  The 
+                  file "DIFFIT_MYDEFAULT.PAR" will contain your choosen values
+                  for the default parameters to be used for all your subsequent
+                  DIFFIT sessions called from that zone.
+ DE             : Asks for the desired option "C","L" or "W" for
+                  (C)hange, (L)ist or (W)rite default values.
+
+ DF [ /D/W/R]   : Used to define the structure of the SPECTRA ".FIO" (Free
+                  Input-Output format).  Parameter and data format are
+                  different for each beamline, so they have to be declared
+                  in DIFFIT.  For future use, the .FIO-file format can be
+                  written to disk (File "DIFFIT_FIODEF.PAR" in your current
+                  working area) and read back again in future sessions.
+ DF             : Lists the current .FIO format defaults on screen.
+ DF D           : Used to define a new .FIO file format.
+ DF W           : Writes the current .FIO format to the disk.
+ DF R           : Reads the .FIO file format from disk.
+
+ ES [NR]        : Automatically ESTIMATES parameter-values for the number of
+                  peaks (NR) lying within the selected data range.
+                  NR > 0 : If NR>1, the program will require the peak positions.
+                  NR < 0 : Defines only the total number of gaussians in the 
+                           X-interval.  The current values of the fit parameters
+                           are kept as starting parameters for the next fit.
+                  NR = 0 : The program itself tries to determine the number 
+                           of peaks and their positions.  For good quality 
+                           and well resolved peaks, this estimation should be 
+                           sufficient to find the starting parameters for the
+                           fit.  In difficult cases, you should define the peak
+                           positions using the cursor mode option "MP".  These
+                           marked positions are then used as starting parameters
+                           in this estimation subroutine.
+                  ** HINT: Automatic peak estimation is not always correct 
+                  and should be checked in difficult cases.  The subroutine 
+                  assumes that the HWHM of all peaks are equal, therefore, 
+                  it will not work for several peaks having the same position 
+                  (i.e. a gaussian bragg peak on top of lorentzian diffuse 
+                  scattering).  In these difficult cases, you should first try 
+                  to estimate the most obvious and easiest peaks with this sub-
+                  routine, then specify the actual number of peaks by using a 
+                  negative value for "NR" and finally change the parameters for
+                  the more difficult peaks to your own estimations using the
+                  "CP" command.
+ ES             : Same as "ES 0".
+
+ EX             : EXITS the DIFFIT program.  (see also "CTRL/Z")
+
+ FE [Exten.]    : Used to define a default file exension consisting of
+                  a period and three characters, e.g. ".FIO".  This is
+                  very usefull in connection with the command FN, which
+                  defines the default alpha-part of a file name.  For 
+                  example, if you give the two DIFFIT commands
+                  "FIT>FN GDSN_" and "FIT>FE .FIO", than all files of the
+                  form GDSN_###.FIO can be adressed by just giving the
+                  number ### for the "GD" command, instead of the full
+                  filename.  In our example  "GD GDSN_777.FIO" is than
+                  equivalent to "GD 777".  If you want to read the next file
+                  in a sequence, it is sufficient to give "GD +", which in
+                  our example is equivalent to "GD 778" or "GD GDSN_778.FIO".
+                  This option is most interesting if you want to use
+                  the "AUTO_FIT" programm.
+ FE             : Writes the current default file extension to the screen.
+
+ FF L           : LISTS the elements for which FORM FACTORS are tabulated in a
+                  permanent DIFFIT file.  The form factors are either given in 
+                  a functional form (see "P.J.Brown; new edition of the Inter-
+                  national Tables of Crystallogr.") or in form of a table (see
+                  for example "Watson, Freeman; Acta Cryst 14(1961), 27).
+ FF P           : PRINTS the form factor list for one of the elements found 
+                  in "FF L".  Each form factor list is labelled by element 
+                  and source, e.g. "FE3+ BROWN".  The program will ask for the 
+                  desired label, search for it in the file and print out the
+                  tabulated form factor values.  This serves only as a check
+                  that you have choosen the right form factor; the actual 
+                  form factor correction will NOT be applied.
+ FF D           : With this command you can DEFINE a new form factor, which
+                  was not yet contained in the file.  Again you have the
+                  possibility to specify a function or a table.  The form
+                  factor you define will be included in the file, but NOT
+                  applied immediately.  If you want to apply this correction,
+                  follow "FF D" with the command "FF A".
+ FF A           : APPLIES a form factor correction to the fit function.
+                  Again you have to specify the elemental label/symbol 
+                  corresponding to the form factor you want to use.
+                  **** NOTE : This correction is not applied to the DATA, 
+                              but instead to the FIT FUNCTION!  Also note that 
+                              the form factor correction will not always be 
+                              possible, depending on the type of scan taken.
+ FF AL          : APPLIES the form factor correction and prints out a LIST of
+                  the calculated form factors for all data points.  The listing
+                  can be aborted by a "CTRL/C".
+ FF R           : RESETS the form factor correction to unity, i.e. NO form 
+                  factor correction will be applied.   
+ FF             : Asks for one of the above options.
+                    **** NOTE : Each time new data is read in, the form factor
+                                correction is reset to unity.
+ 
+ FL             : ----- NOT YET OPERATIONAL FOR HASYLAB VERSION ! -----
+                  Searches for the FIRST and LAST numors stored on disk for the 
+                  current instrument and reactor cycle number.  These can be
+                  specified with commands "IN" and "CY" respectively.
+
+ FN [A-name]    : Defines the default alpha - part of the filename, see
+                  HELP for the command "FE".
+ FN             : Displays current default alpha part of the filename
+                  on the screen.
+
+ GD             : GET DATA. The programm will ask you to input either
+                  a NUMOR or a FILENAME from which the data is to be read
+                  in. It tries to read the data (as specified below) and
+                  then offer you various possibilities to manipulate the
+                  data. Data manipulation can only be done in the sequence 
+                  given below.  Manipulation can mean:
+                  * "AS" to ADD/SUBTRACT data of the same type.
+                         For this option, the data must have the same number 
+                         of points in each, have the same starting values and 
+                         be of the same scan type.  If you add files, the 
+                         monitors will also be added, while they will all be 
+                         normalized to the first monitor for a subtraction.
+                  * "AP" to APPEND data. 
+                         With "AP" you can create a complete spectrum out of 
+                         several uncomplete scans.  This is useful if, for 
+                         example, you have measured a peak and later decided 
+                         that you need further additional background points. 
+                         The program does not check whether or not the data 
+                         are of the same scan type etc., so be careful. 
+                  * "MU" to MULTIPLY the data by a constant. 
+                         This could be useful when overlaying plots to 
+                         compare data taken with different monitors.
+                  * "WS" to change the WEIGHTING SCHEME. 
+                         When new data is read in, the weighting scheme will 
+                         always be reset to A/(SIGMA**2+B) with A=1 and B=10.
+                         While in all subsequent calculations a gaussian
+                         statistic is assumed for the calculation of the
+                         standard deviations, the above weighting scheme
+                         well represents the counting statistics for a 
+                         Poisson distribution.  In certain cases it is 
+                         desirable to relax the weighting scheme in order
+                         to include fluctuations of the data points due
+                         to systematic errors.  It is then advantagous for 
+                         the weighting scheme to be redefined by specifying
+                         new values for A and B.
+                  * "XA" to redefine the data X-AXES. 
+                         You can specify a new ZERO-POINT and a MULTIPLICATION 
+                         FACTOR for the values along the X-axis (which will
+                         be applied after the zero-shift naturally!).  For
+                         Q-scans along main symmetry directions this option
+                         allows the conversion of the X-axis into a "q"-axis.
+                         For powder scans it may be used to redefine the 
+                         2theta zero-point after a calibration.
+                  * "AV" to perform an AVERAGE over adjacent points.
+                         You can specify the total number of points that you
+                         want in the scan, and the program will calculate the
+                         average interval and the average count within these
+                         intervals.  It then attributes that count to a point
+                         in the center of the corresponding interval.  Naturally
+                         the first and last interval will have half a width 
+                         and its average count attributed to the extremes of 
+                         the X-range.
+                  * "TA" to TRANSFORM the AXES.  This involves a simple poket-
+                         calculator option that allows one to perform
+                         aritmethic manipulations with the arrays X, Y and a
+                         buffer Z.  E.g. a 2-theta x-axis can be transformed
+                         into a Q-axis (Q=4*PI*sin(theta)/wavel.). The poket
+                         calculator has its own HELP option. 
+                         **** NOTE: No checks are performed for division by
+                              zero, etc..
+                  *** REMEMBER: The data manipulation is strictly sequential,
+                      i.e. after "MU" you can only do "WS" and not "AS"
+                      or "AP"!  Plan ahead!  You can however at every state of
+                      the data manipulation write the intermediate results out
+                      on a DIFFIT-file (see option "WD") and then restart the
+                      data manipulation with this file.      
+ GD [NUMOR]     : Data is read from a file "ALPHA###.EXT", where ALPHA is a
+                  alpha part of a filename, ### is a number and EXT is a
+                  file-extension, for example "GDSN_777.FIO".  ALPHA and EXT
+                  can be specified with the commands "FN" and "FE"
+                  respectively.  For further explanations and examples we
+                  refer to the HELP for command "FE".
+ GD +           : If data has been previously read in from a numor, then 
+                  DIFFIT will try to read in the data from the next numor 
+                  (i.e. NUMOR+1).
+ GD -           : Similar to "GD +" but the previous numor will be read.
+ GD =           : The last numor read by "GD" will be read in again; useful to
+                  the lazy user who wants to reset data manipulation, etc.
+ GD [FILE]      : Reads in data from an ASCII-file in either of the following
+                  formats:
+                  * MODIFIED RIETVELD (written by DIFFIT command "WD"),
+                  * POWDER SUM-file (written by programm "POWDER"),     
+                  * DIFFIT-format (written by DIFFIT command "WD", or by
+                     the user himself using DIFFIT-format - see "HE WD"),
+                  * D20L-format (written by programm "D20REG").
+                  * FIO-format (written by programm "SPECTRA").  The format
+                     of the .FIO files can be defined with the "DF" command.
+                  If the extension of the filename is".PRE",".SUM",".FIT",
+                  ".CA1" or ".FIO", the program will assume that the input 
+                  file has the RIETVELD, POWDER, DIFFIT, D20REG or FIO
+                  -format respectively. Otherwise the programm will ask for 
+                  the file type. 
+
+ GP [FILE]      : GETS FIT PARAMETERS from a specified file.
+                  **** NOTE : The curve types (see "TC" command) are ALWAYS 
+                              RESET to a gaussian default when new fit 
+                              parameters are read in from any file.
+ GP             : Gets fit parameters from a default file (containing enough
+                  parameters for background + 10 guassians).
+
+ HE             : Gives a SHORT list of typical commands needed to get started.
+ HE FULL        : Gives a FULL listing of all possible DIFFIT commands, but
+                  without their full description.
+ HE ...         : Gives complete information about the specific command "...".
+
+ HW [HWHM]      : Defines the current value of the resolution determined
+                  HALF WIDTH half maximum (HWHM), which is used for the
+                  convoluted lorentzian line shape (see "TC LC") or in 
+                  the case of the harmonic oscillator ("TC HO").
+ HW [HWHM,PUF1,...,PUF10] : Defines the HWHM as above and in addition ten
+                  values for additional parameters eventually needed in the
+                  USER_FUNCTION subroutine (see command "TC UF").  Note,
+                  that always 10 parameter values have to be given in addition
+                  to HWHM, even if you need only less (fill the rest with 0's). 
+ HW             : Gives the current value for HWHM. 
+                  **** NOTE : Whenever you specify a curve of type "LC", you 
+                              should verify this value.  It is assumed to be 
+                              the width of a resolution limited gaussian for 
+                              a scan of the same type as when the data were 
+                              collected.
+
+ LC [N]         : Defines LINEAR CONSTRAINTS for the parameter numbered "N".
+                  If a constraint for the "N"th parameter was previously 
+                  defined, it will be first canceled and then set free for
+                  normal refinement.  If you then wish to fix the parameter, 
+                  follow the "LC [N]" command with the "CP [N]" command.
+                  **** NOTE : Linear constraints are in the form:
+                              P(N) = A0 + A1*P(1) + A2*P(2) + ...
+                              and are defined by giving the number of the 
+                              "I"th parameter, P(I), and its corresponding 
+                              constraining value, "AI" (where AI.NE.0).  
+                              I=0 refers to a constant additive value, A0.
+ LC CAN         : A simple way to cancel ALL linear constraints.
+ LC             : Lists the parameter numbers, I, on the screen for which 
+                  linear constraints have been defined.
+
+ LI [NRA,NRE]   : ----- NOT YET OPERATIONAL FOR HASYLAB VERSION ! ------
+                  LISTS the most important information about the scans in the
+                  numor range NRA to NRE for the current instrument and cycle
+                  number.  All CHANGES in the general instrument parameters 
+                  (setup, wavelength, commentary,...) are printed.  In addition,
+                  two lines per scan are printed containing:
+                  LINE 1: numor, scan-type, number of points in scan,
+                          preset on (M)onitor or (T)ime, the central values
+                          for the 2theta, omega, chi, phi and psi angles.
+                  LINE 2: * for Q-scans:
+                            Hmin, Kmin, Lmin, energy, Hmax, Kmax, Lmax,
+                            delta energy, sample temperature and set point.
+                          * for inelastic scans:
+                            central values of H,K,L, energy [THz], the steps
+                            in these variables and the temperatures as above.
+                          * for MES or angle scans:
+                            H, K, L, energy, starting value and step size for 
+                            the scan, coupling factor in  theta-x-omega scans,
+                            and temperatures.
+                  The listing can be aborted by "CTRL/C".
+
+ LR [WHAT]      : LISTS all important RESULTS for the latest least-squares fit 
+                  (see the "LS" command).  All listings can be aborted by using
+                  the "CTRL/C" command.  Possibilities for "WHAT" are:
+                  "SS" : SCREEN-SHORT listing
+                  "SL" : SCREEN-LONG listing ( ="SS" plus data table)
+                  "FS" : FILE-SHORT listing to the OUTPUT file
+                         **** NOTE : this is the default for "WHAT"
+                  "FL" : FILE-LONG listing ( ="FS" plus data table)
+                  "RE" : Compact listing written to a separate RESULT file
+                         Later, this RESULT file can be read by the program 
+                         "FITRES", which can plot the fit results as a 
+                         function of angle, temperature, etc.
+                  "C5" : Listing of results written in the COLL5N format.
+                         Not yet functional.
+                  ** HINT: If you want any of these listings, it is best
+                  to issue the "LR" command directly after "LS" command, 
+                  as the program doesn't check whether you have changed 
+                  any parameters in the meantime.
+ LR             : The same as "LR FS".  
+
+ LS [URF,LL,N,OUT] : Performs a LEAST SQUARES fit.
+                     Parameters are optional (default: 1.0,0,50,-1), e.g.
+                     the command "LS 3.0" is equivalent to "LS 3.0,0,50,-1". 
+                     The parameters are:
+                  URF    : UNDER RELAXATION FACTOR.  Defines the stepwidth for 
+                           the fit.  Normally, there is no need for this to be 
+                           changed by the user.  For special cases -> URF > 1.0
+                  LL=0   : Refinement uses a standard least-square method.
+                  LL=1   : Refinement uses a maximum liklehood method.
+                           **** NOTE : The latter is recommended for 
+                                       statistically bad data.  It assumes 
+                                       Poisson statistics for the data points 
+                                       and therefore ONLY can be used if NO 
+                                       spectral subtraction has been performed. 
+                                       The program does not check for this!  
+                                       You will just get crap instead of good 
+                                       results!
+                  N      : Maximum number of cycles.
+                  OUT=-1 : Nothing is written to the OUTPUT file.
+                  OUT= 0 : Correl. matrix, R-values, final results written.
+                  OUT= 1 : All of the above plus intermediate results written.
+                  OUT= 2 : All of the above plus data table.
+                  ** HINT : Before doing "LS" the FIRST time, you should have 
+                  done "GD ... ", "GP ... " (optional), "XR ... " (optional) 
+                  and "ES ... "(if the number of peaks in the fit range is 
+                  different than the number of peaks in the input parameter 
+                  file).  Any time thereafter,"LS" can be used immediately 
+                  after "GD ..." in the case of two similar scans.  The fit
+                  can be aborted by a "CTRL/C".
+
+ NX [TEXT]      : Redefines the label for the plot's X-axis.
+ NX             : Gives the current label for the plot's X-axis.  Each time 
+                  new data is read in, a new default label is given.  
+                  Similar to the "NY" command.
+
+ NY [TEXT]      : Redefines the label for the plot's Y-axis.
+ NY             : Gives the current label for the plot's Y-axis.  Each time 
+                  new data is read in, a new default label is given.  
+                  Similar to the "NX" command.
+
+ OF [FILE]      : Defines a name for the OUTPUT FILE.  default:FOR016.DAT
+                  This file records all important actions performed during 
+                  a DIFFIT session.  You can write the latest fit results to
+                  this file using the"LR FS" or "LR FL" commands or make the
+                  program do that automatically (after EVERY fit) by changing
+                  the general default parameters. See the "DE" command.
+ OF TTY:        : Outputs immediately to the screen.
+ OF             : Gives name of the current OUTPUT file.
+
+ OR [SEQUENCE]  : Rearranges the listing sequence, or ORDER, of the curves 
+                  (peaks) used in the fitting routine.  For example:
+                  "OR 4 5 2 3 1" specifies that current curve number 4 will 
+                  be called curve number 1 after rearrangement, curve number 5 
+                  will be 2, curve number 2 will become 3, etc.  This is 
+                  especially useful when you want to psuedo-delete curves 
+                  using the "ES" command.  For example, say you have fitted 5
+                  curves to your data but now you realise that there are really
+                  only 4, they being curve numbers 1, 3, 4, and 5.  You would
+                  first reorder them using the command "OR 1 3 4 5 2" and then
+                  estimate only four curves using the command "ES -4" which 
+                  will keep their current parameter-values.
+ OR             : Program will ask for a curve sequence.
+
+ PL             : PLOT on graphic terminal.  In general, an X-terminal
+                  is assumed.  You should give the VMS-command 
+                  "$ DEF XPS_TERM 4", if you are using a TEKTRONIKS-
+                  compatible terminal.  See "PL STAR" (below) for non-graphic
+                  screens.  If the fit parameters have been initialized  
+                  then the theory curve is drawn also.  The program will
+                  ask if you want the cursor mode. 
+                  Commands given in the cursor mode consist of two sequential,
+                  capital characters followed by a carriage return.  
+                  The cursor mode has its own help options :
+                   "SC" - Writes the cursor co-ordinates to the SCREEN.
+                   "FI" - Writes the cursor co-ordinates to the FILE " XY.DAT ".
+                   "MP" - MEMORIZES PEAK positions for peak estimation ("ES").
+                   "RE" - Pseudo-REMOVES points from the data. 
+                   "YD,YU,XL,XR" - (Y DOWN, Y UP, X LEFT, X RIGHT) Defines new 
+                    plotting scales and X-range.  These last two can be reset
+                    with the command "XR RES".
+                   "EX" - EXITS cursor mode.
+ PL DAT         : As above but only plots the DATA points.  If no parameter 
+                  file has been read in (i.e. no "GD" or "ES" commands given), 
+                  this is equivalent to "PL".
+ PL ALL         : In the case where the theory curve consists of several
+                  components (i.e. gaussian on top of lorentian), you can
+                  display the individual component curves in addition to the 
+                  composite theory curve.
+ PL CD          : This option is used to overlay data on a given plot.
+                  A current plot will always remain open, until you give a 
+                  new "PL" command.  Therefore, with the "PL CD" command, 
+                  you can overlay data from a second scan for comparision.
+ PL CT          : Similar to "PL CD".  Allows you to redraw a new
+                  theory curve for the same data after a change in the fit 
+                  parameters.   
+ PL LAS         : Creates a PLOT file for the LASER printer. Here:  a 
+                  postscript-file. These files can be printed out after 
+                  the termination of the session. Note that always all
+                  active SPECTRA queue elements are plotted, i.e. you
+                  obtain a file-version of your last PL .. -display.
+ PL STAR        : Simple "STAR" plot for non-graphic terminal (e.g. VT100 or
+                  LINEPRINTER); 80 columns wide.
+
+ RE [FILE]      : Defines a file name in which the compacted fit RESULTS are
+                  written by the "LR RE" command.  Later the program "FITRES"
+                  can read the values from this RESULT file and plot the 
+                  results for each fit as a function of angle, temperature,
+                  or any other variable of the scans.
+                  **** NOTE : the RESULT file should not be confused with the 
+                              OUTPUT file used with the commands "OF ...", 
+                              "LR FS" and "LR FL"!
+ RE             : Gives the current RESULT file name.  default: FOR021.DAT
+
+ SC [XMI,XMA,YMI,YMA] : Requests input for new X and Y plot SCALES.
+                  These values will be used the next time a new plot is
+                  requested (either on the PERICOM or on the LASER printer),
+                  provided no new data set is read in or fitting region (see 
+                  command "XR") defined in the meantime.  Generally, rescaling 
+                  occurs whenever new data is read in, except if you have
+                  fixed the scales with the "SC FIX" command.
+                  Instead of giving numerical values for the x and y plot
+                  limits, you can also use the symbols "=" and "C" for any
+                  required value.  These tell the program to keep the value from
+                  a previous "SC" command ("=") or to calculate the 
+                  corresponding value ("C"), respectively.  Thus the command
+                  "SC = = 0 C" will set the scales such that the full fitting
+                  X-range (see command "XR") is displayed, and the y-scale
+                  will go from zero to little above the maximum y-value found.
+                  If less than four values are given, the remaining ones will
+                  be calculated per default, i.e. the command in the above
+                  example is equivalent to "SC = = 0".
+                    **** NOTE : This option does not exclude data points from 
+                                the fitting range; ONLY from the plotting range!
+ SC CAL         : Automatically CALCULATES the appropriate scales for the plot.
+ SC FIX         : FIXES the scales to the current settings given with the
+                  latest "SC" command.  All plots performed after this command
+                  will be drawn with the same scale until a new "SC" command
+                  (even just for inspection) is given.
+ SC             : Gives the current X and Y plot scales.
+                    **** NOTE : If no scales are defined, they are automatically
+                                calculated and set when calling for a plot.
+
+ SP             : Switch to SPECTRA from within DIFFIT.  You can now use the
+                  full capabilities of SPECTRA (Thorsten Kracht, DESY Technische
+                  Notiz HASYLAB 94-01).  Note however that data cannot be
+                  transfered back from SPECTRA to DIFFIT, while DIFFIT can
+                  produce GRA GQE's via the PL command.
+
+ SU [WHAT]      : Performs a simple SUMMATION over the measured data points 
+                  to determine an integrated peak intensity.  A two lettered 
+                  "WHAT" specifies the output device (S=SCREEN, F=OUTPUT file, 
+                  RE=RESULT file) and the amount of the output (S=SHORT and
+                  L=LONG) and thus can take on the values SS, SL, FS (the de-
+                  fault), FL or RE. The program asks for the input parameters.
+                  You have two possibilities:
+                  1) You can enter four real values UL, PL, PR and UR. 
+                     The background on the LEFT is calculated as the average
+                     count in the interval [UL,PL].  The RIGHT background is
+                     determined analogously in the interval [PR,UR]. Finally,
+                     the PEAK intensity is calculated under the assumption
+                     of a linear background via a numerical integration over
+                     the interval [PL,PR].
+                  2) You can enter two integer values NLEFT and NRIGHT,
+                     specifying the number of points in the left and right
+                     background. The program then takes the current limits
+                     of the fitting X-range (see command "XR") as left and right
+                     background limits (UL and UR).  Starting from UL,
+                     NLEFT data points will be attributed to the left
+                     background and analogously NRIGHT points for the 
+                     right background.  
+ SU             : Equivalent to "SU FS".
+
+ SY [NR1]       : Redefines the value for PLOT SYMBOL.
+ SY [NR1,NR2]   : Redefines the values for PLOT SYMBOL (NR1) and CHARACTER SET 
+                  (NR2). In principal, NR1 can take on many values, and in
+                  general, NR1> 0 gives data points with no error bars while
+                  NR1= or < 0 gives no error bars.  However the most useful  
+                  and recommended values for the PLOT SYMBOL are:
+                      NR1=    0 : circles for data points
+                                  a line for theory curves
+                      NR1= -100 : only lines, no errorbars
+                      NR1=    4 : circles and error-
+                                  bars for data-points,
+                                  a line for theory-curves
+                  Some of the other possible plot symbols are:
+                      1 => +, 2 => X,  3 => ., 4 => o, 5 => square, 
+                      6 => triangle, 7 => star, 8,...,11 => try it and see!
+                      100 => solid line       200 => dotted line,
+                      300 => dot-dashed-line  400 => short-dash-line,
+                      500 => long-dash-line
+                  The recommended value for the CHARACTER SET is NR2= 4 as 
+                  the plotting goes fastest with this value for the type of 
+                  characters to be used when writing text, axis labels, etc.
+ SY             : Shows current values for plot symbol and character set.
+
+ TC [N,TYP]     : Defines the "N"th TYPE of CURVE.  For example, the command
+                  "TC 3,LO" specifies that the curve number 3 will be a 
+                  lorentzian.  Possiblities for TYP are:
+                  GA : GAUSSIAN   **** NOTE : This is the default.  
+                  GI : GAUSSIAN for INELASTIC scans: In contrast to  
+                       "GA","LO","LC", the bose-correction (if requested
+                       by the command "BO A") will not be applied at every
+                       data point, but only for the peak height.
+                  LO : LORENTZIAN
+                  LC : LORENTIAN CONVOLUTED with the resolution function
+                       (see command "HW").
+                  SL : LORENTZIAN SQUARED; not normalized!
+                  HO : damped HARMONIC OSCILLATOR (for inelastic data).
+                       The automatic estimation does not work for this
+                       curve type.  Here, the peak HWHM parameter found in the
+                       parameter listing corresponds to the damping factor.  
+                       It is not normalized!
+                  PO : POWER-LAW function.
+                       The automatic estimation does not work for this
+                       curve type either!  The peak HWHM parameter found in the
+                       parameter listing corresponds to the exponent.
+                  BA : BLECH-AVERBACH function.
+                       F(Q) = a*sin(Q*r)/Q*r + b*{ sin(Q*r)/(Q*r)**3 -
+                                                   cos(Q*r)/(Q*r)**2 }
+                       for the paramagnetic scattering from powder.
+                       The automatic estimation does not work for this
+                       curve type.  Here, the peak HEIGHT parameter found in the
+                       parameter listing corresponds to the parameter a, the
+                       peak HWHM parameter corresponds to b and the peak 
+                       POSITION parameter to the shell radius r.
+                       **** NOTE : the data x-values must correspond to Q ! 
+                  UF : USER-FUNCTION.
+                       The user can define his own peak shape function
+                       in a little subroutine.  An example (namely an
+                       exponential function, which is also the default for
+                       UF) is given in the file 
+                       DIFDEV:USER_FUNCTION.FOR
+                       This file contains also a complete description of how
+                       to write such a subroutine.  Additional parameters
+                       eventually needed can be accessed via the "HW" command.
+                       DIFFIT has then to be rebuilt using the command-file
+                       DIFDEV:DIFFIT.bld
+ TC [TYP1,TYP2...] : Specifies the curve types for all curves 
+                  simultaneously. E.g. "TC GA,LO,LC" sets the first curve
+                  to be gaussian, the second to be lorentzian and the third
+                  to be a convoluted lorentzian.  If there are more than
+                  three curves defined, the curve type for the others 
+                  remains unchanged.
+ TC             : Gives the current curve forms.
+                  
+ TI [TEXT]      : Redefines the plot TITLE.
+ TI             : Gives the current plot title on the screen.  Each time 
+                  new data is read in, a new default title is given.  
+
+ TO [NR]        : TEST OUTPUT. **** NOTE : !!!NOT FOR USERS!!!
+
+ TP ON          : turns on the temperature reading and averaging from a
+                  column of a fio file (additional 4th col ind DF).
+                  Equivalent to setting 'sample temperature = col' in 
+                  DF menue.
+                  Works for .fio and .spc.
+
+ TP OFF         : reading of temperature from header of file.
+                  Works for .fit and .fio.
+
+ WP [FILE]      : WRITES current fit PARAMETER values to a file specified 
+                  here by the user.  Say you want to go for a coffee.  Then
+                  restarting a DIFFIT session with these values is possible
+                  using the command "GP [FILE]".
+ WP             : Writes the current fit parameter values on the screen.
+
+ WD [FILE]      : WRITES out the current DATA to file either in a (modified) 
+                  RIETVELD format or in a special DIFFIT format.  Both can 
+                  be read back into DIFFIT later by the "GD [FILE]" command.  
+                  It is recommended that the file name include the extension
+                  ".FIT" in case of a DIFFIT file, and ".PRE" in case of
+                  a RIETVELD file format.  Thus the program recognizes the
+                  file type itself and will not ask you silly questions.
+                  **** NOTE : ONLY the data in the current fitting X-range
+                              (see "XR") are written to the file.  Data in 
+                              excluded regions or pseudo-deleted points will
+                              not be written to this file! 
+                  +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+                  The DIFFIT file has the following format:
+                  LINE 1: TEXT
+                  LINE 2: PLOT TITLE
+                  LINE 3: Depending on the available information, up to 5 real 
+                          constants in free format (the minimum necessary are 
+                          the first two values).  They are:
+                            MONITOR, TEMPERATURE, WAVELENGTH, KI or KF (for
+                            inelastic scans), MONOCHR. or ANAL. D-SPACING 
+                  LINE 4: Up to 3 integer constants in free format (minimum:
+                          the first one which can be 0) specifying:
+                             NVALUES, IFLAG_LORENTZ, IFLAG_KIKF
+                          * NVALUES gives the number of values per line per 
+                            data point. 
+                            NVALUES<3  : (e.g. this can be -100, 0, or 2) 
+                                         only X and Yobs are given. Sigma is
+                                         later calculated as SQRT(Yobs).
+                            NVALUES=3  : X, Yobs and sigma are given.
+                            NVALUES=4  : X, Yobs, sigma and Ycalc are given.
+                            NVALUES=8  : X, Yobs, sigma, Ycalc and all setting
+                                          angles; 2THETA, OMEGA, CHI, PHI.
+                          * IFLAG_LORENTZ is a flag for the lorentz correction.
+                            = -100 : lorentz correction not possible 
+                            = 1    : normal beam geometry
+                            = 4    : 4 circle geometry
+                            **** NOTE : For NVALUES<8 the lorentz correction
+                                        is NOT possible and hence, IFLAG_LORENTZ
+                                        is ignored.
+                          * IFLAG_KIKF is a flag for inelastic/elastic scans.
+                            = 0 : specifies that KI has been kept constant.
+                            = 1 : KF has been kept constant.
+                            < 0 : (e.g. -100) signifies an elastic scan.
+                  LINE 5 and following: One line per data point in free format.
+                          Depending on the parameter NVALUES, this line will
+                          contain up to 8 real values:
+                          X, YOBS, SIGMA, YCALC, 2THETA, OMEGA, CHI, PHI
+                  +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ WD             : Writes out the current working data set (i.e. within the 
+                  current X-range) on the screen.  This listing can be aborted
+                  with a "CTRL/C".
+
+ XR [X1,X2,XE1,XE2,N1,...] : Redefines the X-RANGE and, optionally, one region 
+                  to exclude "XE1,XE2" within this FITTING range.  To further
+                  exclude or remove data points, use the cursor mode option "RE"
+                  when plotting.  Alternately, you can specify the point 
+                  numbers (found with the "WD" command) to be removed as N1, N2,
+                  etc., with the "XR" command, thus removing up to 20 points!  
+                  The X-range is always reset after reading in new data and 
+                  will be determined by the full X-range of that data.
+ XR RES         : RESETs the fitting X-range to the full data range initially
+                  read in.  It cancels any excluded region and will include any
+                  pseudo-deleted points in the fitting range for the data.
+ XR             : Gives the current X-RANGE for peak fitting.
+
+ ZE HH:MM:SS [TE] : Sets an alarm time and a commentary text, "TE", that is
+                  printed out when the alarm goes off.  
+                  **** NOTE : In this case you have to strictly respect the 
+                              syntax for setting the alarm.
+ ZE HH:MM:SS    : Sets a time after which the DIFFIT program will set off
+                  an alarm.  This is useful if, for example, you do not want 
+                  to miss a seminar just because you are so fond of playing 
+                  with DIFFIT!  This option checks the time only at each new 
+                  input, i.e. the alarm clock does not work if you don't!
+                  You should avoid times later than 23:30, because DIFFIT
+                  is usually asleep then.
+ ZE             : Displays the current time (=ZEIT in german).
+
+ ^C             : See "CTRL/C"
+ ^Y             : See "CTRL/Y"
+ ^Z             : See "CTRL/Z"

@@ -1,0 +1,19 @@
+# conda environment for pydiffit (macOS and Linux)
+#   conda env create -f environment.yml
+#   conda activate pydiffit
+#   ./pydiffit.sh            (or: python -m pip install -e .  and then: pydiffit)
+name: pydiffit
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python>=3.9
+  - numpy>=1.22
+  - scipy>=1.8
+  - matplotlib-base>=3.5
+  - pyside6>=6.4           # Qt GUI
+  - lmfit>=1.2
+  - h5py>=3.6
+  - tk              # only for the old Tk interface (./pydiffit.sh --tk)
+  - pip
+  - pytest        # only for running the tests

@@ -1,0 +1,1121 @@
+"""Qt interface of pydiffit (PySide6).  The logic lives in core.py.
+
+Small adapter classes give Qt widgets the few methods the core uses
+(get/set for fields, ["values"] for combo boxes, curselection & co. for the
+scan list, insert/delete/see for the report).
+"""
+
+import os
+import sys
+
+import matplotlib
+
+matplotlib.use("QtAgg")
+import numpy as np  # noqa: E402
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: E402
+from matplotlib.backends.backend_qtagg import NavigationToolbar2QT  # noqa: E402
+from matplotlib.figure import Figure  # noqa: E402
+from matplotlib.widgets import SpanSelector  # noqa: E402
+from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+
+from . import __version__  # noqa: E402
+from .core import (  # noqa: E402
+    BG_NAMES,
+    END,
+    IS_MAC,
+    LAYOUTS,
+    METHODS,
+    QUANTITIES,
+    BatchCore,
+    Core,
+    fmt,
+    peak_of,
+    set_backend,
+)
+from .models import PEAK_TYPES  # noqa: E402
+
+W = QtWidgets
+
+
+# ====================================================================== adapters
+class LineVar:
+    """QLineEdit / QSpinBox as a Tk-like variable."""
+
+    def __init__(self, widget):
+        self.w = widget
+
+    def get(self):
+        return self.w.text() if isinstance(self.w, W.QLineEdit) else str(self.w.value())
+
+    def set(self, v):
+        if isinstance(self.w, W.QLineEdit):
+            self.w.setText(str(v))
+        else:
+            try:
+                self.w.setValue(int(float(v)))
+            except ValueError:
+                pass
+
+
+class CheckVar:
+    """QCheckBox or checkable QAction as a Tk BooleanVar."""
+
+    def __init__(self, widget):
+        self.w = widget
+
+    def get(self):
+        return self.w.isChecked()
+
+    def set(self, v):
+        self.w.setChecked(bool(v))
+
+
+class ChoiceVar:
+    """Group of radio buttons {value: button} as a Tk StringVar."""
+
+    def __init__(self, buttons):
+        self.buttons = buttons
+
+    def get(self):
+        return next((v for v, b in self.buttons.items() if b.isChecked()), "")
+
+    def set(self, v):
+        if v in self.buttons:
+            self.buttons[v].setChecked(True)
+
+
+class Combo:
+    """QComboBox with get/set and c["values"] like a ttk.Combobox."""
+
+    def __init__(self, widget):
+        self.w = widget
+
+    def get(self):
+        return self.w.currentText()
+
+    def set(self, v):
+        i = self.w.findText(str(v))
+        if i < 0:
+            self.w.addItem(str(v))
+            i = self.w.count() - 1
+        self.w.blockSignals(True)
+        self.w.setCurrentIndex(i)
+        self.w.blockSignals(False)
+
+    def __getitem__(self, key):
+        return [self.w.itemText(i) for i in range(self.w.count())]
+
+    def __setitem__(self, key, values):
+        cur = self.w.currentText()
+        self.w.blockSignals(True)
+        self.w.clear()
+        self.w.addItems([str(v) for v in values])
+        i = self.w.findText(cur)
+        if i >= 0:
+            self.w.setCurrentIndex(i)
+        self.w.blockSignals(False)
+
+
+class ListAdapter:
+    """QListWidget with the tk.Listbox calls used by the core.  Programmatic
+    selection changes do not emit signals (as in Tk)."""
+
+    def __init__(self, widget):
+        self.w = widget
+
+    def _idx(self, i):
+        return self.w.count() - 1 if i == END else int(i)
+
+    def curselection(self):
+        return tuple(sorted(self.w.row(it) for it in self.w.selectedItems()))
+
+    def selection_clear(self, first=0, last=None):
+        self.w.blockSignals(True)
+        self.w.clearSelection()
+        self.w.blockSignals(False)
+
+    def selection_set(self, first, last=None):
+        a = self._idx(first)
+        b = self._idx(last) if last is not None else a
+        self.w.blockSignals(True)
+        for i in range(min(a, b), max(a, b) + 1):
+            it = self.w.item(i)
+            if it is not None:
+                it.setSelected(True)
+        self.w.blockSignals(False)
+
+    def see(self, i):
+        it = self.w.item(self._idx(i))
+        if it is not None:
+            self.w.scrollToItem(it)
+
+    def activate(self, i):
+        self.w.blockSignals(True)
+        self.w.setCurrentRow(self._idx(i), QtCore.QItemSelectionModel.NoUpdate)
+        self.w.blockSignals(False)
+
+    def delete(self, first, last=None):
+        self.w.blockSignals(True)
+        self.w.clear()
+        self.w.blockSignals(False)
+
+    def insert(self, index, text):
+        self.w.addItem(text)
+
+    def get(self, i):
+        it = self.w.item(self._idx(i))
+        return it.text() if it else ""
+
+    def size(self):
+        return self.w.count()
+
+
+class TextAdapter:
+    """Read-only QPlainTextEdit with the tk.Text calls used by the core."""
+
+    def __init__(self, widget):
+        self.w = widget
+
+    def insert(self, index, text):
+        cur = self.w.textCursor()
+        cur.movePosition(QtGui.QTextCursor.Start if index == "1.0" else QtGui.QTextCursor.End)
+        cur.insertText(text)
+
+    def delete(self, first, last=None):
+        self.w.clear()
+
+    def see(self, index):
+        self.w.moveCursor(QtGui.QTextCursor.End)
+        self.w.ensureCursorVisible()
+
+    def get(self, first="1.0", last=END):
+        return self.w.toPlainText()
+
+
+class LabelAdapter:
+    def __init__(self, widget):
+        self.w = widget
+
+    def configure(self, text=""):
+        self.w.setText(text)
+
+    def cget(self, key):
+        return self.w.text()
+
+
+def compact_mac(widget):
+    """macOS style puts ~12 px margins and ~10 px spacing around rows of buttons,
+    which look loose; tighten them on macOS only (Linux defaults look right)."""
+    if not IS_MAC:
+        return
+    # the mac style reserves extra layout space around buttons, combos and fields
+    # (for focus rings / shadows); lay them out by their visible size instead
+    for w in widget.findChildren(W.QWidget):
+        if isinstance(w, (W.QPushButton, W.QComboBox, W.QLineEdit, W.QSpinBox)):
+            w.setAttribute(Qt.WA_LayoutUsesWidgetRect)
+        elif isinstance(w, (W.QCheckBox, W.QRadioButton)) and w.text():
+            full = w.sizeHint().width()  # measured with the style's margins: keeps the text
+            w.setAttribute(Qt.WA_LayoutUsesWidgetRect)
+            w.setMinimumWidth(full)
+    for lay in widget.findChildren(W.QLayout):
+        parent = lay.parentWidget()
+        if isinstance(parent, W.QGroupBox) and parent.layout() is lay:
+            lay.setContentsMargins(8, 4, 8, 4)
+            lay.setSpacing(3)
+        elif isinstance(lay, (W.QVBoxLayout, W.QGridLayout)):
+            lay.setSpacing(3)
+
+
+def bold(button):
+    f = button.font()
+    f.setBold(True)
+    button.setFont(f)
+    return button
+
+
+def fixed_font(size=None):
+    f = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
+    if size:
+        f.setPointSize(size)
+    return f
+
+
+def hbox(*widgets, stretch=True):
+    w = W.QWidget()
+    lay = W.QHBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(4)
+    for x in widgets:
+        if isinstance(x, str):
+            x = W.QLabel(x)
+        lay.addWidget(x)
+    if stretch:
+        lay.addStretch(1)
+    return w
+
+
+def button(text, slot, is_bold=False, tip=None):
+    b = W.QPushButton(text)
+    b.clicked.connect(lambda checked=False: slot())
+    if is_bold:
+        bold(b)
+    if tip:
+        b.setToolTip(tip)
+    return b
+
+
+def line(text="", width=None, on_return=None):
+    e = W.QLineEdit(str(text))
+    if width:
+        e.setMaximumWidth(width)
+    if on_return:
+        e.returnPressed.connect(on_return)
+    return e
+
+
+# ====================================================================== dialogs
+class FormDialogQt(W.QDialog):
+    def __init__(self, parent, title, fields, note=""):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        lay = W.QVBoxLayout(self)
+        form = W.QFormLayout()
+        self.widgets = []
+        for lab, default in fields:
+            if isinstance(default, tuple):
+                w = W.QComboBox()
+                w.addItems([str(v) for v in default[1]])
+                w.setCurrentText(str(default[0]))
+            else:
+                w = W.QLineEdit(str(default))
+                w.setMinimumWidth(320)
+            form.addRow(lab, w)
+            self.widgets.append(w)
+        lay.addLayout(form)
+        if note:
+            n = W.QLabel(note)
+            n.setWordWrap(True)
+            n.setStyleSheet("color: gray;")
+            n.setMaximumWidth(620)
+            lay.addWidget(n)
+        bb = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def values(self):
+        return [w.currentText() if isinstance(w, W.QComboBox) else w.text()
+                for w in self.widgets]
+
+
+class TextWindowQt(W.QWidget):
+    """Read-only listing with Copy and Save buttons."""
+
+    def __init__(self, parent, title, text):
+        super().__init__(parent, Qt.Window)
+        self.setWindowTitle(title)
+        self.resize(1000, 650)
+        self.text = text
+        lay = W.QVBoxLayout(self)
+        lay.addWidget(hbox(button("Copy", self.copy), button("Save...", self.save)))
+        t = W.QPlainTextEdit()
+        t.setReadOnly(True)
+        t.setLineWrapMode(W.QPlainTextEdit.NoWrap)
+        t.setFont(fixed_font())
+        t.setPlainText(text)
+        lay.addWidget(t)
+        self.show()
+
+    def copy(self):
+        W.QApplication.clipboard().setText(self.text)
+
+    def save(self):
+        p, _ = W.QFileDialog.getSaveFileName(self, "Save listing", "", "Text (*.txt);;All (*)")
+        if p:
+            with open(p, "w") as f:
+                f.write(self.text + "\n")
+
+
+def _filters(filetypes):
+    """Tk filetypes [("HDF5", "*.h5 *.nxs"), ...] -> Qt filter string."""
+    if not filetypes:
+        return "All files (*)"
+    parts = []
+    for name, pat in filetypes:
+        pat = "*" if pat in ("*", "") else pat
+        parts.append(f"{name} ({pat})")
+    return ";;".join(parts)
+
+
+class QtBackend:
+    """Message boxes, file dialogs, forms and windows for core.set_backend."""
+
+    def __init__(self, main):
+        self.main = main
+
+    def _parent(self, kw):
+        p = kw.get("parent")
+        return p if isinstance(p, W.QWidget) else self.main
+
+    def showerror(self, title, msg, **kw):
+        W.QMessageBox.critical(self._parent(kw), title, str(msg))
+
+    def showinfo(self, title, msg, **kw):
+        W.QMessageBox.information(self._parent(kw), title, str(msg))
+
+    def askopenfilename(self, title="Open", initialdir="", filetypes=None, **kw):
+        p, _ = W.QFileDialog.getOpenFileName(self._parent(kw), title, initialdir or "",
+                                             _filters(filetypes))
+        return p
+
+    def asksaveasfilename(self, title="Save", defaultextension="", filetypes=None,
+                          confirmoverwrite=True, initialdir="", **kw):
+        if not filetypes and defaultextension:
+            filetypes = [(defaultextension.lstrip(".").upper(), f"*{defaultextension}"),
+                         ("All files", "*")]
+        opts = W.QFileDialog.Options()
+        if not confirmoverwrite:
+            opts |= W.QFileDialog.DontConfirmOverwrite
+        p, _ = W.QFileDialog.getSaveFileName(self._parent(kw), title, initialdir or "",
+                                             _filters(filetypes), options=opts)
+        if p and defaultextension and not os.path.splitext(p)[1]:
+            p += defaultextension
+        return p
+
+    def askdirectory(self, title="Open folder", initialdir="", **kw):
+        return W.QFileDialog.getExistingDirectory(self._parent(kw), title, initialdir or "")
+
+    def askstring(self, title, prompt, initialvalue="", parent=None):
+        text, ok = W.QInputDialog.getText(parent if isinstance(parent, W.QWidget) else self.main,
+                                          title, prompt, W.QLineEdit.Normal, initialvalue or "")
+        return text if ok else None
+
+    def form(self, master, title, fields, note=""):
+        d = FormDialogQt(master if isinstance(master, W.QWidget) else self.main, title,
+                         fields, note)
+        return d.values() if d.exec() == W.QDialog.Accepted else None
+
+    def text_window(self, master, title, text):
+        w = TextWindowQt(self.main, title, text)
+        self.main._windows.append(w)
+        return w
+
+    def batch_window(self, master, rows, peaks=None, **kw):
+        w = BatchWindowQt(self.main, rows, peaks, **kw)
+        self.main._windows.append(w)
+        return w
+
+
+# ====================================================================== main window
+class App(Core, W.QMainWindow):
+    def __init__(self, path=None):
+        W.QMainWindow.__init__(self)
+        self.init_state()
+        self._windows = []
+        set_backend(QtBackend(self))
+        self.setWindowTitle(f"pydiffit {__version__}")
+        scr = W.QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1800, scr.width() - 40), min(950, scr.height() - 60))
+        self._building = True
+        self._build_menu()
+        self._build()
+        self._building = False
+        self.refresh_tree()
+        QtCore.QTimer.singleShot(0, self.set_default_panes)
+        if path:
+            QtCore.QTimer.singleShot(50, lambda: self.open_path(path))
+
+    # ---------------------------------------------------------------- menus
+    def _action(self, menu, text, slot, shortcut=None, checkable=False, checked=False):
+        a = QtGui.QAction(text, self)
+        if shortcut:
+            a.setShortcut(QtGui.QKeySequence(shortcut))
+        if checkable:
+            a.setCheckable(True)
+            a.setChecked(checked)
+            a.toggled.connect(lambda _c: slot())
+        else:
+            a.triggered.connect(lambda _c=False: slot())
+        menu.addAction(a)
+        return a
+
+    def _build_menu(self):
+        mb = self.menuBar()
+        m = mb.addMenu("&File")
+        self._action(m, "Open file... (SPEC, ASCII, HDF5, FIO)", self.ask_open,
+                     QtGui.QKeySequence.Open)
+        self._action(m, "Open folder of scans (HDF5, FIO)...", self.ask_open_folder)
+        self.recent_menu = m.addMenu("Open recent")
+        self._action(m, "Reload (also finds new scans)", self.reload, "Ctrl+R")
+        self._action(m, "HDF5 tree...", self.inspect_hdf5)
+        m.addSeparator()
+        self._action(m, "Load parameters... (GP)", self.load_params)
+        self._action(m, "Save parameters... (WP)", self.save_params)
+        m.addSeparator()
+        self._action(m, "Write data + fit... (WD)", self.export_curve)
+        self._action(m, "Append report to file... (LR FS)", self.save_report)
+        self._action(m, "Append to results table... (LR RE)", self.append_results)
+        m.addSeparator()
+        self._action(m, "Quit", self.close, QtGui.QKeySequence.Quit)
+
+        m = mb.addMenu("&Data")
+        self._action(m, "Transform / combine data... (GD options)", self.data_dialog)
+        self._action(m, "Exclude region (drag on plot)", lambda: self.start_span("exclude"))
+        self._action(m, "Remove points (click on plot)", self.start_remove)
+        self._action(m, "Clear exclusions and removed points (XR RES)", self.clear_exclusions)
+
+        m = mb.addMenu("&Model")
+        self._action(m, "User function... (UF / HW u1..u10)", self.uf_dialog)
+        self._action(m, "Bose / form factor corrections... (BO, FF)", self.corr_dialog)
+        self._action(m, "Reorder peaks... (OR)", self.reorder_dialog)
+        self._action(m, "Clear model (all peaks and values)", self.clear_model_button)
+        self._action(m, "Cancel all constraints (LC CAN)", self.cancel_constraints)
+
+        m = mb.addMenu("F&it")
+        self._action(m, "Fit (LS)", self.do_fit, "Ctrl+F")
+        self._action(m, "Undo", self.undo, QtGui.QKeySequence.Undo)
+        self._action(m, "Batch run on selected scans: fit or summation (AF)", self.batch_fit)
+        self._action(m, "Summation integral... (SU)", self.summation_dialog)
+        self._action(m, "Long listing with data... (LR SL)", self.long_listing)
+
+        m = mb.addMenu("&Plot")
+        self.var_logy = CheckVar(self._action(m, "log y (AX)", self.redraw, checkable=True))
+        self.var_logx = CheckVar(self._action(m, "log x", self.redraw, checkable=True))
+        self.var_peaks = CheckVar(self._action(m, "Show individual peaks (PL ALL)", self.redraw,
+                                               checkable=True, checked=True))
+        self.var_resid = CheckVar(self._action(m, "Show residuals", self.redraw,
+                                               checkable=True, checked=True))
+        self._action(m, "Labels and title... (NX, NY, TI)", self.labels_dialog)
+        self._action(m, "Autoscale (SC CAL)", lambda: self.redraw(autoscale=True))
+
+        m = mb.addMenu("&Help")
+        self._action(m, "pydiffit Help", lambda: self.open_help())
+        for label, anchor in (("Quick start", "quick"), ("Peak types", "model"),
+                              ("Batch fitting", "batch"),
+                              ("diffit commands in pydiffit", "commands")):
+            self._action(m, f"    {label}", lambda a=anchor: self.open_help(a))
+        m.addSeparator()
+        self._action(m, "Original diffit help (Brückel, Vrtis)...", self.show_original_help)
+        self._action(m, "About pydiffit and history...", self.show_about)
+        self.update_recent_menu()
+
+    def update_recent_menu(self):
+        m = self.recent_menu
+        m.clear()
+        for kind, path in self.settings.get("recent", []):
+            label = (f"{os.path.basename(path)}/   ({os.path.dirname(path)})" if kind == "folder"
+                     else f"{os.path.basename(path)}   ({os.path.dirname(path)})")
+            self._action(m, label, lambda k=kind, p=path: self.open_recent(k, p))
+        if not self.settings.get("recent"):
+            a = m.addAction("(empty)")
+            a.setEnabled(False)
+
+    def show_about(self):
+        rows = "".join(f"<tr><td valign='top'><b>{w}</b>&nbsp;&nbsp;</td><td>{t}</td></tr>"
+                       for w, t in self.HISTORY)
+        html = (f"<h2>pydiffit {__version__}</h2><p>Peak fitting and display of diffraction "
+                "scans.<br>Python port of DIFFIT by Thomas Brückel and Mary Vrtis,<br>by Jörg "
+                f"Strempfer, Argonne National Laboratory.</p><h3>History</h3><table>{rows}"
+                "</table><p style='color:gray'>DIFFIT's peak definitions, background "
+                "convention, resolution convolution and corrections are kept, so results "
+                "compare with the Fortran program.</p>")
+        box = W.QMessageBox(self)
+        box.setWindowTitle("About pydiffit")
+        box.setTextFormat(Qt.RichText)
+        box.setText(html)
+        box.exec()
+
+    # ---------------------------------------------------------------- layout
+    def _build(self):
+        split = W.QSplitter(Qt.Horizontal)
+        self.setCentralWidget(split)
+        self.splitter = split
+
+        # ---- left: data selection
+        left = W.QWidget()
+        L = W.QVBoxLayout(left)
+        L.setContentsMargins(6, 6, 6, 6)
+        L.addWidget(hbox(button("Open file...", self.ask_open),
+                         button("Open folder...", self.ask_open_folder),
+                         button("Reload", self.reload)))
+        lf = W.QLabel("no file")
+        lf.setWordWrap(True)
+        self.lbl_file = LabelAdapter(lf)
+        L.addWidget(lf)
+        L.addWidget(W.QLabel("Scans (multi-select for batch):"))
+        lw = W.QListWidget()
+        lw.setSelectionMode(W.QAbstractItemView.ExtendedSelection)
+        lw.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        lw.itemSelectionChanged.connect(lambda: self.select_scan())
+        self.lst = ListAdapter(lw)
+        L.addWidget(lw, 1)
+        goto = line(width=70, on_return=self.goto_scan)
+        self.var_goto = LineVar(goto)
+        L.addWidget(hbox(button("< Prev (GD -)", lambda: self.step_scan(-1)),
+                         button("Next > (GD +)", lambda: self.step_scan(1)), "go to", goto))
+        r1, r2, r3 = (line(width=70, on_return=self.select_range),
+                      line(width=70, on_return=self.select_range),
+                      line("1", width=40, on_return=self.select_range))
+        self.var_rsel = [LineVar(r1), LineVar(r2), LineVar(r3)]
+        L.addWidget(hbox("select", r1, "to", r2, "step", r3, button("Select", self.select_range)))
+        grid = W.QGridLayout()
+        self.cb = {}
+        for i, (key, lab) in enumerate([("x", "X"), ("y", "Y"), ("mon", "Monitor"),
+                                         ("err", "Error")]):
+            c = W.QComboBox()
+            c.setMinimumContentsLength(18)
+            c.setSizeAdjustPolicy(W.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            c.activated.connect(lambda _i, k=key: self.column_chosen(k))
+            grid.addWidget(W.QLabel(lab), i, 0)
+            grid.addWidget(c, i, 1)
+            self.cb[key] = Combo(c)
+        for r, (lab, attr, val) in enumerate([("Mon. norm", "var_norm", "1"),
+                                              ("Weight A", "var_wa", "1"),
+                                              ("Weight B", "var_wb", "0")], start=4):
+            e = line(val, width=90, on_return=lambda: self.load_xy())
+            grid.addWidget(W.QLabel(lab), r, 0)
+            grid.addWidget(e, r, 1, alignment=Qt.AlignLeft)
+            setattr(self, attr, LineVar(e))
+        gw = W.QWidget()
+        gw.setLayout(grid)
+        L.addWidget(gw)
+        note = W.QLabel("weights A/(sigma^2+B); diffit used A=1, B=10")
+        note.setStyleSheet("color: gray;")
+        L.addWidget(note)
+        ops = W.QLabel("")
+        ops.setWordWrap(True)
+        ops.setStyleSheet("color: firebrick;")
+        self.lbl_ops = LabelAdapter(ops)
+        L.addWidget(ops)
+        split.addWidget(left)
+
+        # ---- center: plot
+        center = W.QWidget()
+        C = W.QVBoxLayout(center)
+        C.setContentsMargins(0, 0, 0, 0)
+        self.fig = Figure(figsize=(7, 6), dpi=100)
+        gs = self.fig.add_gridspec(2, 1, height_ratios=[4, 1], hspace=0.05)
+        self.ax = self.fig.add_subplot(gs[0])
+        self.axr = self.fig.add_subplot(gs[1], sharex=self.ax)
+        self.canvas = FigureCanvasQTAgg(self.fig)
+        self.toolbar = NavigationToolbar2QT(self.canvas, center)
+        C.addWidget(self.toolbar)
+        C.addWidget(self.canvas, 1)
+        self.canvas.mpl_connect("button_press_event", self.on_click)
+        self.span = SpanSelector(self.ax, self.on_span, "horizontal", useblit=True,
+                                 props=dict(alpha=0.2, facecolor="tab:green"))
+        self.span.set_active(False)
+        split.addWidget(center)
+
+        # ---- right: model and fit
+        right = W.QWidget()
+        R = W.QVBoxLayout(right)
+        R.setContentsMargins(6, 6, 6, 6)
+
+        g = W.QGroupBox("Background and resolution")
+        bgc = W.QComboBox()
+        bgc.addItems(BG_NAMES)
+        bgc.setCurrentText("linear")
+        bgc.activated.connect(lambda _i: self.change_bg())
+        self.cb_bg = Combo(bgc)
+        hw = line("0", width=90, on_return=self.change_hw)
+        self.var_hw = LineVar(hw)
+        gl = W.QHBoxLayout(g)
+        gl.addWidget(W.QLabel("Background"))
+        gl.addWidget(bgc)
+        gl.addSpacing(16)
+        gl.addWidget(W.QLabel("Resolution HWHM (HW)"))
+        gl.addWidget(hw)
+        gl.addStretch(1)
+        R.addWidget(g)
+
+        g = W.QGroupBox("Peaks (TC: double-click a peak to change its type)")
+        P = W.QVBoxLayout(g)
+        pt = W.QTreeWidget()
+        pt.setColumnCount(3)
+        pt.setHeaderLabels(["#", "type", "shape"])
+        pt.setRootIsDecorated(False)
+        pt.setColumnWidth(0, 40)
+        pt.setColumnWidth(1, 80)
+        rowh = pt.fontMetrics().height() + 6
+        pt.setFixedHeight(rowh * 5 + 4)  # header + 4 peaks, scrolls beyond
+        pt.itemDoubleClicked.connect(self.on_ptree_double)
+        self.ptree = pt
+        P.addWidget(pt)
+        tc = W.QComboBox()
+        tc.addItems(list(PEAK_TYPES))
+        tc.setCurrentText("gauss")
+        tc.currentTextChanged.connect(
+            lambda t: tc.setToolTip(PEAK_TYPES.get(t, ("",))[0]))
+        self.cb_type = Combo(tc)
+        link = W.QCheckBox("component shares center")
+        link.setChecked(True)
+        self.var_link = CheckVar(link)
+        P.addWidget(hbox("type", tc, button("Add (click plot)", self.start_add_peak),
+                         button("Add component", self.add_component),
+                         button("Set type", self.set_type_selected), link))
+        P.addWidget(hbox(button("Remove", self.remove_peak),
+                         button("Clear model", self.clear_model_button),
+                         button("Up", lambda: self.move_peak(-1)),
+                         button("Down", lambda: self.move_peak(1))))
+        ns = W.QSpinBox()
+        ns.setRange(0, 10)
+        self.var_nest = LineVar(ns)
+        keep = W.QCheckBox("keep current peaks (ES -N)")
+        self.var_keep = CheckVar(keep)
+        P.addWidget(hbox(button("Estimate (ES)", self.estimate, is_bold=True), "N", ns, keep))
+        R.addWidget(g)
+
+        g = W.QGroupBox("Fit range (XR)")
+        xmin, xmax = line(width=110, on_return=self.user_range), line(width=110,
+                                                                       on_return=self.user_range)
+        self.var_xmin, self.var_xmax = LineVar(xmin), LineVar(xmax)
+        FR = W.QVBoxLayout(g)
+        FR.addWidget(hbox("min", xmin, "max", xmax,
+                          button("Drag", lambda: self.start_span("range")),
+                          button("Full", self.full_range)))
+        FR.addWidget(hbox(button("Exclude", lambda: self.start_span("exclude")),
+                          button("Remove pts", self.start_remove),
+                          button("Clear excl.", self.clear_exclusions)))
+        R.addWidget(g)
+
+        g = W.QGroupBox("Parameters (CP: double-click a value, tick vary to fit, right-click "
+                        "for more)")
+        PL = W.QVBoxLayout(g)
+        t = W.QTableWidget(0, 7)
+        t.setHorizontalHeaderLabels(["name", "value", "error", "vary", "min", "max", "expr"])
+        t.verticalHeader().setVisible(False)
+        t.verticalHeader().setDefaultSectionSize(t.fontMetrics().height() + 6)
+        t.setSelectionBehavior(W.QAbstractItemView.SelectRows)
+        t.setSelectionMode(W.QAbstractItemView.SingleSelection)
+        t.setEditTriggers(W.QAbstractItemView.DoubleClicked | W.QAbstractItemView.EditKeyPressed)
+        hh = t.horizontalHeader()
+        for c, wdt in enumerate((130, 95, 95, 40, 60, 60, 100)):
+            t.setColumnWidth(c, wdt)
+        hh.setStretchLastSection(True)
+        t.setContextMenuPolicy(Qt.CustomContextMenu)
+        t.customContextMenuRequested.connect(self.on_tree_menu)
+        t.itemChanged.connect(self.on_item_changed)
+        t.setMinimumHeight((t.fontMetrics().height() + 6) * 9)
+        t.cellDoubleClicked.connect(self.on_cell_double)
+        self.table = t
+        PL.addWidget(t)
+        R.addWidget(g, 1)
+
+        mc = W.QComboBox()
+        mc.addItems(list(METHODS))
+        self.cb_method = Combo(mc)
+        mf = line("2000", width=70)
+        self.var_maxfev = LineVar(mf)
+        R.addWidget(hbox(button("FIT (LS)", self.do_fit, is_bold=True),
+                         button("Undo", self.undo),
+                         button("Batch run", self.batch_fit, is_bold=True),
+                         "method", mc, "max evals", mf))
+        sl, sr = (line("5", width=45, on_return=lambda: self.run_summation(long=False)),
+                  line("5", width=45, on_return=lambda: self.run_summation(long=False)))
+        self.var_su_left, self.var_su_right = LineVar(sl), LineVar(sr)
+        R.addWidget(hbox(button("SUM (SU)", lambda: self.run_summation(long=False), is_bold=True),
+                         "background points: left", sl, "right", sr,
+                         button("SU SL (with data)", lambda: self.run_summation(long=True))))
+        rep = W.QPlainTextEdit()
+        rep.setReadOnly(True)
+        rep.setLineWrapMode(W.QPlainTextEdit.NoWrap)
+        rep.setFont(fixed_font())
+        lh = rep.fontMetrics().height()
+        rep.setMinimumHeight(lh * 8)
+        rep.setMaximumHeight(lh * 13)
+        rep.setSizePolicy(W.QSizePolicy.Expanding, W.QSizePolicy.Preferred)
+        self.txt = TextAdapter(rep)
+        R.addWidget(rep)
+        split.addWidget(right)
+        for panel in (left, right):
+            compact_mac(panel)
+        self.statusBar().showMessage("Open a data file to start.")
+
+    def set_default_panes(self):
+        """Scan list at its natural width; plot and fit panel share the rest equally,
+        the fit panel at least as wide as it needs."""
+        total = self.splitter.width()
+        left = min(450, self.splitter.widget(0).sizeHint().width())
+        need = self.splitter.widget(2).sizeHint().width()
+        right = max((total - left) // 2, min(need, total - left - 450))
+        self.splitter.setSizes([left, total - left - right, right])
+
+    # ---------------------------------------------------------------- core hooks
+    def set_status(self, msg):
+        self.statusBar().showMessage(msg)
+
+    def status_text(self):
+        return self.statusBar().currentMessage()
+
+    def process_events(self):
+        W.QApplication.processEvents()
+
+    def set_busy(self, busy):
+        if busy:
+            W.QApplication.setOverrideCursor(Qt.WaitCursor)
+            W.QApplication.processEvents()
+        else:
+            W.QApplication.restoreOverrideCursor()
+
+    def bind_escape(self, func):
+        if not hasattr(self, "_esc"):
+            self._esc = QtGui.QShortcut(QtGui.QKeySequence(Qt.Key_Escape), self)
+        try:
+            self._esc.activated.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+        self._esc.activated.connect(func)
+
+    def select_peak_row(self, k):
+        for i in range(self.ptree.topLevelItemCount()):
+            it = self.ptree.topLevelItem(i)
+            if it.text(0) == str(k):
+                self.ptree.setCurrentItem(it)
+                return
+
+    def selected_peak(self):
+        it = self.ptree.currentItem()
+        if it is not None and it.isSelected():
+            return int(it.text(0))
+        name = self.selected_param()
+        return peak_of(name) if name and peak_of(name) else None
+
+    def selected_param(self):
+        rows = self.table.selectionModel().selectedRows()
+        if rows:
+            it = self.table.item(rows[0].row(), 0)
+            return it.data(Qt.UserRole) if it else None
+        return None
+
+    def quit_app(self):
+        for w in self._windows:
+            w.close()
+        self.close()
+
+    # ---------------------------------------------------------------- tables
+    def refresh_tree(self):
+        cur = self.ptree.currentItem().text(0) if self.ptree.currentItem() else None
+        self.ptree.clear()
+        for k, kind in enumerate(self.model.peaks, start=1):
+            desc = PEAK_TYPES[kind][0]
+            if kind == "uf":
+                desc = f"user: {self.model.uf_expr}"
+            it = W.QTreeWidgetItem([str(k), kind, desc])
+            self.ptree.addTopLevelItem(it)
+            if str(k) == cur:
+                self.ptree.setCurrentItem(it)
+        sel = self.selected_param()
+        t = self.table
+        self._filling = True
+        t.blockSignals(True)
+        t.setRowCount(0)
+        for name, p in self.params.items():
+            if name.startswith("bg") and int(name[2]) > self.model.bg_order:
+                continue
+            r = t.rowCount()
+            t.insertRow(r)
+            label = name
+            k = peak_of(name)
+            if k and name.endswith("_height"):
+                label = f"{name} [{self.model.peaks[k - 1]}]"
+            items = [label, fmt(p.value), fmt(p.stderr), "",
+                     fmt(p.min) if np.isfinite(p.min) else "",
+                     fmt(p.max) if np.isfinite(p.max) else "", p.expr or ""]
+            for c, text in enumerate(items):
+                it = W.QTableWidgetItem(text)
+                flags = Qt.ItemIsSelectable | Qt.ItemIsEnabled
+                if c in (1, 4, 5) and not (c == 1 and p.expr):
+                    flags |= Qt.ItemIsEditable
+                if c == 3:
+                    if p.expr:
+                        it.setText("=")
+                        it.setTextAlignment(Qt.AlignCenter)
+                    else:
+                        flags |= Qt.ItemIsUserCheckable
+                        it.setCheckState(Qt.Checked if p.vary else Qt.Unchecked)
+                if c in (1, 2, 4, 5):
+                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                it.setFlags(flags)
+                if c == 0:
+                    it.setData(Qt.UserRole, name)
+                t.setItem(r, c, it)
+            if name == sel:
+                t.selectRow(r)
+        t.blockSignals(False)
+        self._filling = False
+
+    def _row_param(self, row):
+        it = self.table.item(row, 0)
+        return it.data(Qt.UserRole) if it else None
+
+    def on_item_changed(self, item):
+        if getattr(self, "_filling", False):
+            return
+        name = self._row_param(item.row())
+        if not name:
+            return
+        p = self.params[name]
+        col = item.column()
+        if col == 3:
+            self.toggle_vary(name, item.checkState() == Qt.Checked)
+            return
+        txt = item.text().strip()
+        try:
+            self.push_undo()
+            if col == 1:
+                p.value = float(txt)
+                self.params.update_constraints()
+            elif col == 4:
+                p.min = float(txt) if txt else -np.inf
+            elif col == 5:
+                p.max = float(txt) if txt else np.inf
+        except Exception as exc:
+            W.QMessageBox.critical(self, "Invalid entry", str(exc))
+        QtCore.QTimer.singleShot(0, self.refresh_tree)
+        self.redraw()
+
+    def on_cell_double(self, row, col):
+        if col == 6:
+            name = self._row_param(row)
+            if name:
+                self.ask_expr(name)
+
+    def on_tree_menu(self, pos):
+        row = self.table.rowAt(pos.y())
+        iid = self._row_param(row) if row >= 0 else None
+        menu = W.QMenu(self)
+        if iid:
+            self.table.selectRow(row)
+            menu.addAction(f"Fix {iid}", lambda: self.toggle_vary(iid, False))
+            menu.addAction(f"Free {iid}", lambda: self.toggle_vary(iid, True))
+            menu.addAction("Constrain with expression... (LC)", lambda: self.ask_expr(iid))
+            suffix = iid.split("_", 1)[1] if "_" in iid else None
+            if suffix:
+                sub = menu.addMenu("Set equal to")
+                for other in self.params:
+                    if other != iid and other.endswith("_" + suffix):
+                        sub.addAction(other, lambda o=other: self.set_expr(iid, o))
+                        sub.addAction(f"{other} * factor...",
+                                      lambda o=other: self.ask_expr(iid, f"{o} * 1.0"))
+            menu.addAction("Remove constraint", lambda: self.set_expr(iid, ""))
+            menu.addAction("Clear bounds", lambda: self.clear_bounds(iid))
+            menu.addSeparator()
+        for suffix, lab in (("_height", "heights"), ("_center", "centers"), ("_hwhm", "widths")):
+            menu.addAction(f"Fix all {lab}", lambda s=suffix: self.set_vary_group(s, False))
+            menu.addAction(f"Free all {lab}", lambda s=suffix: self.set_vary_group(s, True))
+        menu.addAction("Fix background", lambda: self.set_bg_vary(False))
+        menu.addAction("Free background", lambda: self.set_bg_vary(True))
+        menu.addAction("Free everything", lambda: self.set_vary_group("all", True))
+        self._popup(menu, self.table.viewport().mapToGlobal(pos))
+
+    def on_ptree_double(self, item, col):
+        k = int(item.text(0))
+        current = self.model.peaks[k - 1]
+        menu = W.QMenu(self)
+        group = QtGui.QActionGroup(menu)
+        for kind, (desc, *_rest) in PEAK_TYPES.items():
+            a = menu.addAction(f"{kind:<9} {desc}")
+            a.setCheckable(True)
+            a.setChecked(kind == current)
+            group.addAction(a)
+            a.triggered.connect(lambda _c=False, kd=kind: kd != current
+                                and self.set_peak_type(k, kd))
+        self._popup(menu, QtGui.QCursor.pos())
+
+    def _popup(self, menu, pos):
+        """Show a popup menu (one place, so tests can replace it)."""
+        menu.exec(pos)
+
+    def closeEvent(self, ev):
+        for w in list(self._windows):
+            try:
+                w.close()
+            except RuntimeError:
+                pass
+        ev.accept()
+
+
+# ====================================================================== batch window
+class BatchWindowQt(BatchCore, W.QWidget):
+    def __init__(self, master, rows, peaks=None, raw_rows=None, assignments=None,
+                 title="Batch fit results"):
+        W.QWidget.__init__(self, master, Qt.Window)
+        self.setWindowTitle(title)
+        self.resize(1300, 780)
+        self.init_batch(master, rows, peaks, raw_rows, assignments)
+        split = W.QSplitter(Qt.Horizontal)
+        top = W.QHBoxLayout(self)
+        top.addWidget(split)
+        left = W.QWidget()
+        L = W.QVBoxLayout(left)
+
+        # x axis
+        xg = W.QGroupBox("x axis")
+        XL = W.QGridLayout(xg)
+        rb_scan, rb_temp, rb_other = (W.QRadioButton("scan number"), W.QRadioButton("temperature"),
+                                      W.QRadioButton("other /\nmetadata"))
+        rb_scan.setChecked(True)
+        self.var_xmode = ChoiceVar({"scan": rb_scan, "temp": rb_temp, "other": rb_other})
+        for b in (rb_scan, rb_temp, rb_other):
+            b.toggled.connect(lambda on: on and self.plot())
+        ct = W.QComboBox()
+        ct.addItems(self.temps)
+        if not self.temps:
+            ct.addItem("no temperature found")
+            ct.setEnabled(False)
+            rb_temp.setEnabled(False)
+        ct.activated.connect(lambda _i: (self.var_xmode.set("temp"), self.plot()))
+        self.ct = Combo(ct)
+        cx = W.QComboBox()
+        cx.addItems(self.x_choices)
+        cx.setCurrentText("scan_number" if "scan_number" in self.numeric else self.numeric[0])
+        cx.activated.connect(lambda _i: (self.var_xmode.set("other"), self.plot()))
+        self.cx = Combo(cx)
+        xf = W.QLineEdit()
+        xf.setPlaceholderText("filter")
+        self.var_xfilter = LineVar(xf)
+        cnt = W.QLabel(f"{len(self.x_choices)} varying")
+        cnt.setStyleSheet("color: gray;")
+        self.lbl_xcount = LabelAdapter(cnt)
+        xf.textChanged.connect(lambda _t: self.filter_x())
+        xe = W.QCheckBox("x error bars (spread during scan, where known)")
+        xe.setChecked(True)
+        xe.toggled.connect(lambda _c: self.plot())
+        self.var_xerr = CheckVar(xe)
+        XL.addWidget(rb_scan, 0, 0)
+        XL.addWidget(rb_temp, 1, 0)
+        XL.addWidget(ct, 1, 1)
+        XL.addWidget(rb_other, 2, 0, 2, 1)
+        XL.addWidget(cx, 2, 1)
+        XL.addWidget(hbox(xf, cnt), 3, 1)
+        XL.addWidget(xe, 4, 0, 1, 2)
+        L.addWidget(xg)
+
+        # peak grid
+        self.sel = {}
+        if self.grid_keys:
+            pg = W.QGroupBox("Peak parameters")
+            G = W.QGridLayout(pg)
+            for k in range(1, self.npk + 1):
+                kind = self.peaks[k - 1] if k <= len(self.peaks) else ""
+                hb = W.QPushButton(f"{k}\n{kind}")
+                hb.setFlat(True)
+                hb.setMinimumHeight(hb.fontMetrics().height() * 2 + 12)
+                hb.setToolTip("click: toggle all quantities of this peak")
+                hb.clicked.connect(lambda _c=False, k=k: self.toggle_column(k))
+                G.addWidget(hb, 0, k)
+            G.addWidget(W.QLabel("all"), 0, self.npk + 1)
+            for r, (q, qlab) in enumerate(QUANTITIES, start=1):
+                if not any(f"p{k}_{q}" in self.grid_keys for k in range(1, self.npk + 1)):
+                    continue
+                G.addWidget(W.QLabel(qlab), r, 0)
+                for k in range(1, self.npk + 1):
+                    key = f"p{k}_{q}"
+                    if key not in self.grid_keys:
+                        continue
+                    cb = W.QCheckBox()
+                    cb.setChecked(self.grid_keys[key])
+                    cb.toggled.connect(lambda _c: self.plot())
+                    G.addWidget(cb, r, k, alignment=Qt.AlignCenter)
+                    self.sel[key] = CheckVar(cb)
+                G.addWidget(button("all", lambda q=q: self.toggle_row(q)), r, self.npk + 1)
+            L.addWidget(pg)
+
+        og = W.QGroupBox("Other")
+        OL = W.QVBoxLayout(og)
+        of = W.QLineEdit()
+        of.setPlaceholderText("filter")
+        self.var_ofilter = LineVar(of)
+        of.textChanged.connect(lambda _t: self.fill_others())
+        OL.addWidget(of)
+        lo = W.QListWidget()
+        lo.setSelectionMode(W.QAbstractItemView.MultiSelection)
+        lo.itemSelectionChanged.connect(self.others_selected)
+        self.lst_other = ListAdapter(lo)
+        OL.addWidget(lo)
+        L.addWidget(og, 1)
+
+        lay = W.QComboBox()
+        lay.addItems(list(LAYOUTS))
+        lay.activated.connect(lambda _i: self.plot())
+        self.cb_layout = Combo(lay)
+        opts = {}
+        for key, text, on in (("var_err", "error bars", True), ("var_line", "lines", True),
+                              ("var_logy", "log y", False),
+                              ("var_failed", "show failed fits (open symbols)", True)):
+            c = W.QCheckBox(text)
+            c.setChecked(on)
+            c.toggled.connect(lambda _c: self.plot())
+            setattr(self, key, CheckVar(c))
+            opts[key] = c
+        L.addWidget(hbox("layout", lay))
+        ob = hbox(opts["var_err"], opts["var_line"], opts["var_logy"])
+        ob.layout().setSpacing(14)
+        L.addWidget(ob)
+        L.addWidget(opts["var_failed"])
+        L.addWidget(hbox(button("Save CSV", self.save), button("Save plot", self.save_plot),
+                         button("Table", self.show_table)))
+        nbad = sum(not r.get("ok", True) for r in rows)
+        txt = f"{len(rows)} scans, {nbad} failed" if nbad else f"{len(rows)} scans"
+        if assignments is not None:
+            txt += ".\nPeaks are matched between scans by position and numbered left to right"
+        info = W.QLabel(txt + ". Click a point to show that fit.")
+        info.setWordWrap(True)
+        info.setStyleSheet("color: firebrick;" if nbad else "color: gray;")
+        L.addWidget(info)
+        split.addWidget(left)
+
+        right = W.QWidget()
+        RL = W.QVBoxLayout(right)
+        self.fig = Figure(figsize=(7, 6), dpi=100)
+        self.canvas = FigureCanvasQTAgg(self.fig)
+        RL.addWidget(NavigationToolbar2QT(self.canvas, right))
+        RL.addWidget(self.canvas, 1)
+        self.canvas.mpl_connect("pick_event", self.on_pick)
+        split.addWidget(right)
+        split.setSizes([420, 880])
+        compact_mac(left)
+        self.fill_others()
+        self.plot()
+        self.show()
+
+    def show_table(self):
+        cols = [k for k in self.keys if k != "scan"]
+        w = W.QWidget(self, Qt.Window)
+        w.setWindowTitle("Batch results table")
+        w.resize(1100, 600)
+        t = W.QTableWidget(len(self.rows), len(cols))
+        t.setHorizontalHeaderLabels(cols)
+        t.setVerticalHeaderLabels([r["scan"] for r in self.rows])
+        for i, r in enumerate(self.rows):
+            for j, c in enumerate(cols):
+                v = r.get(c, "")
+                it = W.QTableWidgetItem(fmt(v) if isinstance(v, float) else str(v))
+                it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                t.setItem(i, j, it)
+        QtWidgets.QVBoxLayout(w).addWidget(t)
+        w.show()
+        self._table = w
+
+
+# ====================================================================== start
+def make_app(path=None):
+    """Create the QApplication (once) and the main window; returns the window."""
+    qapp = W.QApplication.instance() or W.QApplication(sys.argv[:1])
+    qapp.setApplicationName("pydiffit")
+    win = App(path)
+    win.show()
+    win._qapp = qapp
+    return win
+
+
+def main():
+    path = next((a for a in sys.argv[1:] if not a.startswith("-")), None)
+    win = make_app(path)
+    sys.exit(win._qapp.exec())
+
+
+if __name__ == "__main__":
+    main()

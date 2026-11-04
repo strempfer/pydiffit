@@ -1,0 +1,408 @@
+import h5py
+import numpy as np
+import pytest
+from scipy.special import voigt_profile
+
+from pydiffit.estimate import find_peak_guesses
+from pydiffit.models import LN2, FitModel, convolve_resolution, lorentz
+from pydiffit.readers import get_xy, read_file
+
+RNG = np.random.default_rng(1)
+
+
+def synth(x):
+    return 20 + 0.5 * x + 1000 * np.exp(-LN2 * (x - 1.0) ** 2 / 0.1**2) \
+        + 400 * np.exp(-LN2 * (x + 0.8) ** 2 / 0.2**2)
+
+
+@pytest.fixture
+def xy():
+    x = np.linspace(-2, 3, 251)
+    return x, RNG.poisson(synth(x)).astype(float)
+
+
+def test_two_gauss_fit(xy):
+    x, y = xy
+    (b0, s), guesses = find_peak_guesses(x, y, 2)
+    assert len(guesses) == 2
+    m = FitModel(peaks=["gauss", "gauss"], bg_order=1, xl=x[0])
+    p = m.make_params()
+    p["bg0"].value, p["bg1"].value = b0, s
+    for k, (h, c, w) in enumerate(guesses, 1):
+        p[f"p{k}_height"].value, p[f"p{k}_center"].value, p[f"p{k}_hwhm"].value = h, c, w
+    r = m.fit(p, x, y, np.sqrt(np.maximum(y, 1)))
+    assert r.success and r.redchi < 2
+    assert r.params["p2_center"].value == pytest.approx(1.0, abs=0.005)
+    assert r.params["p2_hwhm"].value == pytest.approx(0.1, rel=0.03)
+    assert r.params["p1_center"].value == pytest.approx(-0.8, abs=0.01)
+    integ = m.integrals(r.params)[1][0]
+    assert integ == pytest.approx(1000 * 0.1 * np.sqrt(np.pi / LN2), rel=0.03)
+
+
+def test_fixed_and_expr(xy):
+    x, y = xy
+    m = FitModel(peaks=["gauss", "gauss"], bg_order=1, xl=x[0])
+    p = m.make_params()
+    p["bg0"].value = 20
+    for k, (c, w, h) in enumerate([(-0.8, 0.2, 400), (1.0, 0.1, 1000)], 1):
+        p[f"p{k}_height"].value, p[f"p{k}_center"].value, p[f"p{k}_hwhm"].value = h, c, w
+    p["p2_hwhm"].set(value=0.1, vary=False)
+    p["p1_center"].set(expr="p2_center - 1.8")
+    r = m.fit(p, x, y, np.sqrt(np.maximum(y, 1)))
+    assert r.params["p2_hwhm"].value == 0.1
+    assert r.params["p1_center"].value == pytest.approx(r.params["p2_center"].value - 1.8)
+
+
+def test_lorc_is_voigt():
+    x = np.linspace(-3, 3, 101)
+    hw, w = 0.3, 0.2
+    num = convolve_resolution(lorentz, x, 1.0, 0.0, w, hw)
+    sigma = hw / np.sqrt(2 * LN2)
+    exact = np.pi * w * voigt_profile(x, sigma, w)
+    # diffit truncates the resolution at +-3 hwhm, giving a sub-percent deficit
+    assert np.max(np.abs(num - exact)) < 0.01 * exact.max()
+
+
+def test_ascii(tmp_path, xy):
+    x, y = xy
+    f = tmp_path / "d.dat"
+    np.savetxt(f, np.column_stack([x, y]), header="tth counts")
+    (s,) = read_file(str(f))
+    assert s.labels() == ["tth", "counts"]
+    xx, yy, ee = get_xy(s, "tth", "counts")
+    assert np.allclose(yy, y) and np.allclose(ee, np.sqrt(np.maximum(y, 1)))
+
+
+def test_spec(tmp_path, xy):
+    x, y = xy
+    lines = ["#F test", ""]
+    for n in (1, 2):
+        lines += [f"#S {n}  ascan th -2 3 250 1", "#N 3", "#L Theta  Monitor  Detector"]
+        lines += [f"{a:g} 1000 {b:g}" for a, b in zip(x, y * n)]
+        lines.append("")
+    f = tmp_path / "s.spec"
+    f.write_text("\n".join(lines))
+    scans = read_file(str(f))
+    assert len(scans) == 2
+    assert scans[1].default_x == "Theta" and scans[1].default_y == "Detector"
+    assert scans[1].default_mon == "Monitor"
+    _, yy, _ = get_xy(scans[1], "Theta", "Detector", "Monitor", mon_norm=1000)
+    assert np.allclose(yy, 2 * y)
+
+
+def test_hdf5_nexus(tmp_path, xy):
+    x, y = xy
+    f = tmp_path / "n.h5"
+    with h5py.File(f, "w") as h:
+        h.attrs["default"] = "entry1"
+        for i in (1, 2):
+            e = h.create_group(f"entry{i}")
+            e.attrs["NX_class"] = "NXentry"
+            e.attrs["default"] = "data"
+            e["title"] = f"scan {i}"
+            d = e.create_group("data")
+            d.attrs["signal"] = "intensity"
+            d.attrs["axes"] = ["two_theta"]
+            d["two_theta"] = x
+            d["intensity"] = y
+            d["I0"] = np.full_like(x, 5.0)
+            e.create_group("instrument")["image"] = np.zeros((5, 4, 4))  # ignored
+    scans = read_file(str(f))
+    assert [s.name for s in scans] == ["entry1", "entry2"]
+    s = scans[0]
+    assert s.default_x == "data/two_theta" and s.default_y == "data/intensity"
+    assert s.default_mon == "data/I0"
+    assert s.meta["title"] == "scan 1"
+
+
+def test_hdf5_plain(tmp_path, xy):
+    x, y = xy
+    f = tmp_path / "p.hdf5"
+    with h5py.File(f, "w") as h:
+        h["x"] = x
+        h["y"] = y
+    (s,) = read_file(str(f))
+    assert set(s.labels()) == {"x", "y"}
+
+
+# ---------------------------------------------------------------- v0.2 features
+from pydiffit.dataops import average, combine, transform  # noqa: E402
+from pydiffit.models import Corrections, bose_factor, form_factor_sq, summation  # noqa: E402
+
+
+def narrow_broad(x):
+    return 10 + 5000 * np.exp(-LN2 * x**2 / 0.0005**2) + 2000 * 0.003**2 / (x**2 + 0.003**2)
+
+
+def test_mixed_types_shared_center():
+    x = np.linspace(-0.04, 0.04, 401)
+    y = RNG.poisson(narrow_broad(x)).astype(float)
+    m = FitModel(peaks=["gauss", "lorentz"], bg_order=0, xl=x[0])
+    p = m.make_params()
+    p["bg0"].value = 10
+    p["p1_height"].value, p["p1_center"].value, p["p1_hwhm"].value = 4000, 0.0001, 0.001
+    p["p2_height"].value, p["p2_hwhm"].value = 1000, 0.005
+    p["p2_center"].set(expr="p1_center")
+    r = m.fit(p, x, y, np.sqrt(np.maximum(y, 1)))
+    assert r.redchi < 1.5
+    assert r.params["p1_hwhm"].value == pytest.approx(0.0005, rel=0.03)
+    assert r.params["p2_hwhm"].value == pytest.approx(0.003, rel=0.03)
+    assert r.params["p2_center"].value == r.params["p1_center"].value
+    # Poisson maximum likelihood gives the same answer
+    r2 = m.fit(p, x, y, method="poisson", counts=y)
+    assert r2.params["p2_hwhm"].value == pytest.approx(0.003, rel=0.03)
+
+
+def test_reorder_renames_constraints():
+    m = FitModel(peaks=["gauss", "lorentz", "lorsq"])
+    p = m.make_params()
+    p["p3_center"].set(expr="p1_center + 1")
+    for k in (1, 2, 3):
+        p[f"p{k}_height"].value = k
+    new = m.reorder(p, [3, 1, 2])
+    assert m.peaks == ["lorsq", "gauss", "lorentz"]
+    assert new["p1_center"].expr == "p2_center + 1"
+    assert [new[f"p{k}_height"].value for k in (1, 2, 3)] == [3, 1, 2]
+
+
+def test_user_function_and_corrections():
+    m = FitModel(peaks=["uf"], bg_order=0, uf_expr="h*exp(-(x-c)/w) + u1")
+    m.udfa = (5.0,) + (0.0,) * 9
+    p = m.make_params()
+    p["p1_height"].value, p["p1_center"].value, p["p1_hwhm"].value = 2, 0, 1
+    assert m.evaluate(p, np.array([0.0]))[0] == pytest.approx(7.0)
+    assert bose_factor(np.array([0.0]), 10)[0] == 1.0
+    assert bose_factor(np.array([1.0]), 48.0)[0] == pytest.approx(1 / (1 - np.exp(-1)))
+    assert form_factor_sq(np.array([0.0]), (0.5, 1, 0.3, 1, 0.1, 1, 0.1))[0] == pytest.approx(1.0)
+    m.corr = Corrections(bose_T=48.0)
+    p["p1_hwhm"].value = 1e9  # flat peak
+    assert m.evaluate(p, np.array([1.0]))[0] == pytest.approx(7 / (1 - np.exp(-1)), rel=1e-6)
+
+
+def test_summation_and_dataops():
+    x = np.linspace(-1, 1, 201)
+    y = 10 + 100 * np.exp(-LN2 * x**2 / 0.1**2)
+    val, err, bl, br = summation(x, y, np.sqrt(y), 20, 20)
+    assert val == pytest.approx(100 * 0.1 * np.sqrt(np.pi / LN2), rel=0.01)
+    e = np.ones_like(y)
+    nx, ny, ne = transform(x, y, e, "2*x+1", "y*3")
+    assert nx[0] == -1 and ny[0] == pytest.approx(3 * y[0]) and ne[0] == pytest.approx(3)
+    ax, ay, ae = average(x, y, e, 21)
+    assert len(ax) == 21 and ax[0] == -1 and ax[-1] == 1
+    sx, sy, se = combine((x, y, e), (x, y, e), "subtract")
+    assert np.allclose(sy, 0) and np.allclose(se, np.sqrt(2))
+    px, py, pe = combine((x[:50], y[:50], e[:50]), (x[50:], y[50:], e[50:]), "append")
+    assert np.allclose(px, x)
+
+
+from pydiffit.batch import match_peaks  # noqa: E402
+
+
+def _row(peaks, ok=True):
+    r = {"scan": "s", "ok": ok, "peaks": " ".join(t for t, _, _ in peaks)}
+    for k, (t, c, w) in enumerate(peaks, start=1):
+        r[f"p{k}_center"], r[f"p{k}_hwhm"], r[f"p{k}_height"] = c, w, 10.0 * k
+    return r
+
+
+def test_match_peaks_changing_number_and_drift():
+    rows = [_row([("gauss", 0.0, 0.001)]),
+            _row([("gauss", -0.012, 0.003), ("lorentz", 0.0, 0.001), ("gauss", 0.012, 0.003)]),
+            _row([("gauss", -0.018, 0.0023), ("lorentz", 0.0001, 0.001), ("gauss", 0.0186, 0.0024)]),
+            _row([("gauss", 0.0, 0.0008)])]
+    new, types, assign = match_peaks(rows)
+    assert types == ["gauss", "lorentz", "gauss"] or types[1] in ("gauss", "lorentz")
+    assert [r.get("p2_center") for r in new] == [0.0, 0.0, 0.0001, 0.0]
+    assert new[0].get("p1_center") is None and new[2]["p1_center"] == -0.018
+    assert new[2]["p3_center"] == 0.0186
+    assert assign[1] == {1: 1, 2: 2, 3: 3} and assign[3] == {1: 2}
+    assert new[0]["peaks"] == "- gauss -"
+
+
+def test_match_peaks_narrow_and_broad_same_center():
+    rows = [_row([("gauss", 0.0, 0.0005), ("lorsq", 0.0, 0.003)]),
+            _row([("lorsq", 0.0001, 0.002), ("gauss", 0.0001, 0.0005)])]  # swapped order
+    new, types, _ = match_peaks(rows)
+    assert types == ["gauss", "lorsq"]
+    assert new[1]["p1_hwhm"] == 0.0005 and new[1]["p2_hwhm"] == 0.002
+
+
+from pydiffit.readers import read_folder  # noqa: E402
+
+
+def _bluesky_file(path, motor, n, temp, with_data=True):
+    with h5py.File(path, "w") as f:
+        f.attrs["default"] = "entry"
+        e = f.create_group("entry")
+        e.attrs["default"] = "data"
+        e["title"] = "S0001-scan"
+        d = e.create_group("data")
+        d.attrs["signal"] = "APD"
+        if with_data:
+            x = np.linspace(-1, 1, n)
+            d[motor] = x
+            d["APD"] = 100 * np.exp(-x**2 / 0.02) + 5
+            d["gI0"] = np.full(n, 1000.0)
+            d["EPOCH"] = np.arange(n, dtype=float)
+        md = e.create_group("instrument/bluesky/metadata")
+        md["hints"] = (f"detectors:\n- APD\ndimensions:\n- !!python/tuple\n  - - {motor}\n"
+                       "  - primary\nmonitor: gI0\n")
+        md["plan_name"] = "scan"
+        md["num_points"] = n
+        b = e.create_group("instrument/bluesky/streams/baseline/temp_sample")
+        b["value_start"], b["value_end"] = temp - 0.1, temp + 0.1
+        h = e.create_group("instrument/bluesky/streams/baseline/temp_sample_setpoint")
+        h["value_start"], h["value_end"] = 99.0, 99.0
+
+
+def test_read_folder_one_scan_per_file(tmp_path):
+    _bluesky_file(tmp_path / "scan_000001_master.hdf", "huber_euler_mu", 21, 10.0)
+    _bluesky_file(tmp_path / "scan_000002_master.hdf", "energy", 11, 20.0)
+    _bluesky_file(tmp_path / "scan_000003_master.hdf", "energy", 11, 20.0, with_data=False)
+    (tmp_path / "spec_file.dat").write_text("#S 1 ascan\n#L a  b\n1 2\n")
+    scans = read_folder(str(tmp_path))
+    assert [s.name.split()[0] for s in scans] == ["scan_000001", "scan_000002"]
+    assert read_folder.skipped == ["scan_000003_master.hdf"]
+    s = scans[0]
+    assert s._columns is None  # nothing loaded while listing
+    assert (s.default_x, s.default_y, s.default_mon) == ("huber_euler_mu", "APD", "gI0")
+    assert len(s.columns["APD"]) == 21
+    assert s.meta["T_temp_sample (baseline)"] == pytest.approx(10.0)
+    assert not any("setpoint" in k for k in s.meta)
+    assert scans[1].default_x == "energy"
+
+
+def test_spec_bluesky_single_space_labels(tmp_path):
+    f = tmp_path / "bs.dat"
+    f.write_text("#S 1 scan(detectors=['scaler1'], num=3)\n"
+                 "#MD hints = {'dimensions': [(['mu'], 'primary')], 'monitor': 'gI0', "
+                 "'detectors': ['APD']}\n#N 4\n#L mu Epoch gI0 APD\n"
+                 "1 0 1000 5\n2 1 1000 50\n3 2 1000 6\n")
+    (s,) = read_file(str(f))
+    assert s.labels() == ["mu", "Epoch", "gI0", "APD"]
+    assert (s.default_x, s.default_y, s.default_mon) == ("mu", "APD", "gI0")
+
+
+from pydiffit.readers import (  # noqa: E402
+    describe_scan,
+    parse_bluesky_command,
+    parse_bluesky_plan_args,
+    parse_classic_spec_command,
+)
+
+
+def test_scan_descriptions():
+    p = parse_bluesky_command("lup(detectors=['scaler1'], num=11, args='['huber_euler_gamma', "
+                              "-0.05, 0.05]', per_step='None')")
+    assert describe_scan(*p, npts=11) == "lup  huber_euler_gamma -0.05..0.05  (11 pts)"
+    p = parse_bluesky_command("hklscan(detectors=['s'], num=41, args='['h', 0.98, 1.1, 'k', 1.02, "
+                              "0.9, 'l', 7e-08, 7e-08]', per_step='None')")
+    assert describe_scan(*p, npts=20) == "hklscan  h 0.98..1.1, k 1.02..0.9  (20/41 pts)"
+    p = parse_bluesky_command("grid_scan(detectors=['s'], args='['h', 0.7, 1.3, 121, 'k', 0.7, "
+                              "1.3, 121, False]', per_step='None')")
+    assert p[2] == 121 * 121 and p[1][0] == ("h", 0.7, 1.3, 121)
+    assert parse_bluesky_command("hklscan  -0.04 0.04  0 0  3 3  200 0.5") is None
+    p = parse_classic_spec_command("hklscan  -0.04 0.04  0 0  3 3  200 0.5")
+    assert describe_scan(*p, npts=201) == "hklscan  H -0.04..0.04  (201 pts)"
+    p = parse_classic_spec_command("a2scan tth 38 40 th 20 21 50 1")
+    assert describe_scan(*p, npts=51) == "a2scan  tth 38..40, th 20..21  (51 pts)"
+    yaml = ("args:\n- EpicsMotor(prefix='4idgSoft:m4', name='huber_euler_mu', parent='x',\n"
+            "  timeout=None)\n- 26.5\n- 30.5\ndetectors:\n- foo\nnum: 31\n")
+    assert parse_bluesky_plan_args(yaml) == ["huber_euler_mu", 26.5, 30.5]
+
+
+def test_short_labels(tmp_path):
+    from pydiffit.readers import short_label
+
+    assert short_label("lup", "huber_euler_phi", 21, 21) == "lup huber_euler_phi  (21 pts)"
+    assert short_label("scan", "mu", 56, 61) == "scan mu  (56/61 pts)"
+    f = tmp_path / "bs.dat"
+    f.write_text("#S 7 lup(detectors=['s'], num=3, args='['mu', -1, 1]', per_step='None')\n"
+                 "#L mu APD\n1 5\n2 50\n3 6\n")
+    (s,) = read_file(str(f))
+    assert s.name == "#S 7    lup mu  (3 pts)"
+
+
+def test_read_folder_merges_primary_stream(tmp_path):
+    """entry/data can miss columns (POLAR Eiger scans); take them from the
+    Bluesky primary stream (<name>/value)."""
+    p = tmp_path / "scan_000035_master.hdf"
+    _bluesky_file(p, "huber_euler_h", 11, 10.0)
+    with h5py.File(p, "a") as f:
+        del f["entry/data/huber_euler_h"]
+        md = f["entry/instrument/bluesky/metadata"]
+        del md["hints"]
+        md["hints"] = ("detectors:\n- eiger_stats2_total\ndimensions:\n- !!python/tuple\n"
+                       "  - - huber_euler_h\n  - primary\nmonitor: gI0\n")
+        prim = f.create_group("entry/instrument/bluesky/streams/primary")
+        prim["huber_euler_h/value"] = np.linspace(0.8, 1.2, 11)
+        prim["eiger_stats2_total/value"] = np.arange(11.0)
+        prim["eiger_image/time"] = np.arange(11.0)  # no 'value': ignored
+    (s,) = read_folder(str(tmp_path))
+    assert (s.default_x, s.default_y, s.default_mon) == ("huber_euler_h", "eiger_stats2_total",
+                                                         "gI0")
+    assert s.columns["huber_euler_h"][-1] == pytest.approx(1.2)
+    assert "APD" in s.columns and "eiger_image" not in s.columns
+
+
+def test_classic_hklscan_default_x(tmp_path):
+    f = tmp_path / "c.spc"
+    f.write_text("#S 1  hklscan  0 0  0 0  1.8 2.2  2 1\n#L H  K  L  APD\n"
+                 "0 0 1.8 5\n0 0 2.0 50\n0 0 2.2 6\n"
+                 "#S 2  hklscan  -0.04 0.04  0 0  3 3  2 1\n#L H  K  L  APD\n"
+                 "-0.04 0 3 5\n0 0 3 50\n0.04 0 3 6\n")
+    s1, s2 = read_file(str(f))
+    assert s1.default_x == "L" and s2.default_x == "H"
+    assert s1.name == "#S 1    hklscan L  (3 pts)"
+
+
+def test_spec_metadata(tmp_path):
+    f = tmp_path / "m.spc"
+    f.write_text("#F m\n#O0 4C Two Theta  4C Theta       Chi\n#O1 Cryo Z  Phi\n\n"
+                 "#S 1  ascan  th 1 2  2 1\n#P0 39.3 22.7 -90.4\n#P1 760.5 -6.9\n"
+                 "#Q 0.04 0 3.0008\n#U Energy: 2.8387\n#U AMI_Field: 0.000        kG\n"
+                 "#X Control: 41K  Sample: 41.116K Sensor3: 0K\n#L 4C Theta  APD\n"
+                 "1 5\n1.5 50\n2 6\n")
+    (s,) = read_file(str(f))
+    m = s.meta
+    assert m["md:4C Two Theta"] == 39.3 and m["md:Chi"] == -90.4 and m["md:Phi"] == -6.9
+    assert m["md:Q_L"] == 3.0008 and m["md:Energy"] == 2.8387 and m["md:AMI_Field"] == 0.0
+    assert m["T_Sample (header)"] == 41.116 and "T_Sensor3 (header)" not in m
+
+
+def test_fio_reader_and_folder(tmp_path):
+    from pydiffit.readers import read_fio
+
+    hdr = ("!\n! Comments\n%c\n Filename: s_{n}.fio\n Start_time: 5:06:17 PM on Wed, Dec 13, 2000\n"
+           " Scan_type: WS\n!\n! Parameter\n%p\n monow= -5.44682\n Ring current =  82.71 \n"
+           " Wavelength = 0.107610\n sample_temp = {t}\n!\n! Data\n%d\n Col 1 xValues float\n"
+           " Col 2 lambda float\n Col 3 temperature_s float\n")
+    for n, t in ((2, 10.0), (10, 20.0)):
+        body = "".join(f"{x:g} {100 * np.exp(-x * x / 0.1) + 5:g} {t}\n" for x in np.linspace(-1, 1, 9))
+        (tmp_path / f"s_{n}.fio").write_text(hdr.replace("{n}", str(n)).replace("{t}", str(t)) + body)
+    (tmp_path / "s_5.fio").write_text(hdr.replace("{n}", "5").replace("{t}", "1").split("%d")[0])
+    s = read_fio(str(tmp_path / "s_2.fio"))
+    assert s.labels() == ["WS", "lambda", "temperature_s"]
+    assert (s.default_x, s.default_y) == ("WS", "lambda")
+    assert s.meta["md:Ring current"] == 82.71 and s.meta["md:monow"] == -5.44682
+    assert s.meta["Scan_type"] == "WS" and s.name == "s_2  WS  (9 pts)"
+    scans = read_folder(str(tmp_path))
+    assert [x.name.split()[0] for x in scans] == ["s_2", "s_10"]  # numeric order
+    assert read_folder.skipped == ["s_5.fio"]  # no data section
+
+
+def test_fio_online_prefixed_columns(tmp_path):
+    from pydiffit.readers import read_fio
+
+    x = np.linspace(41.9, 42.9, 11)
+    rows = "".join(f"{a:g} {a:g} {100 * np.exp(-(a - 42.4) ** 2 / 0.01) + 5:g} 9300\n" for a in x)
+    (tmp_path / "hfb_01525.fio").write_text(
+        "!\n%c\n EXP_MOT17-Scan started at 19-Sep-2010 07:18:40, ended 07:20:32\n"
+        "%p\n ENERGY  =  8068.68\n%d\n Col 1 HFB_01525_POS  FLOAT\n"
+        " Col 2 HFB_01525_EXP_MOT17  FLOAT\n Col 3 HFB_01525_EXP_C01_POINT_DETECTOR  FLOAT\n"
+        " Col 4 HFB_01525_EXP_VFC01_BEAM_MONITOR_VERT.  FLOAT\n" + rows)
+    s = read_fio(str(tmp_path / "hfb_01525.fio"))
+    assert s.labels()[:2] == ["POS", "EXP_MOT17"]
+    assert (s.default_x, s.default_y) == ("POS", "EXP_C01_POINT_DETECTOR")
+    assert s.default_mon == "EXP_VFC01_BEAM_MONITOR_VERT."
+    assert s.name == "hfb_01525  EXP_MOT17  (11 pts)" and s.meta["md:ENERGY"] == 8068.68

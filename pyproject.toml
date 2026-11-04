@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pydiffit"
+dynamic = ["version"]
+description = "Peak fitting of diffraction scans: Python port of DIFFIT (Brueckel, Vrtis)"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "Jörg Strempfer, Argonne National Laboratory" }]
+dependencies = ["numpy>=1.22", "scipy>=1.8", "matplotlib>=3.5", "lmfit>=1.2", "h5py>=3.6"]
+
+[project.optional-dependencies]
+qt = ["PySide6>=6.4"]
+test = ["pytest"]
+
+[project.gui-scripts]
+pydiffit = "pydiffit.__main__:main"
+
+[tool.setuptools]
+packages = ["pydiffit"]
+
+[tool.setuptools.package-data]
+pydiffit = ["help.html", "diffit_original.hlp"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pydiffit.__version__" }

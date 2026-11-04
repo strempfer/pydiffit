@@ -1,0 +1,9 @@
+# python -m pip install -r requirements.txt   (Python 3.9 or newer)
+# Tk is only needed for the old interface (--tk); pip does not install it
+# (on Linux: 'sudo apt install python3-tk' or 'sudo dnf install python3-tkinter').
+numpy>=1.22
+scipy>=1.8
+matplotlib>=3.5
+lmfit>=1.2
+h5py>=3.6
+PySide6>=6.4      # Qt interface (without it pydiffit falls back to Tk)
