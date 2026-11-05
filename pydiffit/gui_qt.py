@@ -695,7 +695,13 @@ class App(Core, W.QMainWindow):
         t = W.QTableWidget(0, 7)
         t.setHorizontalHeaderLabels(["name", "value", "error", "vary", "min", "max", "expr"])
         t.verticalHeader().setVisible(False)
-        t.verticalHeader().setDefaultSectionSize(t.fontMetrics().height() + 6)
+        f = t.font()  # a bit smaller and tighter than the default: more parameters visible
+        f.setPointSizeF(max(8.0, f.pointSizeF() * 0.88))
+        t.setFont(f)
+        t.horizontalHeader().setFont(f)
+        row_h = t.fontMetrics().height() + 2
+        t.verticalHeader().setMinimumSectionSize(row_h)
+        t.verticalHeader().setDefaultSectionSize(row_h)
         t.setSelectionBehavior(W.QAbstractItemView.SelectRows)
         t.setSelectionMode(W.QAbstractItemView.SingleSelection)
         t.setEditTriggers(W.QAbstractItemView.DoubleClicked | W.QAbstractItemView.EditKeyPressed)
@@ -706,7 +712,7 @@ class App(Core, W.QMainWindow):
         t.setContextMenuPolicy(Qt.CustomContextMenu)
         t.customContextMenuRequested.connect(self.on_tree_menu)
         t.itemChanged.connect(self.on_item_changed)
-        t.setMinimumHeight((t.fontMetrics().height() + 6) * 9)
+        t.setMinimumHeight(row_h * 9)
         t.cellDoubleClicked.connect(self.on_cell_double)
         self.table = t
         PL.addWidget(t)
