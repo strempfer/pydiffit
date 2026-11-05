@@ -364,6 +364,9 @@ class QtBackend:
     def showinfo(self, title, msg, **kw):
         W.QMessageBox.information(self._parent(kw), title, str(msg))
 
+    def askyesno(self, title, msg, **kw):
+        return W.QMessageBox.question(self._parent(kw), title, str(msg)) == W.QMessageBox.Yes
+
     def askopenfilename(self, title="Open", initialdir="", filetypes=None, **kw):
         p, _ = W.QFileDialog.getOpenFileName(self._parent(kw), title, initialdir or "",
                                              _filters(filetypes))
@@ -553,10 +556,13 @@ class App(Core, W.QMainWindow):
         lw.itemSelectionChanged.connect(lambda: self.select_scan())
         self.lst = ListAdapter(lw)
         L.addWidget(lw, 1)
-        goto = line(width=70, on_return=self.goto_scan)
-        self.var_goto = LineVar(goto)
-        L.addWidget(hbox(button("< Prev (GD -)", lambda: self.step_scan(-1)),
-                         button("Next > (GD +)", lambda: self.step_scan(1)), "go to", goto))
+        step = W.QSpinBox()
+        step.setRange(1, 1000)
+        step.setValue(1)
+        step.setToolTip("number of scans Prev and Next move")
+        self.var_step = LineVar(step)
+        L.addWidget(hbox(button("< Prev", lambda: self.step_scan(-1)),
+                         button("Next >", lambda: self.step_scan(1)), "step", step))
         r1, r2, r3 = (line(width=70, on_return=self.select_range),
                       line(width=70, on_return=self.select_range),
                       line("1", width=40, on_return=self.select_range))
@@ -714,6 +720,9 @@ class App(Core, W.QMainWindow):
         self.var_maxfev = LineVar(mf)
         R.addWidget(hbox(button("FIT (LS)", self.do_fit, is_bold=True),
                          button("Undo", self.undo),
+                         button("Add to results", self.add_to_results,
+                                tip="put this fit into the batch results (replaces the "
+                                    "scan's row if it is there)"),
                          button("Batch run", self.batch_fit, is_bold=True),
                          "method", mc, "max evals", mf))
         sl, sr = (line("5", width=45, on_return=lambda: self.run_summation(long=False)),
@@ -947,11 +956,49 @@ class BatchWindowQt(BatchCore, W.QWidget):
                  title="Batch fit results"):
         W.QWidget.__init__(self, master, Qt.Window)
         self.setWindowTitle(title)
-        self.resize(1300, 780)
+        self.resize(1600, 780)
         self.init_batch(master, rows, peaks, raw_rows, assignments)
         split = W.QSplitter(Qt.Horizontal)
         top = W.QHBoxLayout(self)
         top.addWidget(split)
+
+        # scan list: click shows the fit in the main window; buttons change the order
+        scans = W.QWidget()
+        S = W.QVBoxLayout(scans)
+        S.setContentsMargins(6, 6, 0, 6)
+        S.addWidget(W.QLabel("Scans (click: show fit):"))
+        tw = W.QTreeWidget()
+        tw.setColumnCount(3)
+        tw.setHeaderLabels(["#", "scan", "intensity"])
+        tw.setRootIsDecorated(False)
+        tw.setUniformRowHeights(True)
+        tw.setSelectionMode(W.QAbstractItemView.SingleSelection)
+        tw.itemSelectionChanged.connect(self._list_selection_changed)
+        tw.itemPressed.connect(lambda it, _c: self.show_row(tw.indexOfTopLevelItem(it)))
+        self.tw_scans = tw
+        self._quiet_list = False
+        S.addWidget(tw, 1)
+        sc = W.QComboBox()
+        sc.addItems([self.MANUAL] + self.sort_choices())
+        sc.setToolTip("order of the scans; new scans are inserted accordingly "
+                      "(in a hand-made order: at the end)")
+        sc.activated.connect(lambda _i: self._sort_changed())
+        self.cb_sort = sc
+        sd = W.QCheckBox("descending")
+        sd.toggled.connect(lambda _c: self._sort_changed())
+        self.chk_sort_desc = sd
+        S.addWidget(hbox("sort by", sc))
+        S.addWidget(sd)
+        S.addWidget(hbox(button("Up", lambda: self.move_row("up")),
+                         button("Down", lambda: self.move_row("down"))))
+        S.addWidget(hbox(button("Top", lambda: self.move_row("top")),
+                         button("Bottom", lambda: self.move_row("bottom"))))
+        S.addWidget(hbox(button("Remove", self.remove_row,
+                                tip="remove the selected scan from the batch results"),
+                         button("Clear", self.clear_results,
+                                tip="remove all scans from the batch results")))
+        split.addWidget(scans)
+
         left = W.QWidget()
         L = W.QVBoxLayout(left)
 
@@ -960,9 +1007,12 @@ class BatchWindowQt(BatchCore, W.QWidget):
         XL = W.QGridLayout(xg)
         rb_scan, rb_temp, rb_other = (W.QRadioButton("scan number"), W.QRadioButton("temperature"),
                                       W.QRadioButton("other /\nmetadata"))
+        rb_pos = W.QRadioButton("list position")
+        rb_pos.setToolTip("order of the scan list on the left (Up/Down/Top/Bottom)")
         rb_scan.setChecked(True)
-        self.var_xmode = ChoiceVar({"scan": rb_scan, "temp": rb_temp, "other": rb_other})
-        for b in (rb_scan, rb_temp, rb_other):
+        self.var_xmode = ChoiceVar({"scan": rb_scan, "pos": rb_pos, "temp": rb_temp,
+                                    "other": rb_other})
+        for b in (rb_scan, rb_pos, rb_temp, rb_other):
             b.toggled.connect(lambda on: on and self.plot())
         ct = W.QComboBox()
         ct.addItems(self.temps)
@@ -989,6 +1039,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
         xe.toggled.connect(lambda _c: self.plot())
         self.var_xerr = CheckVar(xe)
         XL.addWidget(rb_scan, 0, 0)
+        XL.addWidget(rb_pos, 0, 1)
         XL.addWidget(rb_temp, 1, 0)
         XL.addWidget(ct, 1, 1)
         XL.addWidget(rb_other, 2, 0, 2, 1)
@@ -1063,14 +1114,10 @@ class BatchWindowQt(BatchCore, W.QWidget):
                          button("Table", self.show_table)))
         L.addWidget(hbox(button("Save results", self.save_results),
                          button("Load results", self.master_app.load_batch_results)))
-        nbad = sum(not r.get("ok", True) for r in rows)
-        txt = f"{len(rows)} scans, {nbad} failed" if nbad else f"{len(rows)} scans"
-        if assignments is not None:
-            txt += ".\nPeaks are matched between scans by position and numbered left to right"
-        info = W.QLabel(txt + ". Click a point to show that fit.")
-        info.setWordWrap(True)
-        info.setStyleSheet("color: firebrick;" if nbad else "color: gray;")
-        L.addWidget(info)
+        self.lbl_info = W.QLabel()
+        self.lbl_info.setWordWrap(True)
+        L.addWidget(self.lbl_info)
+        self.update_info()
         split.addWidget(left)
 
         right = W.QWidget()
@@ -1081,11 +1128,86 @@ class BatchWindowQt(BatchCore, W.QWidget):
         RL.addWidget(self.canvas, 1)
         self.canvas.mpl_connect("pick_event", self.on_pick)
         split.addWidget(right)
-        split.setSizes([420, 880])
+        split.setSizes([250, 420, 880])
         compact_mac(left)
+        compact_mac(scans)
+        self.show_sort_state()
+        self.fill_scan_list()
         self.fill_others()
         self.plot()
         self.show()
+
+    # scan list, sorting and info hooks for BatchCore
+    MANUAL = "manual (as arranged)"
+
+    def show_sort_state(self):
+        if not hasattr(self, "cb_sort"):
+            return
+        for w, v in ((self.cb_sort, self.sort_key or self.MANUAL),
+                     (self.chk_sort_desc, self.sort_desc)):
+            w.blockSignals(True)
+            if w is self.cb_sort:
+                if w.findText(v) < 0:
+                    w.addItem(v)
+                w.setCurrentText(v)
+            else:
+                w.setChecked(v)
+            w.blockSignals(False)
+
+    def _sort_changed(self):
+        key = self.cb_sort.currentText()
+        self.sort_by(None if key == self.MANUAL else key, self.chk_sort_desc.isChecked())
+
+    def update_info(self):
+        nbad = sum(not r.get("ok", True) for r in self.rows)
+        n = len(self.rows)
+        txt = f"{n} scans, {nbad} failed" if nbad else f"{n} scans"
+        if self.assignments is not None:
+            txt += ".\nPeaks are matched between scans by position and numbered left to right"
+        self.lbl_info.setText(txt + ". Click a point or a scan to show that fit.")
+        self.lbl_info.setStyleSheet("color: firebrick;" if nbad else "color: gray;")
+
+    def fill_scan_list(self):
+        self._quiet_list = True
+        try:
+            self.tw_scans.clear()
+            for i, r in enumerate(self.rows):
+                it = W.QTreeWidgetItem([str(i + 1), r.get("scan", ""),
+                                        fmt(self.row_intensity(i))])
+                it.setTextAlignment(0, Qt.AlignRight | Qt.AlignVCenter)
+                it.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
+                if not r.get("ok", True):
+                    for c in range(3):
+                        it.setForeground(c, QtGui.QColor("firebrick"))
+                    it.setToolTip(1, "fit failed")
+                self.tw_scans.addTopLevelItem(it)
+            for c in range(3):
+                self.tw_scans.resizeColumnToContents(c)
+        finally:
+            self._quiet_list = False
+
+    def selected_row(self):
+        items = self.tw_scans.selectedItems()
+        return self.tw_scans.indexOfTopLevelItem(items[0]) if items else None
+
+    def select_list_row(self, i):
+        """Select row i without showing it again (programmatic selection)."""
+        self._quiet_list = True
+        try:
+            it = self.tw_scans.topLevelItem(i)
+            if it is not None:
+                self.tw_scans.setCurrentItem(it)
+                self.tw_scans.scrollToItem(it)
+        finally:
+            self._quiet_list = False
+
+    def _list_selection_changed(self):
+        """Keyboard navigation shows the fit; mouse clicks do it in itemPressed (also
+        for the row that is already selected)."""
+        i = self.selected_row()
+        if (not self._quiet_list and i is not None
+                and W.QApplication.mouseButtons() == Qt.NoButton):
+            self.show_row(i)
 
     # window helpers for BatchCore.replace_row
     def is_open(self):

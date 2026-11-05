@@ -142,8 +142,8 @@ moves is shown and used as X, even though SPEC always writes H first.</p>
   <li><b>NeXus or HDF5 files with several entries:</b> each top-level group is one scan. The NeXus attributes <code>@default</code>, <code>@signal</code> and <code>@axes</code> pick X and Y.</li>
   <li><b>ASCII columns:</b> whitespace, comma or semicolon separated, <code>#</code> comments, an optional header line with column names. A third column is offered as the error column.</li>
 </ul>
-<p><i>File &gt; HDF5 tree</i> shows the structure of the current HDF5 file. <i>go to</i> jumps to a scan by number,
-and <i>Prev</i> and <i>Next</i> step through the list, like diffit's <code>GD -</code> and <code>GD +</code>.</p>
+<p><i>File &gt; HDF5 tree</i> shows the structure of the current HDF5 file. <i>Prev</i> and <i>Next</i> step through the list,
+like diffit's <code>GD -</code> and <code>GD +</code>, by the number of scans set in <i>step</i> (default 1).</p>
 <div class="note">Opening a new file or folder clears the model, the fit range and the exclusions, because a
 model from other data is usually far off scale. <kbd>Cmd</kbd>+<kbd>Z</kbd> brings the old model back. Moving
 between scans of the same file keeps the model.</div>
@@ -238,6 +238,7 @@ If the resolution is known, enter it as <i>Resolution HWHM</i> and use <code>lor
   <tr><td>Groups</td><td>Right-click: fix or free all heights, centers, widths, the background, or everything.</td></tr>
   <tr><td>Cancel all constraints</td><td><i>Model &gt; Cancel all constraints</i>, like <code>LC CAN</code>.</td></tr>
   <tr><td>Undo</td><td><kbd>Cmd</kbd>+<kbd>Z</kbd> or <i>Undo</i> reverses the last 30 changes, including fits.</td></tr>
+  <tr><td>Add to results</td><td>Puts the fit of the current scan into the batch results, as a batch run does. If the scan is there already, its row is replaced. Otherwise the scan is inserted according to the sort order of the results window, by scan number unless chosen otherwise, or at the end after the scans were arranged by hand. Without a results window a new one is opened.</td></tr>
 </table>
 <p>Parameter names are <code>bg0</code>, <code>bg1</code>, <code>bg2</code> and <code>p&lt;n&gt;_height</code>, <code>p&lt;n&gt;_center</code>, <code>p&lt;n&gt;_hwhm</code>.</p>
 
@@ -299,10 +300,12 @@ pick the detector by hand before starting, so that all scans are fitted with the
   <li><b>X axis.</b> Scan number; temperature, with the sensor chosen from the columns, the SPEC <code>#X</code> header or the Bluesky baseline; or any other quantity or metadata. Only values that change between the scans are listed, and a filter narrows the list. X error bars show the spread during each scan where known.</li>
   <li><b>Layouts.</b> One panel per quantity, all in one plot, or one plot normalized to the first good fit.</li>
   <li><b>Options.</b> Error bars, lines, log y, and failed fits drawn as open symbols or hidden.</li>
-  <li><b>Click a point</b> to show that scan in the main window with the model it was fitted with.</li>
+  <li><b>One results window.</b> All fit results are collected in one window: every batch run, <i>Add to results</i> in the main window and loaded results are added to it. A scan that is there already gets its row replaced. <i>Remove</i> takes the selected scan out, <i>Clear</i> removes all scans. Summation runs open their own window.</li>
+  <li><b>Scan list.</b> On the left, every scan with its position, name and intensity (sum of the peak integrals, or the summation integral); failed fits in red. <i>Sort by</i> orders the scans by scan number (default), temperature, metadata such as the field, other values or a peak parameter, optionally descending; new scans are inserted accordingly. <i>Up</i>, <i>Down</i>, <i>Top</i> and <i>Bottom</i> arrange the scans by hand; new scans then go to the end. The order is used for the table, CSV, saved results and peak matching, and for the x axis <i>list position</i>.</li>
+  <li><b>Click a point</b> or a scan in the list to show that scan in the main window with the model it was fitted with.</li>
   <li><b>Output.</b> <i>Table</i>, <i>Save CSV</i> and <i>Save plot</i> as PNG, PDF or SVG.</li>
-  <li><b>Save and load results.</b> <i>Save results</i> writes all rows with their fitted models to a JSON file in the data folder. <i>Load results</i>, here or in <i>Fit &gt; Load batch results</i>, opens such a file in a new batch window. If none of its scans is loaded, the data file or folder it came from is opened. Scans are found again by name, so clicking a point and re-fitting work as after a batch run.</li>
-  <li><b>Re-fit a scan.</b> After a click on a point, fitting that scan again in the main window, for example with more peaks, replaces its row in the batch results.</li>
+  <li><b>Save and load results.</b> <i>Save results</i> writes all rows with their fitted models to a JSON file in the data folder. <i>Load results</i>, here or in <i>Fit &gt; Load batch results</i>, adds such a file to the results window, with its sort order if the window is new. If none of its scans is loaded, the data file or folder it came from is opened. Scans are found again by name, so clicking a point and re-fitting work as after a batch run.</li>
+  <li><b>Re-fit a scan.</b> After a click on a point or a scan, fitting that scan again in the main window, for example with more peaks, replaces its row in the batch results, wherever it is in the list. <i>Add to results</i> in the main window adds other scans.</li>
 </ul>
 <p>Metadata entries start with <code>md:</code>. For Bluesky HDF5 scans they are all baseline readings, such as
 motor positions, magnet field and energy. For classic SPEC files they are the motor positions from

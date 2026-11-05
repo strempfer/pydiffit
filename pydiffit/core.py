@@ -145,6 +145,41 @@ def BatchWindow(master, rows, peaks=None, raw_rows=None, assignments=None,  # no
                                       assignments=assignments, title=title)
 
 
+def batch_rows(raw):
+    """Rows for a batch results window from the rows of the fits (in list order):
+    (rows, track types, assignments).  Fit results get their peaks matched between
+    scans (match_peaks); every row gets its 1-based list_position."""
+    if any(r.get("_state") for r in raw):
+        rows, types, assign = match_peaks(raw)
+    else:  # summation results
+        rows, types, assign = [dict(r) for r in raw], [], None
+    for n, r in enumerate(rows, start=1):
+        r["list_position"] = n
+    return rows, types, assign
+
+
+def sort_raw(raw, key, desc=False):
+    """Rows of the fits ordered by the value of `key` in the batch rows (peak keys
+    after matching); rows without a value last, ties keep their order."""
+    rows, _, _ = batch_rows(raw)
+    vals = [rows[i].get(key, np.nan) for i in range(len(raw))]
+
+    def rank(i):
+        v = vals[i]
+        ok = isinstance(v, (int, float)) and np.isfinite(v)
+        return (not ok, (-v if desc else v) if ok else 0)
+
+    return [raw[i] for i in sorted(range(len(raw)), key=rank)]
+
+
+def same_scan(a, b):
+    """Two result rows of the same scan: same name and, where known, same file."""
+    if a.get("scan") != b.get("scan"):
+        return False
+    sa, sb = a.get("_source"), b.get("_source")
+    return not (sa and sb) or os.path.abspath(sa) == os.path.abspath(sb)
+
+
 class Core:
     """State and logic of the main window (see module docstring)."""
 
@@ -152,7 +187,8 @@ class Core:
         self.scans = []
         self.scan = None
         self.path = None
-        self.batch_link = None  # (batch window, row) shown via a click in batch results
+        self.batch_link = None  # (batch window, row dict) shown via a click in batch results
+        self.results_window = None  # the one batch fit results window
         self.x = self.y = self.e = self.counts = None
         self.model = FitModel(peaks=[], bg_order=1)
         self.params = self.model.make_params()
@@ -387,10 +423,15 @@ class Core:
         TextWindow(self, f"HDF5 tree: {os.path.basename(path)}", hdf5_tree(path))
 
     def step_scan(self, d):
+        """Prev (d = -1) / Next (d = 1), by the number of scans in the step field."""
         if not self.scans:
             return
+        try:
+            step = max(1, int(self.var_step.get()))
+        except ValueError:
+            step = 1
         sel = self.lst.curselection()
-        self.show_scan_index((sel[0] if sel else 0) + d)
+        self.show_scan_index((sel[0] if sel else 0) + d * step)
 
     def show_scan_index(self, i):
         i = min(max(i, 0), len(self.scans) - 1)
@@ -428,18 +469,6 @@ class Core:
         msg += ". Press 'Batch run' to fit or sum them." if len(found) > 1 else ""
         self.set_status(msg)
         return found
-
-    def goto_scan(self):
-        key = self.var_goto.get().strip()
-        for i, s in enumerate(self.scans):
-            if key.isdigit() and scan_number(s, i) == int(key):
-                self.show_scan_index(i)
-                return
-        for i, s in enumerate(self.scans):
-            if s.name == key or key in s.name.split():
-                self.show_scan_index(i)
-                return
-        self.set_status(f"scan {key} not found")
 
     def select_scan(self, reset_columns=False):
         sel = self.lst.curselection()
@@ -1061,13 +1090,61 @@ class Core:
         link = getattr(self, "batch_link", None)
         if not link or self.scan is None:
             return
-        win, i = link
+        win, row = link
         index = self.scans.index(self.scan) if self.scan in self.scans else None
-        if not win.is_open() or index != win.raw_rows[i].get("list_index"):
+        i = win.row_index(row) if win.is_open() else None
+        if i is None or index != row.get("list_index"):
             return
-        new = win.replace_row(i, self.result_row(self.scan, index))
-        self.batch_link = (new, i)
+        new_row = self.result_row(self.scan, index)
+        new = win.replace_row(i, new_row)
+        self.batch_link = (new, new_row)
         self.set_status(f"Batch results updated for {self.scan.name}")
+
+    def fit_results_window(self):
+        win = self.results_window
+        return win if win is not None and win.is_open() else None
+
+    def merge_rows(self, new_rows, sort=None, select=None):
+        """Put fit results into the one batch results window: a row of a scan that is
+        there already is replaced, other rows are added; their place follows the
+        window's sorting (scan number by default), or the end in a hand-made order.
+        Without a window a new one is opened, sorted by `sort` (key, descending)."""
+        win = self.fit_results_window()
+        if win is None:
+            key, desc = sort or ("scan_number", False)
+            raw = sort_raw(new_rows, key, desc) if key else list(new_rows)
+            rows, types, assign = batch_rows(raw)
+            win = BatchWindow(self, rows, types, raw_rows=raw, assignments=assign)
+            win.set_sort_state(key, desc)
+            if select is not None and win.row_index(select) is not None:
+                win.select_list_row(win.row_index(select))
+        else:
+            raw = list(win.raw_rows)
+            for r in new_rows:
+                j = next((k for k, o in enumerate(raw) if same_scan(o, r)), None)
+                if j is None:
+                    raw.append(r)
+                else:
+                    raw[j] = r
+            win = win.set_rows(raw, select=select)
+        self.results_window = win
+        return win
+
+    def add_to_results(self):
+        """Put the fit of the current scan into the batch results, as a batch run
+        does (merge_rows)."""
+        if self.scan is None or self.x is None:
+            return
+        if self.result is None:
+            messagebox.showinfo("Add to results", "Fit the scan first.")
+            return
+        row = self.result_row(self.scan, self.scans.index(self.scan))
+        old = self.fit_results_window()
+        replaced = old is not None and any(same_scan(r, row) for r in old.raw_rows)
+        win = self.merge_rows([row], select=row)
+        self.batch_link = (win, row)
+        self.set_status(f"{'Replaced' if replaced else 'Added'} {self.scan.name} in the batch "
+                        f"results (row {win.row_index(row) + 1} of {len(win.raw_rows)})")
 
     def find_scan(self, row):
         """Index in the scan list of the scan a batch row belongs to, or None.  The
@@ -1108,12 +1185,12 @@ class Core:
             else:
                 self.open_file(src)
             self.process_events()
-        if any(r.get("_state") for r in rows):
-            matched, types, assign = match_peaks(rows)
-            win = BatchWindow(self, matched, types, raw_rows=rows, assignments=assign,
-                              title=st.get("title") or "Batch fit results")
+        if any(r.get("_state") for r in rows):  # fit results: into the one window
+            win = self.merge_rows(rows, sort=(st.get("sort", "scan_number"),
+                                              st.get("sort_desc", False)))
         else:
-            win = BatchWindow(self, rows, [], raw_rows=rows,
+            matched, _, _ = batch_rows(rows)
+            win = BatchWindow(self, matched, [], raw_rows=rows,
                               title=st.get("title") or "Batch summation (SU) results")
         found = sum(self.find_scan(r) is not None for r in rows)
         self.set_status(f"Loaded batch results from {p}: {found} of {len(rows)} scans "
@@ -1779,8 +1856,7 @@ class Core:
         self.lst.selection_clear(0, END)
         for i in sel:
             self.lst.selection_set(i)
-        matched, types, assign = match_peaks(rows)
-        BatchWindow(self, matched, types, raw_rows=rows, assignments=assign)
+        self.merge_rows(rows)
 
     def batch_summation(self, sel, su):
         """Batch run of SU: integral above a straight background for every scan,
@@ -1804,7 +1880,8 @@ class Core:
         for i in sel:
             self.lst.selection_set(i)
         self.set_status(f"Summation of {len(rows)} scans ({su[0]}+{su[1]} background points)")
-        BatchWindow(self, rows, [], raw_rows=rows, title="Batch summation (SU) results")
+        matched, _, _ = batch_rows(rows)
+        BatchWindow(self, matched, [], raw_rows=rows, title="Batch summation (SU) results")
 
 
 
@@ -1818,6 +1895,8 @@ class BatchCore:
 
     def init_batch(self, master, rows, peaks=None, raw_rows=None, assignments=None):
         self.master_app = master
+        if not hasattr(self, "sort_key"):
+            self.sort_key, self.sort_desc = "scan_number", False
         self.rows = rows
         self.raw_rows = raw_rows or rows
         self.assignments = assignments
@@ -1838,7 +1917,7 @@ class BatchCore:
         self.x_choices = [k for k in self.numeric if k in ("scan_number", "list_index")
                           or (not peak_of(k) and self.varies(k))]
         self.all_others = [k for k in self.numeric if not peak_of(k)
-                           and k not in ("scan_number", "list_index")
+                           and k not in ("scan_number", "list_index", "list_position")
                            and (self.varies(k) or not k.startswith(("md:", "<", "T_")))]
         self.other_sel = set()
         self.others = []
@@ -1876,6 +1955,8 @@ class BatchCore:
             return self.ct.get()
         if mode == "scan":
             return "scan_number" if "scan_number" in self.keys else self.cx.get()
+        if mode == "pos":
+            return "list_position"
         return self.cx.get()
 
     def toggle_row(self, q):
@@ -2009,7 +2090,7 @@ class BatchCore:
     def on_pick(self, ev):
         if ev.artist not in self.pick_map or not len(ev.ind):
             return
-        self.show_row(int(ev.ind[0]))
+        self.show_row(int(ev.ind[0]))  # plotted in row order: index = row
 
     def show_row(self, i):
         """Show batch row i in the main window with its fitted model.  A new fit of
@@ -2023,21 +2104,137 @@ class BatchCore:
                                 parent=self)
             return
         row["list_index"] = index  # position in the scan list as loaded now
+        self.select_list_row(i)
         app.show_batch_result(row)
-        app.batch_link = (self, i) if row.get("_state") else None
+        app.batch_link = (self, row) if row.get("_state") else None
+
+    def is_fit(self):
+        return self.assignments is not None
+
+    def row_index(self, row):
+        """Position of a row (the dict itself, rows move) in the list, or None."""
+        return next((i for i, r in enumerate(self.raw_rows) if r is row), None)
+
+    def row_intensity(self, i):
+        """Intensity shown in the scan list: sum of the peak integrals of a fit, or
+        the summation integral."""
+        r = self.rows[i]
+        vals = [v for k, v in r.items() if k.endswith("_integral") and peak_of(k)
+                and isinstance(v, float) and np.isfinite(v)]
+        if vals:
+            return float(sum(vals))
+        return r.get("su_integral", np.nan)
 
     def replace_row(self, i, row):
-        """Batch results with row i replaced by a new fit: peaks are matched again and,
-        as the peak grid may change, the window is rebuilt with the same view."""
+        """Batch results with row i replaced by a new fit (see set_rows)."""
         raw = list(self.raw_rows)
         raw[i] = row
-        matched, types, assign = match_peaks(raw)
-        state = self.view_state()
-        new = BatchWindow(self.master_app, matched, types, raw_rows=raw, assignments=assign,
-                          title=self.window_title())
-        new.apply_view_state(state)
+        return self.set_rows(raw, select=row)
+
+    def move_row(self, where):
+        """Move the selected scan: 'up', 'down', 'top' or 'bottom'.  The order is
+        then hand-made: new scans are added at the end."""
+        i = self.selected_row()
+        if i is None:
+            return
+        raw = list(self.raw_rows)
+        row = raw.pop(i)
+        j = {"up": max(i - 1, 0), "down": min(i + 1, len(raw)), "top": 0,
+             "bottom": len(raw)}[where]
+        raw.insert(j, row)
+        if j != i:
+            self.set_sort_state(None, self.sort_desc)
+            self.set_rows(raw, select=row)
+
+    def set_sort_state(self, key, desc):
+        """key: quantity the scans are sorted by, None for a hand-made order."""
+        self.sort_key, self.sort_desc = key, bool(desc)
+        self.show_sort_state()
+
+    def sort_by(self, key, desc):
+        """Sort choice in the window: re-sort the scans now."""
+        i = self.selected_row()
+        sel = self.raw_rows[i] if i is not None else None
+        self.set_sort_state(key, desc)
+        if key:
+            self.set_rows(self.raw_rows, select=sel)
+
+    def sort_choices(self):
+        """Quantities to sort by: scan number, temperatures, metadata and other
+        values, peak parameters."""
+        out = ["scan_number"] + list(self.temps) + list(self.all_others) + list(self.grid_keys)
+        return [k for i, k in enumerate(out) if k in self.keys and k not in out[:i]]
+
+    def remove_row(self):
+        """Remove the selected scan from the batch results."""
+        i = self.selected_row()
+        if i is None:
+            messagebox.showinfo("Remove scan", "Select the scan in the list first.", parent=self)
+            return
+        app = self.master_app
+        row = self.raw_rows[i]
+        if app.batch_link and app.batch_link[1] is row:
+            app.batch_link = None
+        raw = [r for r in self.raw_rows if r is not row]
+        if not raw:  # last scan: nothing left to show
+            if app.results_window is self:
+                app.results_window = None
+            self.close_window()
+            return
+        win = self.set_rows(raw, select=raw[min(i, len(raw) - 1)])
+        app.set_status(f"Removed {row['scan']} from the batch results")
+        return win
+
+    def clear_results(self):
+        if not messagebox.askyesno("Clear batch results",
+                                   f"Remove all {len(self.raw_rows)} scans from the batch "
+                                   "results?", parent=self):
+            return
+        app = self.master_app
+        if app.results_window is self:
+            app.results_window = None
+        if app.batch_link and app.batch_link[0] is self:
+            app.batch_link = None
         self.close_window()
-        return new
+
+    def grid_signature(self):
+        """What the widgets of the window are built from (peak grid, x choices,
+        Other list): if it stays the same, new rows need no rebuild."""
+        return (frozenset(self.keys), frozenset(self.grid_keys), tuple(self.peaks), self.npk,
+                frozenset(self.x_choices), tuple(self.temps), frozenset(self.all_others))
+
+    def set_rows(self, raw, select=None):
+        """Show new rows (a re-fit, an added scan, a new order).  Peaks are matched
+        again; if the peak grid and the choices stay the same the window is updated
+        in place, else it is rebuilt with the same view.  Returns the window that
+        holds the rows; select (a row dict) is selected in the scan list."""
+        app = self.master_app
+        was_results = app.results_window is self
+        if self.sort_key:
+            raw = sort_raw(raw, self.sort_key, self.sort_desc)
+        rows, types, assign = batch_rows(raw)
+        state = self.view_state()
+        old = self.grid_signature()
+        self.init_batch(app, rows, types, raw, assign)
+        if self.grid_signature() == old:
+            win = self
+            self.other_sel = state["other"] & set(self.all_others)
+            self.fill_scan_list()
+            self.update_info()
+            self.plot()
+        else:
+            win = BatchWindow(app, rows, types, raw_rows=raw, assignments=assign,
+                              title=self.window_title())
+            win.apply_view_state(state)
+            self.close_window()
+        if select is not None and win.row_index(select) is not None:
+            win.select_list_row(win.row_index(select))
+        link = getattr(app, "batch_link", None)
+        if link and link[0] is self:
+            app.batch_link = (win, link[1])
+        if was_results:
+            app.results_window = win
+        return win
 
     def view_state(self):
         """Plot choices and window geometry, to rebuild the window (replace_row)."""
@@ -2045,7 +2242,7 @@ class BatchCore:
                 "sel": {k: v.get() for k, v in self.sel.items()},
                 "other": set(self.other_sel), "layout": self.cb_layout.get(),
                 "opts": {k: getattr(self, k).get() for k in self.VIEW_OPTS},
-                "geometry": self.window_geometry()}
+                "sort": (self.sort_key, self.sort_desc), "geometry": self.window_geometry()}
 
     VIEW_OPTS = ("var_err", "var_line", "var_logy", "var_failed", "var_xerr")
 
@@ -2073,6 +2270,7 @@ class BatchCore:
         self.cb_layout.set(st["layout"])
         for k, on in st["opts"].items():
             getattr(self, k).set(on)
+        self.set_sort_state(*st["sort"])
         self.set_window_geometry(st["geometry"])
 
     # ---------------------------------------------------------------- output
@@ -2089,7 +2287,8 @@ class BatchCore:
             return
         sources = {r.get("_source") for r in self.raw_rows}
         st = {"pydiffit_batch": 1, "version": __version__, "title": self.window_title(),
-              "source": src, "folder_mode": bool(app.folder_mode), "rows": self.raw_rows}
+              "source": src, "folder_mode": bool(app.folder_mode), "sort": self.sort_key,
+              "sort_desc": self.sort_desc, "rows": self.raw_rows}
         if src is None and len(sources) == 1:
             st["source"] = sources.pop()
         with open(p, "w") as f:

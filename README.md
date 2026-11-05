@@ -91,7 +91,7 @@ Code layout: `core.py` holds the program logic, `gui_qt.py` the Qt interface;
 * Multi-entry HDF5 / NeXus files: each top-level group is a scan; NeXus
   `@default/@signal/@axes` pick x and y. *File > HDF5 tree* shows the file layout.
 * ASCII columns, optional header; a 3rd column is offered as the error.
-* "go to" accepts a scan number for all formats.
+* Prev / Next step through the scans; the *step* field sets by how many (default 1).
 * Optional monitor normalization (y/mon*norm). Errors default to sqrt(counts).
 
 ## Model (diffit conventions)
@@ -121,7 +121,7 @@ xl = left edge of the fit range. Up to 10 peaks, each with its own type.
 ## diffit command to GUI
 | diffit | pydiffit |
 |---|---|
-| GD, GD +/-/= | Open file, scan list, Prev/Next, go to, Reload |
+| GD, GD +/-/= | Open file, scan list, Prev/Next (with step), Reload |
 | GD options AS, AP, MU, XA, AV, TA | Data > Transform / combine (sum, average, subtract, append another scan; x and y expressions; averaging) |
 | WS weighting A/(sigma^2+B) | Weight A, B fields (diffit default was A=1, B=10; here B=0) |
 | XR x1,x2,xe1,xe2,n... | Fit range min/max or Drag; Exclude (drag regions); Remove pts (click); Clear excl. (XR RES) |

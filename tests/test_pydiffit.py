@@ -490,3 +490,70 @@ def test_batch_results_save_load_reconnect(monkeypatch, tmp_path):
         assert w2.batch_link[0] is lw
     finally:
         w2.close()
+
+
+def test_batch_list_reorder_and_add_to_results(monkeypatch):
+    """Rows can be rearranged (window updated in place), a re-fit of a clicked scan
+    updates its row wherever it is, and Add to results appends or replaces."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(0, 1, 2, 3))
+    try:
+        names = lambda win: [r["scan"] for r in win.raw_rows]  # noqa: E731
+        assert bw.tw_scans.topLevelItemCount() == 4
+        bw.select_list_row(3)
+        bw.move_row("top")
+        assert w._windows[-1] is bw and bw.selected_row() == 0
+        assert names(bw)[0] == "scan004" and [r["list_position"] for r in bw.rows] == [1, 2, 3, 4]
+        bw.var_xmode.set("pos")
+        assert bw.xkey() == "list_position"
+        bw.tw_scans.itemPressed.emit(bw.tw_scans.topLevelItem(0), 0)
+        assert w.scan.name == "scan004" and w.batch_link[1] is bw.raw_rows[0]
+        w.params["p1_height"].value *= 1.1
+        w.do_fit(quiet=True)
+        win = w.results_window
+        assert names(win) == ["scan004", "scan001", "scan002", "scan003"]
+        assert win.raw_rows[0]["p1_height"] == w.params["p1_height"].value
+        w.show_scan_index(6)
+        w.estimate(quiet=True, n=1)
+        w.do_fit(quiet=True)
+        w.add_to_results()
+        assert names(w.results_window)[-1] == "scan007" and len(w.results_window.raw_rows) == 5
+        w.add_to_results()  # same scan again: replaced, not appended
+        assert len(w.results_window.raw_rows) == 5
+    finally:
+        w.close()
+
+
+def test_single_results_window_merge_and_sort(monkeypatch):
+    """Batch runs and Add to results go into one window in scan-number order;
+    sorting by temperature; after a hand-made move new scans go to the end."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(4, 5, 6))
+    try:
+        names = lambda: [r["scan"] for r in w.results_window.raw_rows]  # noqa: E731
+        w.lst.selection_clear(0, core.END)
+        for i in (0, 1):
+            w.lst.selection_set(i)
+        w.batch_fit()
+        assert names() == ["scan001", "scan002", "scan005", "scan006", "scan007"]
+        assert sum(isinstance(x, core.BatchCore) and x.is_open() for x in w._windows) == 1
+        w.show_scan_index(2)
+        w.do_fit(quiet=True)
+        w.add_to_results()
+        assert names()[2] == "scan003" and len(names()) == 6
+        rw = w.results_window
+        rw.sort_by(rw.temps[0], True)
+        temps = [r[rw.temps[0]] for r in w.results_window.rows]
+        assert temps == sorted(temps, reverse=True)
+        w.results_window.sort_by("scan_number", False)
+        w.results_window.select_list_row(0)
+        w.results_window.move_row("bottom")
+        assert w.results_window.sort_key is None and names()[-1] == "scan001"
+        w.show_scan_index(3)
+        w.do_fit(quiet=True)
+        w.add_to_results()
+        assert names()[-1] == "scan004"
+        w.results_window.select_list_row(1)
+        w.results_window.remove_row()
+        assert "scan003" not in names() and len(names()) == 6
+        assert w.results_window.selected_row() == 1
+    finally:
+        w.close()
