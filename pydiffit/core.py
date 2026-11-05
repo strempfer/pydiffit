@@ -34,7 +34,7 @@ import numpy as np
 from . import __version__
 from .batch import match_peaks
 from .dataops import COMBINE_OPS, average, combine, transform
-from .estimate import find_peak_guesses
+from .estimate import edge_guess, edge_guesses, find_peak_guesses
 from .models import PARAM_SUFFIXES, FitModel, compile_user_function, summation
 from .readers import (
     TEMP_PATTERN,
@@ -763,12 +763,35 @@ class Core:
         self.params[f"p{k}_height"].value = height if height is not None else ytop - bg
         self.params[f"p{k}_center"].value = center
         self.params[f"p{k}_hwhm"].value = hwhm
+        if kind == "edge" and height is None and self.x is not None:
+            self.edge_start(k, center)
         if link_to:
             self.params[f"p{k}_center"].set(expr=f"p{link_to}_center")
         self.result = None
         self.refresh_tree()
         self.redraw()
         self.set_status(f"Added peak {k} ({kind}).")
+
+    def edge_start(self, k, center):
+        """Start values for a knife edge added at `center` (apply_edge_guess)."""
+        self.apply_edge_guess(k, center)
+        return self.params[f"p{k}_hwhm"].value
+
+    def apply_edge_guess(self, k, center=None):
+        """Start values of edge k from the data (estimate.edge_guess): step height
+        (negative for a falling edge), center, hwhm and, for a single peak, a flat
+        background at the left level.  Fixed or constrained parameters stay."""
+        m = self.mask()
+        if m.sum() < 3:
+            return
+        lo, h, c, w = edge_guess(self.x[m], self.y[m], center)
+        vals = {f"p{k}_height": h, f"p{k}_center": c, f"p{k}_hwhm": w}
+        if len(self.model.peaks) == 1:
+            vals.update(bg0=lo, bg1=0.0, bg2=0.0)
+        for name, v in vals.items():
+            par = self.params[name]
+            if par.vary and not par.expr:
+                par.value = v
 
     def add_component(self):
         """Second component at the position of the selected peak, e.g. a broad
@@ -917,6 +940,18 @@ class Core:
                     self.params[f"p{k}_height"].value = h
                     self.params[f"p{k}_center"].value = c
                     self.params[f"p{k}_hwhm"].value = w
+        elif kind == "edge":  # knife-edge scan: steps, estimated as steps
+            lo, guesses = edge_guesses(self.x[m], self.y[m], n, err=self.e[m])
+            if not guesses:
+                self.set_status("Estimate: no edge found.")
+                return
+            self.model.peaks = ["edge"] * min(len(guesses), 10)
+            self.params = self.model.make_params()
+            self.params["bg0"].value = lo
+            for k, (h, c, w) in enumerate(guesses[:10], start=1):
+                self.params[f"p{k}_height"].value = h
+                self.params[f"p{k}_center"].value = c
+                self.params[f"p{k}_hwhm"].value = w
         else:
             (b0, slope), guesses = find_peak_guesses(self.x[m], self.y[m], n, err=self.e[m])
             old_types = list(self.model.peaks)
@@ -1776,6 +1811,17 @@ class Core:
             return
         self.params = copy.deepcopy(start)
         self.model.peaks = list(start_peaks)
+        if start_peaks and set(start_peaks) == {"edge"}:  # knife-edge series: the steps
+            lo, guesses = edge_guesses(self.x[m], self.y[m], len(start_peaks), err=self.e[m])
+            if len(guesses) == len(start_peaks):
+                vals = {"bg0": lo, "bg1": 0.0, "bg2": 0.0}
+                for k, (h, c, w) in enumerate(guesses, start=1):
+                    vals.update({f"p{k}_height": h, f"p{k}_center": c, f"p{k}_hwhm": w})
+                for name, v in vals.items():
+                    par = self.params[name]
+                    if par.vary and not par.expr:
+                        par.value = v
+            return
         n_free = sum(1 for k in range(1, len(start_peaks) + 1)
                      if not start[f"p{k}_center"].expr)
         _, guesses = find_peak_guesses(self.x[m], self.y[m], nfix, err=self.e[m])

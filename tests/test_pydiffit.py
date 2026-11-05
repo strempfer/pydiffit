@@ -557,3 +557,69 @@ def test_single_results_window_merge_and_sort(monkeypatch):
         assert w.results_window.selected_row() == 1
     finally:
         w.close()
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_knife_edge_fit_gives_beam_fwhm(sign):
+    """Knife-edge scan (rising, or falling with h < 0) of a Gaussian beam with FWHM
+    0.05: the edge type returns center, HWHM w = FWHM/2 and the step as integral."""
+    from pydiffit.models import compile_user_function
+
+    rng = np.random.default_rng(1)
+    x = np.linspace(-0.3, 0.3, 121)
+    fwhm, c0, step, bg = 0.05, 0.02, 5000.0, 200.0
+    sigma = fwhm / (2 * np.sqrt(2 * LN2))
+    from scipy.special import erf
+
+    frac = 0.5 * (1 + erf((x - c0) / (sigma * np.sqrt(2))))
+    y = rng.poisson(bg + step * (frac if sign > 0 else 1 - frac)).astype(float)
+    from pydiffit.estimate import edge_guess
+
+    lo, h0, c, w0 = edge_guess(x, y)  # start values as Estimate uses them
+    assert np.sign(h0) == sign and c == pytest.approx(c0, abs=0.01)
+    assert 2 * w0 == pytest.approx(fwhm, rel=0.3)
+    m = FitModel(peaks=["edge"], bg_order=1, xl=x[0])
+    p = m.make_params()
+    p["bg0"].value = lo
+    p["p1_height"].value, p["p1_center"].value, p["p1_hwhm"].value = h0, c, w0
+    r = m.fit(p, x, y, np.sqrt(np.maximum(y, 1)))
+    assert r.success and r.redchi < 2
+    assert r.params["p1_center"].value == pytest.approx(c0, abs=0.002)
+    assert 2 * r.params["p1_hwhm"].value == pytest.approx(fwhm, rel=0.05)
+    assert np.sign(r.params["p1_height"].value) == sign
+    val, err = m.integrals(r.params)[0]
+    assert val == pytest.approx(step, rel=0.02) and 0 < err < 0.02 * step
+    # erf is also available in user functions
+    f = compile_user_function("h/2*(1+erf(sqrt(ln2)*(x-c)/w))")
+    h, c, w = (p[f"p1_{s}"].value for s in ("height", "center", "hwhm"))
+    assert np.allclose(f(x, h, c, w), m.peak_curve(0, p, x))
+
+
+def test_edge_guesses_find_two_edges_of_a_slit():
+    """A slit (or gap) scanned through the beam: falling then rising edge.  The
+    estimate finds both with their signs; N = 1 keeps the larger one."""
+    from scipy.special import erf
+
+    from pydiffit.estimate import edge_guesses
+
+    rng = np.random.default_rng(3)
+    x = np.linspace(-1, 1, 81)
+    s1, s2 = 0.03 / 2.3548, 0.05 / 2.3548
+    y = 1.4 - 1.3 * 0.5 * (1 + erf((x + 0.3) / (s1 * np.sqrt(2)))) \
+        + 1.2 * 0.5 * (1 + erf((x - 0.2) / (s2 * np.sqrt(2))))
+    y = y + rng.normal(0, 0.003, x.size)
+    lo, g = edge_guesses(x, y, 0, err=np.full_like(x, 0.003))
+    assert lo == pytest.approx(1.4, abs=0.02) and len(g) == 2
+    (h1, c1, w1), (h2, c2, w2) = g
+    assert h1 == pytest.approx(-1.3, rel=0.05) and h2 == pytest.approx(1.2, rel=0.05)
+    assert c1 == pytest.approx(-0.3, abs=0.02) and c2 == pytest.approx(0.2, abs=0.02)
+    m = FitModel(peaks=["edge", "edge"], bg_order=0, xl=x[0])
+    p = m.make_params()
+    p["bg0"].value = lo
+    for k, (h, c, w) in enumerate(g, start=1):
+        p[f"p{k}_height"].value, p[f"p{k}_center"].value, p[f"p{k}_hwhm"].value = h, c, w
+    r = m.fit(p, x, y, np.full_like(x, 0.003))
+    assert 2 * r.params["p1_hwhm"].value == pytest.approx(0.03, rel=0.1)
+    assert 2 * r.params["p2_hwhm"].value == pytest.approx(0.05, rel=0.1)
+    _, g1 = edge_guesses(x, y, 1)
+    assert len(g1) == 1 and g1[0][0] < 0

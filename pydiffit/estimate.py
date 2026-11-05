@@ -13,6 +13,106 @@ def estimate_background(x, y, frac=0.1):
     return yl - slope * xl, slope  # intercept, slope (absolute x)
 
 
+def edge_guess(x, y, center=None):
+    """Start values for a knife-edge step (models.edge): (left level, step height,
+    center, hwhm).  Levels from the outer fifth of the points on each side; center
+    where the step crosses half height (or ``center``); hwhm from the 25 %–75 %
+    rise, which is 1.1456 w for the error function, but at least half the point
+    spacing so that the fit can still change it."""
+    order = np.argsort(x)
+    x, y = np.asarray(x, float)[order], np.asarray(y, float)[order]
+    n = len(x)
+    k = max(2, n // 5)
+    lo, hi = float(np.median(y[:k])), float(np.median(y[-k:]))
+    h = hi - lo
+    dx = float(np.median(np.diff(x))) if n > 1 else 1.0
+    if h == 0 or n < 3:
+        return lo, h, float(np.mean(x)) if center is None else center, 0.05 * np.ptp(x) or dx
+    f = (y - lo) / h  # 0 left of the edge, 1 right of it
+    steep = int(np.argmax(np.abs(np.diff(f))))
+
+    def crossing(level):
+        idx = np.nonzero((f[:-1] - level) * (f[1:] - level) <= 0)[0]
+        if not len(idx):
+            return None
+        i = idx[np.argmin(np.abs(idx - steep))]  # the crossing at the steep part
+        if f[i + 1] == f[i]:
+            return float(x[i])
+        return float(x[i] + (level - f[i]) * (x[i + 1] - x[i]) / (f[i + 1] - f[i]))
+
+    c = crossing(0.5) if center is None else center
+    if c is None:
+        c = float(x[steep] + x[steep + 1]) / 2
+    x25, x75 = crossing(0.25), crossing(0.75)
+    w = abs(x75 - x25) / 1.1456 if x25 is not None and x75 is not None else 2 * dx
+    return lo, h, c, max(w, 0.5 * abs(dx))
+
+
+def _crossings(x, f, level, near):
+    """x where f crosses level, the crossing closest to index `near`, or None."""
+    idx = np.nonzero((f[:-1] - level) * (f[1:] - level) <= 0)[0]
+    if not len(idx):
+        return None
+    i = idx[np.argmin(np.abs(idx - near))]
+    if f[i + 1] == f[i]:
+        return float(x[i])
+    return float(x[i] + (level - f[i]) * (x[i + 1] - x[i]) / (f[i + 1] - f[i]))
+
+
+def edge_guesses(x, y, nedges=0, err=None):
+    """Start values for a sum of knife edges (models.edge), e.g. a slit, a wire or
+    a gap scanned through the beam: (left level, [(height, center, hwhm), ...]).
+
+    Runs of points that keep rising or falling are edges when their total change
+    exceeds 10 % of the data span and 3 error bars; small runs in between (noise)
+    are bridged.  nedges = 0: all such edges, else the nedges largest.  Height is
+    the signed step, center the half-height crossing, hwhm from the 25 %-75 % rise
+    (1.1456 w for the error function), at least half the point spacing."""
+    order = np.argsort(x)
+    x, y = np.asarray(x, float)[order], np.asarray(y, float)[order]
+    n = len(x)
+    dx = float(np.median(np.diff(x))) if n > 1 else 1.0
+    lo = float(np.median(y[: max(1, min(3, n))]))
+    if n < 3 or np.ptp(y) == 0:
+        return lo, []
+    noise = 3 * np.sqrt(2) * (float(np.median(np.asarray(err, float)[order]))
+                             if err is not None else 0.0)
+    thresh = max(0.1 * np.ptp(y), noise)
+    dy = np.diff(y)
+    # runs of equal sign: [start, end] in dy indices, total change
+    runs, s = [], 0
+    for i in range(1, n):
+        if i == n - 1 or np.sign(dy[i]) != np.sign(dy[s]):
+            runs.append([s, i - 1, float(dy[s:i].sum())])
+            s = i
+    # significant runs; merge neighbours of the same sign with only noise between
+    big = []
+    for r in runs:
+        if abs(r[2]) < thresh:
+            continue
+        if big and np.sign(big[-1][2]) == np.sign(r[2]) and \
+                all(abs(q[2]) < thresh for q in runs if big[-1][1] < q[0] < r[0]):
+            between = float(dy[big[-1][1] + 1:r[0]].sum())
+            big[-1] = [big[-1][0], r[1], big[-1][2] + between + r[2]]
+        else:
+            big.append(list(r))
+    if nedges > 0:
+        big = sorted(sorted(big, key=lambda r: -abs(r[2]))[:nedges], key=lambda r: r[0])
+    if big:  # level left of the first edge
+        lo = float(np.median(y[: max(1, min(n // 5, big[0][0] + 1))]))
+    out = []
+    for a, b, h in big:
+        seg_x, seg_y = x[a:b + 2], y[a:b + 2]  # the points from before to after the edge
+        f = (seg_y - seg_y[0]) / h
+        steep = int(np.argmax(np.abs(np.diff(seg_y))))
+        c = _crossings(seg_x, f, 0.5, steep)
+        c = float(seg_x[steep] + seg_x[steep + 1]) / 2 if c is None else c
+        x25, x75 = _crossings(seg_x, f, 0.25, steep), _crossings(seg_x, f, 0.75, steep)
+        w = abs(x75 - x25) / 1.1456 if x25 is not None and x75 is not None else dx
+        out.append((h, c, max(w, 0.5 * abs(dx))))
+    return lo, out
+
+
 def _gauss(x, h, c, w):
     return h * np.exp(-np.log(2) * (x - c) ** 2 / w**2)
 

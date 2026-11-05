@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 import lmfit
 import numpy as np
+from scipy.special import erf, erfc
 
 LN2 = np.log(2.0)
 
@@ -32,6 +33,12 @@ def lorentz_sq(x, h, c, w):
 
 def pseudo_voigt(x, h, c, w, eta=0.5):
     return eta * lorentz(x, h, c, w) + (1 - eta) * gauss(x, h, c, w)
+
+
+def edge(x, h, c, w):
+    """Knife-edge scan: error-function step of height h at c.  Its derivative is a
+    Gaussian beam profile of HWHM w (beam FWHM = 2 w); h < 0 for a falling edge."""
+    return 0.5 * h * (1 + erf(np.sqrt(LN2) * (x - c) / w))
 
 
 def harmonic(x, h, c, w):
@@ -87,6 +94,7 @@ PEAK_TYPES = {
     "ba": ("Blech-Averbach (x = Q, center = r)", ba, False, None),
     "pvoigt": ("Pseudo-Voigt (eta = 0.5)", pseudo_voigt, False,
                lambda h, w: 0.5 * np.pi * h * w + 0.5 * h * w * np.sqrt(np.pi / LN2)),
+    "edge": ("Knife edge: erf step, beam FWHM = 2 hwhm", edge, False, lambda h, w: abs(h)),
     "uf": ("User function (expression)", None, False, None),
 }
 
@@ -106,6 +114,7 @@ SAFE_NS = {k: getattr(np, k) for k in (
     "sinh", "cosh", "tanh", "abs", "pi", "where", "clip", "sign", "heaviside", "radians",
     "degrees", "maximum", "minimum")}
 SAFE_NS["ln2"] = LN2
+SAFE_NS.update(erf=erf, erfc=erfc)
 
 
 def compile_user_function(expr):
@@ -333,6 +342,9 @@ class FitModel:
                 out.append((np.nan, np.nan))
                 continue
             val = integ(h.value, w.value)
+            if kind == "edge":  # integral = step height
+                out.append((val, h.stderr if h.stderr else np.nan))
+                continue
             rel = 0.0
             for par in (h, w):
                 if par.stderr and par.value:

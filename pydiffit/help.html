@@ -197,7 +197,16 @@ height <i>h</i>, center <i>c</i> and width <i>w</i>, the half width at half maxi
   <tr><td><code>ba</code></td><td><code>BA</code></td><td>Blech-Averbach h·sin(Qr)/(Qr) + w·[sin(Qr)/(Qr)³ − cos(Qr)/(Qr)²], with x = Q and c = r</td><td>none</td></tr>
   <tr><td><code>uf</code></td><td><code>UF</code></td><td>your own expression, see <a href="#corr">user function</a></td><td>none</td></tr>
   <tr><td><code>pvoigt</code></td><td>new</td><td>pseudo-Voigt, half Gaussian, half Lorentzian</td><td>mean of both</td></tr>
+  <tr><td><code>edge</code></td><td>new</td><td>knife-edge scan: error-function step h/2·[1 + erf(√ln2·(x−c)/w)], the integral of a Gaussian beam of half width w; h &lt; 0 for a falling edge</td><td>|h|, the step</td></tr>
 </table>
+<p><b>Knife-edge scans.</b> Choose type <code>edge</code> and press <i>Estimate</i>, or <i>Add (click plot)</i> at the
+edge. <i>Estimate</i> finds every step in the scan, for example the two edges of a slit, wire or gap
+(<i>N</i> = 0), or the <i>N</i> largest. For each edge the height and its sign come from the size of the step,
+the center from the half-height crossing and the width from the 25 %–75 % rise. The background starts flat
+at the level left of the first edge. <i>Add (click plot)</i> puts one edge at the click. Batch runs with an
+edge model estimate each scan the same way.
+After the fit, <i>center</i> is the beam position and the <i>full width</i> in the report (2w) is the beam
+FWHM, assuming a Gaussian beam profile (σ = FWHM / 2.355).</p>
 <p>The report gives the integrated intensity with its error, including the height-width correlation,
 for every type that has an integral.</p>
 
@@ -259,7 +268,8 @@ unit-area Gaussian resolution function, in x units. The convolution is computed 
 widths in steps of a tenth, as in DIFFIT. With 0 these types behave like <code>lorentz</code> and <code>harm</code>.</p>
 <h3>User function</h3>
 <p><i>Model &gt; User function</i> defines peak type <code>uf</code> as any numpy expression of x, h, c, w and the
-ten constants u1 to u10, for example <code>h*exp(-(x-c)/w)</code>, the DIFFIT default. This replaces the
+ten constants u1 to u10, for example <code>h*exp(-(x-c)/w)</code>, the DIFFIT default. Besides the
+usual numpy functions, <code>erf</code> and <code>erfc</code> are available. This replaces the
 Fortran <code>USER_FUNCTION</code> that had to be compiled into DIFFIT.</p>
 <h3>Bose and form factor</h3>
 <p><i>Model &gt; Bose / form factor corrections</i> multiplies the peaks, not the background:</p>

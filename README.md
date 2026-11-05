@@ -109,6 +109,7 @@ xl = left edge of the fit range. Up to 10 peaks, each with its own type.
 | ba      | ba     | Blech-Averbach (x = Q, center = shell radius) |
 | uf      | uf     | user function, any numpy expression in x, h, c, w, u1..u10 |
 | pvoigt  | (new)  | pseudo-Voigt, eta = 0.5 |
+| edge    | (new)  | knife-edge scan: erf step h/2*(1+erf(sqrt(ln2)*(x-c)/w)); beam FWHM = 2w (full width in the report) |
 
 ### Narrow + broad component on one peak
 1. Estimate (N = 1) or Add a peak, then FIT.
