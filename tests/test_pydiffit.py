@@ -623,3 +623,86 @@ def test_edge_guesses_find_two_edges_of_a_slit():
     assert 2 * r.params["p2_hwhm"].value == pytest.approx(0.05, rel=0.1)
     _, g1 = edge_guesses(x, y, 1)
     assert len(g1) == 1 and g1[0][0] < 0
+
+
+@pytest.mark.parametrize("kind,shape", [("pvoigtf", 0.3), ("pearson7", 2.5), ("splitgauss", 0.4)])
+def test_shape_peak_types(kind, shape):
+    """Peak types with a 4th parameter (shape): the fit recovers it, the integral
+    formula matches the numerical integral, duplicating and reordering keep it."""
+    from pydiffit.models import PEAK_TYPES
+
+    x = np.linspace(-3, 3, 601)
+    func = PEAK_TYPES[kind][1]
+    y_true = 10 + func(x, 500.0, 0.2, 0.3, shape)
+    y = np.random.default_rng(4).poisson(y_true).astype(float)
+    m = FitModel(peaks=[kind], bg_order=0, xl=x[0])
+    p = m.make_params()
+    assert p["p1_shape"].min < p["p1_shape"].value < p["p1_shape"].max
+    p["bg0"].value = 10
+    p["p1_height"].value, p["p1_center"].value, p["p1_hwhm"].value = 450, 0.15, 0.25
+    r = m.fit(p, x, y, np.sqrt(np.maximum(y, 1)))
+    assert r.success and r.redchi < 1.5
+    assert r.params["p1_shape"].value == pytest.approx(shape, abs=0.1 * max(1, shape))
+    assert r.params["p1_hwhm"].value == pytest.approx(0.3, rel=0.05)
+    val, _ = m.integrals(r.params)[0]
+    xx = np.linspace(-200, 200, 400001)
+    trapz = getattr(np, "trapezoid", None) or np.trapz
+    num = trapz(func(xx, r.params["p1_height"].value, 0.2, r.params["p1_hwhm"].value,
+                            r.params["p1_shape"].value), xx)
+    assert val == pytest.approx(num, rel=0.01)
+    m2 = FitModel(peaks=[kind, "gauss"], bg_order=0, xl=x[0])
+    p2 = m2.make_params()
+    p2["p1_shape"].value = shape
+    p3 = m2.reorder(p2, [2, 1])
+    assert m2.peaks == ["gauss", kind] and p3["p2_shape"].value == shape and "p1_shape" not in p3
+
+
+def test_fit_warnings(monkeypatch):
+    """A good fit has no warnings; a width fixed far below the point spacing and a
+    width stopped at its upper limit are reported."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(0, 1))
+    try:
+        w.show_scan_index(0)
+        w.estimate(quiet=True, n=1)
+        w.do_fit(quiet=True)
+        assert w.fit_warnings() == []
+        w.params["p1_hwhm"].set(value=1e-4, vary=False)
+        w.do_fit(quiet=True)
+        warns = w.fit_warnings()
+        assert any("width below half the point spacing" in t for t in warns)
+        assert any(line.startswith("! ") for line in w.report_text().splitlines())
+        w.params["p1_hwhm"].set(value=0.02, vary=True, max=0.03)  # true width ~0.08
+        w.do_fit(quiet=True)
+        assert any(t.startswith("at a limit: p1_hwhm") for t in w.fit_warnings())
+    finally:
+        w.close()
+
+
+def test_follow_new_scans(monkeypatch, tmp_path):
+    """Follow new scans: nothing happens without a change; a new scan file is shown,
+    fitted with the current model and added to the batch results."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    _bluesky_file(tmp_path / "scan_000001_master.hdf", "huber_euler_mu", 41, 10.0)
+    w = make_app()
+    try:
+        w.open_folder(str(tmp_path))
+        w.estimate(quiet=True, n=1)
+        w.do_fit(quiet=True)
+        w.var_follow_fit.set(True)
+        w.var_follow.set(True)
+        assert w._follow_timer.isActive()
+        w.follow_tick()
+        assert len(w.scans) == 1 and w.results_window is None
+        _bluesky_file(tmp_path / "scan_000002_master.hdf", "huber_euler_mu", 41, 20.0)
+        w.follow_tick()
+        assert len(w.scans) == 2 and w.scans.index(w.scan) == 1
+        assert [r["scan"] for r in w.results_window.raw_rows] == [w.scan.name]
+        w.var_follow.set(False)
+        assert not w._follow_timer.isActive()
+    finally:
+        w.close()

@@ -35,8 +35,11 @@ from . import __version__
 from .batch import match_peaks
 from .dataops import COMBINE_OPS, average, combine, transform
 from .estimate import edge_guess, edge_guesses, find_peak_guesses
-from .models import PARAM_SUFFIXES, FitModel, compile_user_function, summation
+from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, FitModel, compile_user_function, edge_derivative,
+                     peak_suffixes, summation)
 from .readers import (
+    FIO_EXT,
+    HDF5_EXT,
     TEMP_PATTERN,
     get_xy,
     hdf5_tree,
@@ -53,8 +56,8 @@ NONE = "<none>"
 METHODS = {"least squares": "leastsq", "max. likelihood (Poisson)": "poisson"}
 CHECK, UNCHECK = "\u2611", "\u2610"
 QUANTITIES = [("height", "height"), ("center", "center"), ("hwhm", "width (hwhm)"),
-              ("integral", "integral")]
-MARKERS = {"height": "o", "center": "s", "hwhm": "^", "integral": "D"}
+              ("shape", "shape"), ("integral", "integral")]
+MARKERS = {"height": "o", "center": "s", "hwhm": "^", "shape": "v", "integral": "D"}
 LAYOUTS = ("one panel per quantity", "single plot", "single plot, normalized to first good fit")
 
 # platform: macOS uses Command; Linux/Windows use Control.
@@ -330,22 +333,80 @@ class Core:
         else:
             self.open_file(path)
 
-    def reload(self):
+    def reload(self, quiet=False):
         if not self.path:
             return
         sel = self.lst.curselection()
         cur = self.scans[sel[0]].name if sel else None
         if self.folder_mode:
-            self.open_folder(self.path, select_name=cur)
+            self.open_folder(self.path, select_name=cur, quiet=quiet)
         else:
-            self.open_file(self.path, keep_selection=sel)
+            self.open_file(self.path, keep_selection=sel, quiet=quiet)
 
-    def open_file(self, path, keep_selection=None):
+    # ---------------------------------------------------------------- follow new scans
+    def source_signature(self):
+        """Names, sizes and times of the data files: changes when scans are added or
+        written.  Cheap (no file is opened), so it can be checked every few seconds."""
+        if not self.path:
+            return None
+        try:
+            if self.folder_mode:
+                return tuple(sorted((f, os.stat(os.path.join(self.path, f)).st_mtime_ns,
+                                     os.stat(os.path.join(self.path, f)).st_size)
+                                    for f in os.listdir(self.path)
+                                    if f.lower().endswith(HDF5_EXT + FIO_EXT)
+                                    and not f.startswith(".")))
+            st = os.stat(self.path)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def follow_tick(self):
+        """Follow new scans (timer of the GUI): when the data files change, reload;
+        show the newest new scan and, with 'fit + add', fit it with the current model
+        (estimated if there is none) and add it to the batch results."""
+        sig = self.source_signature()
+        if sig is None or sig == getattr(self, "_follow_sig", None):
+            return
+        first = getattr(self, "_follow_sig", None) is None
+        self._follow_sig = sig
+        if first:  # just switched on: remember the current state
+            self._follow_known = {(s.name, getattr(s, "path", None)) for s in self.scans}
+            return
+        known = getattr(self, "_follow_known", set())
+        self.reload(quiet=True)
+        new = [i for i, s in enumerate(self.scans) if (s.name, getattr(s, "path", None)) not in known]
+        self._follow_known = {(s.name, getattr(s, "path", None)) for s in self.scans}
+        if not new:
+            return
+        self.show_scan_index(new[-1])
+        msg = f"New scan {self.scan.name}"
+        if self.var_follow_fit.get() and self.x is not None:
+            if not self.model.peaks:
+                self.estimate(quiet=True)
+            res = self.do_fit(quiet=True) if self.model.peaks else None
+            if res is not None and res.success:
+                self.add_to_results()
+                msg += f": fitted (chi2_red = {res.redchi:.3g}) and added to the batch results"
+            else:
+                msg += ": fit failed, not added"
+        self.set_status(msg)
+
+    def follow_changed(self, on):
+        """Follow switched on or off: forget the old state, check at once."""
+        self._follow_sig = None
+        if on:
+            self.follow_tick()
+
+    def open_file(self, path, keep_selection=None, quiet=False):
         """SPEC, ASCII or multi-entry HDF5 file: all scans in one file."""
         try:
             scans = read_file(path)
         except Exception as exc:
-            messagebox.showerror("Read error", f"{path}\n\n{exc}")
+            if quiet:
+                self.set_status(f"Read error {path}: {exc}")
+            else:
+                messagebox.showerror("Read error", f"{path}\n\n{exc}")
             return
         self.folder_mode = False
         self.remember("file", path)
@@ -353,19 +414,23 @@ class Core:
         self.set_scans(path, scans, os.path.basename(path), idx, reset=not keep_selection)
         self.set_status(f"Read {len(scans)} scan(s) from {path}")
 
-    def open_folder(self, folder, select_path=None, select_name=None):
+    def open_folder(self, folder, select_path=None, select_name=None, quiet=False):
         """Folder of HDF5 files, one scan per file (APS POLAR / Bluesky).
         SPEC and other files in the folder are ignored; open them with Open file."""
         self.set_busy(True)
         try:
             scans = read_folder(folder)
         except Exception as exc:
-            messagebox.showerror("Read error", f"{folder}\n\n{exc}")
+            if quiet:
+                self.set_status(f"Read error {folder}: {exc}")
+            else:
+                messagebox.showerror("Read error", f"{folder}\n\n{exc}")
             return
         finally:
             self.set_busy(False)
         if not scans:
-            messagebox.showinfo("Open folder", f"No HDF5 or FIO scan files found in\n{folder}")
+            if not quiet:
+                messagebox.showinfo("Open folder", f"No HDF5 or FIO scan files found in\n{folder}")
             return
         idx = len(scans) - 1  # newest scan by default
         for i, s in enumerate(scans):
@@ -821,7 +886,7 @@ class Core:
         self.model.peaks.append(self.model.peaks[k - 1])
         self.params = self.model.make_params(self.params)
         n = len(self.model.peaks)
-        for sfx in PARAM_SUFFIXES:
+        for sfx in peak_suffixes(self.params, k):
             o = self.params[f"p{k}_{sfx}"]
             self.params[f"p{n}_{sfx}"].set(value=o.value, min=o.min, max=o.max, vary=o.vary,
                                            expr=o.expr or "")
@@ -1106,8 +1171,9 @@ class Core:
         self.refresh_tree()
         self.show_report()
         self.redraw(rescale_y=True)
+        nwarn = len(self.fit_warnings())
         self.set_status(f"Fit done: reduced chi2 = {res.redchi:.4g}, {res.nfev} evaluations"
-                        + ("" if res.success else f"  (warning: {res.message})"))
+                        + (f"  ({nwarn} warning{'s' * (nwarn > 1)}, see report)" if nwarn else ""))
         self.update_batch_row()
         return res
 
@@ -1236,6 +1302,53 @@ class Core:
             txt += "*"
         return txt
 
+    NO_WIDTH = ("power", "ba", "uf", "harm", "harmc")  # w is not a width
+
+    def fit_warnings(self):
+        """Signs that the last fit is not trustworthy, as short texts for the report."""
+        r = self.result
+        if r is None:
+            return []
+        out = []
+        if not r.success:
+            out.append(f"fit did not converge: {r.message}")
+        P = self.params
+        free = [n for n, p in P.items() if p.vary and not p.expr]
+        if not getattr(r, "errorbars", True):
+            out.append("errors could not be estimated: some parameters are not determined "
+                       "by the data (too many peaks, or a parameter at a limit?)")
+        at_limit = []
+        for n in free:
+            p = P[n]
+            for b in (p.min, p.max):
+                if np.isfinite(b) and abs(p.value - b) <= 1e-6 * max(1.0, abs(b)):
+                    at_limit.append(f"{n} = {fmt(b)}")
+        if at_limit:
+            out.append("at a limit: " + ", ".join(at_limit))
+        m = self.mask()
+        xs = np.sort(self.x[m])
+        if len(xs) > 1:
+            dx = float(np.median(np.diff(xs)))
+            narrow = [f"p{k}_hwhm = {fmt(P[f'p{k}_hwhm'].value)}"
+                      for k, kind in enumerate(self.model.peaks, start=1)
+                      if kind not in self.NO_WIDTH and abs(P[f"p{k}_hwhm"].value) < 0.5 * dx]
+            if narrow:
+                out.append(f"width below half the point spacing ({fmt(dx / 2)}), not "
+                           "determined: " + ", ".join(narrow))
+        loose = [n for n in free if P[n].stderr is not None and np.isfinite(P[n].stderr)
+                 and P[n].value != 0 and P[n].stderr > abs(P[n].value)
+                 and not n.startswith("bg")]
+        if loose:
+            out.append("error larger than the value: " + ", ".join(loose))
+        full = set()
+        for n in free:
+            for other, cval in (P[n].correl or {}).items():
+                if abs(cval) > 0.99:
+                    full.add("/".join(sorted((n, other))))
+        if full:
+            out.append("almost fully correlated (> 0.99): " + ", ".join(sorted(full)))
+        return out
+
     def report_text(self, with_header=True):
         """Fit results: peak table first (center, height, width, integral with
         errors), then background, statistics and strong correlations."""
@@ -1253,11 +1366,12 @@ class Core:
             rw = np.sqrt(np.sum(w * (self.y[m] - f) ** 2) / np.sum(w * self.y[m] ** 2))
             lines.append(f"chi2_red = {r.redchi:.5g}   Rw = {100 * rw:.3g}%   npts = {r.ndata}"
                          f"   nvary = {r.nvarys}   {self.cb_method.get()}")
+            lines += [f"! {w}" for w in self.fit_warnings()]
         elif self.model.peaks:
             lines.append("(not fitted: start values)")
         P = self.params
         if self.model.peaks:
-            lines.append(f"{'pk':<3}{'type':<8}{'center':<22}{'height':<20}{'hwhm':<20}"
+            lines.append(f"{'pk':<3}{'type':<11}{'center':<22}{'height':<20}{'hwhm':<20}"
                          f"{'fwhm':<11}integral")
             ints = self.model.integrals(P)
             for k, kind in enumerate(self.model.peaks, start=1):
@@ -1265,8 +1379,12 @@ class Core:
                 val, err = ints[k - 1]
                 integ = f"{val:.6g}" + (f"±{err:.2g}" if np.isfinite(err) else "") \
                     if np.isfinite(val) else "-"
-                lines.append(f"{k:<3}{kind:<8}{self.pm(c):<22}{self.pm(h):<20}{self.pm(wd):<20}"
+                lines.append(f"{k:<3}{kind:<11}{self.pm(c):<22}{self.pm(h):<20}{self.pm(wd):<20}"
                              f"{2 * wd.value:<11.4g}{integ}")
+            shapes = [f"p{k} {SHAPE_PARAMS[kind][0]} = {self.pm(P[f'p{k}_shape'])}"
+                      for k, kind in enumerate(self.model.peaks, start=1) if kind in SHAPE_PARAMS]
+            if shapes:
+                lines.append("shape: " + ",  ".join(shapes))
         bg = [f"bg{i} = {self.pm(P[f'bg{i}'])}" for i in range(self.model.bg_order + 1)]
         lines.append("background: " + ",  ".join(bg) + f"   (in powers of x - xl, xl = {fmt(self.model.xl)})")
         xmin, xmax = self.get_range()
@@ -1330,11 +1448,17 @@ class Core:
             self.canvas.draw_idle()
             return
         m = self.mask()
-        ax.errorbar(self.x[m], self.y[m], self.e[m], fmt="o", ms=3, color="tab:blue",
-                    ecolor="tab:blue", elinewidth=0.6, label="data", zorder=2)
-        if (~m).any():
-            ax.plot(self.x[~m], self.y[~m], "x", ms=4, color="gray", zorder=1,
-                    label="not fitted")
+        deriv = self.derivative_view()
+        if deriv:  # knife edges: dy/dx shows the beam profile
+            xd, yd, ed = self.derivative_data(m)
+            ax.errorbar(xd, yd, ed, fmt="o", ms=3, color="tab:blue", ecolor="tab:blue",
+                        elinewidth=0.6, label="data dy/dx", zorder=2)
+        else:
+            ax.errorbar(self.x[m], self.y[m], self.e[m], fmt="o", ms=3, color="tab:blue",
+                        ecolor="tab:blue", elinewidth=0.6, label="data", zorder=2)
+            if (~m).any():
+                ax.plot(self.x[~m], self.y[~m], "x", ms=4, color="gray", zorder=1,
+                        label="not fitted")
         for lo, hi in self.excluded:
             ax.axvspan(lo, hi, color="gray", alpha=0.15, lw=0)
         xmin, xmax = self.get_range()
@@ -1342,13 +1466,18 @@ class Core:
             xf = np.linspace(xmin, xmax, max(500, 4 * int(m.sum())))
             try:
                 yfit = self.model.evaluate(self.params, xf)
-                ax.plot(xf, yfit, "-", color="tab:red", lw=1.5,
-                        label="fit" if self.result is not None else "model")
                 bg = self.model.background(self.params, xf) + 0 * xf
-                ax.plot(xf, bg, ":", color="gray", lw=1, label="background")
-                if self.var_peaks.get() and len(self.model.peaks) > 1:
+                label = "fit" if self.result is not None else "model"
+                if deriv:
+                    ax.plot(xf, np.gradient(yfit, xf), "-", color="tab:red", lw=1.5,
+                            label=f"{label} d/dx")
+                    ax.plot(xf, np.gradient(bg, xf), ":", color="gray", lw=1, label="background")
+                else:
+                    ax.plot(xf, yfit, "-", color="tab:red", lw=1.5, label=label)
+                    ax.plot(xf, bg, ":", color="gray", lw=1, label="background")
+                if self.var_peaks.get() and (len(self.model.peaks) > 1 or deriv):
                     for k in range(len(self.model.peaks)):
-                        ax.plot(xf, bg + self.model.peak_curve(k, self.params, xf), "--",
+                        ax.plot(xf, self.component_curve(k, xf, bg, deriv), "--",
                                 lw=0.9, label=f"{k + 1}: {self.model.peaks[k]}")
                 res = (self.y[m] - self.model.evaluate(self.params, self.x[m])) / self.e[m]
                 axr.plot(self.x[m], res, "o", ms=2.5, color="tab:blue")
@@ -1359,7 +1488,7 @@ class Core:
         xc, yc, _, _ = self.current_columns()
         xl = self.labels["x"] or xc
         (axr if self.var_resid.get() else ax).set_xlabel(xl)
-        ax.set_ylabel(self.labels["y"] or yc)
+        ax.set_ylabel(f"d({self.labels['y'] or yc})/dx" if deriv else (self.labels["y"] or yc))
         ax.tick_params(labelbottom=not self.var_resid.get())
         ax.set_title(self.labels["title"] or (self.scan.name if self.scan else ""), fontsize=10)
         if self.var_logy.get():
@@ -1381,12 +1510,43 @@ class Core:
                 ax.set_xlim(lo - pad, hi + pad)
         if xlim and not autoscale:
             ax.set_xlim(xlim)
-            if not self.var_logy.get() and not rescale_y:
+            if not self.var_logy.get() and not rescale_y and not deriv:
                 ax.set_ylim(ylim)
-        if autoscale or rescale_y:
+        if (autoscale or rescale_y) and not deriv:
             self.scale_y_to_data()
         self.fig.subplots_adjust(left=0.1, right=0.98, top=0.95, bottom=0.08)
         self.canvas.draw_idle()
+
+    def derivative_view(self):
+        var = getattr(self, "var_deriv", None)
+        return bool(var is not None and var.get())
+
+    def derivative_data(self, m):
+        """dy/dx of the fitted points between neighbours (x at the midpoints), with
+        the errors of both points."""
+        order = np.argsort(self.x[m], kind="stable")
+        x, y, e = self.x[m][order], self.y[m][order], self.e[m][order]
+        dx = np.diff(x)
+        ok = dx != 0
+        d = np.diff(y)[ok] / dx[ok]
+        err = np.sqrt(e[:-1] ** 2 + e[1:] ** 2)[ok] / np.abs(dx[ok])
+        return (x[:-1] + x[1:])[ok] / 2, d, err
+
+    def component_curve(self, k, xf, bg, deriv=False):
+        """Curve of peak k for 'show individual peaks'.  Peaks sit on the background;
+        an edge is drawn as a step through the fitted curve at its center, so steps of
+        a slit or wire stay at their own levels.  deriv: their derivative, for an edge
+        its Gaussian beam profile."""
+        kind = self.model.peaks[k]
+        P = self.params
+        if kind == "edge":
+            h, c, w = (P[f"p{k + 1}_{s}"].value for s in PARAM_SUFFIXES)
+            if deriv:
+                return edge_derivative(xf, h, c, w)
+            base = float(self.model.evaluate(P, np.array([c]))[0]) - h / 2
+            return base + self.model.peak_curve(k, P, xf)
+        curve = self.model.peak_curve(k, P, xf)
+        return np.gradient(curve, xf) if deriv else bg + curve
 
     def scale_y_to_data(self):
         """y limits from the data (with error bars) in the visible x range, plus the

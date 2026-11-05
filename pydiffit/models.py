@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import lmfit
 import numpy as np
-from scipy.special import erf, erfc
+from scipy.special import erf, erfc, gammaln
 
 LN2 = np.log(2.0)
 
@@ -35,10 +35,32 @@ def pseudo_voigt(x, h, c, w, eta=0.5):
     return eta * lorentz(x, h, c, w) + (1 - eta) * gauss(x, h, c, w)
 
 
+def pearson7(x, h, c, w, m):
+    """Pearson VII of HWHM w: m = 1 Lorentzian, m -> infinity Gaussian."""
+    return h / (1 + ((x - c) / w) ** 2 * (2 ** (1 / m) - 1)) ** m
+
+
+def split_gauss(x, h, c, w, a):
+    """Asymmetric Gaussian: HWHM w(1 - a) left and w(1 + a) right of c, so w is the
+    mean HWHM (FWHM = 2 w) and the integral that of a Gaussian of HWHM w."""
+    ws = np.where(np.asarray(x) < c, w * (1 - a), w * (1 + a))
+    return h * np.exp(-LN2 * (x - c) ** 2 / ws**2)
+
+
+def pearson7_integral(h, w, m):
+    return h * w * np.sqrt(np.pi) * np.exp(gammaln(m - 0.5) - gammaln(m)) \
+        / np.sqrt(2 ** (1 / m) - 1)
+
+
 def edge(x, h, c, w):
     """Knife-edge scan: error-function step of height h at c.  Its derivative is a
     Gaussian beam profile of HWHM w (beam FWHM = 2 w); h < 0 for a falling edge."""
     return 0.5 * h * (1 + erf(np.sqrt(LN2) * (x - c) / w))
+
+
+def edge_derivative(x, h, c, w):
+    """Derivative of edge(): the Gaussian beam profile (area h, HWHM w)."""
+    return h * np.sqrt(LN2 / np.pi) / w * np.exp(-LN2 * (x - c) ** 2 / w**2)
 
 
 def harmonic(x, h, c, w):
@@ -94,6 +116,11 @@ PEAK_TYPES = {
     "ba": ("Blech-Averbach (x = Q, center = r)", ba, False, None),
     "pvoigt": ("Pseudo-Voigt (eta = 0.5)", pseudo_voigt, False,
                lambda h, w: 0.5 * np.pi * h * w + 0.5 * h * w * np.sqrt(np.pi / LN2)),
+    "pvoigtf": ("Pseudo-Voigt, free eta (shape)", pseudo_voigt, False,
+                lambda h, w, s: s * np.pi * h * w + (1 - s) * h * w * np.sqrt(np.pi / LN2)),
+    "pearson7": ("Pearson VII, exponent m (shape)", pearson7, False, pearson7_integral),
+    "splitgauss": ("Split Gaussian, asymmetry (shape)", split_gauss, False,
+                   lambda h, w, s: h * w * np.sqrt(np.pi / LN2)),
     "edge": ("Knife edge: erf step, beam FWHM = 2 hwhm", edge, False, lambda h, w: abs(h)),
     "uf": ("User function (expression)", None, False, None),
 }
@@ -105,6 +132,18 @@ DIFFIT_CODES = {
 }
 
 PARAM_SUFFIXES = ("height", "center", "hwhm")
+
+# types with a 4th parameter p<k>_shape: name, start value, min, max
+SHAPE_PARAMS = {
+    "pvoigtf": ("eta", 0.5, 0.0, 1.0),
+    "pearson7": ("m", 1.5, 0.51, 50.0),
+    "splitgauss": ("asymmetry", 0.0, -0.9, 0.9),
+}
+
+
+def peak_suffixes(params, k):
+    """Parameter suffixes of peak k present in params (with 'shape' if it has one)."""
+    return [s for s in PARAM_SUFFIXES + ("shape",) if f"p{k}_{s}" in params]
 
 
 
@@ -213,6 +252,9 @@ class FitModel:
             p.add(pre + "height", value=1.0)
             p.add(pre + "center", value=0.0)
             p.add(pre + "hwhm", value=0.1, min=0 if kind not in ("power", "ba", "uf") else -np.inf)
+            if kind in SHAPE_PARAMS:
+                _, v0, lo, hi = SHAPE_PARAMS[kind]
+                p.add(pre + "shape", value=v0, min=lo, max=hi)
         if old is not None:
             exprs = {}
             for name, par in old.items():
@@ -252,7 +294,7 @@ class FitModel:
             o = params[f"bg{i}"]
             new.add(f"bg{i}", value=o.value, min=o.min, max=o.max, vary=o.vary)
         for new_k, old_k in enumerate(order, start=1):
-            for s in PARAM_SUFFIXES:
+            for s in peak_suffixes(params, old_k):
                 o = params[f"p{old_k}_{s}"]
                 new.add(f"p{new_k}_{s}", value=o.value, min=o.min, max=o.max, vary=o.vary)
                 new[f"p{new_k}_{s}"].stderr = o.stderr
@@ -260,7 +302,7 @@ class FitModel:
             if params[f"bg{i}"].expr:
                 new[f"bg{i}"].set(expr=rename(params[f"bg{i}"].expr))
         for new_k, old_k in enumerate(order, start=1):
-            for s in PARAM_SUFFIXES:
+            for s in peak_suffixes(params, old_k):
                 ex = rename(params[f"p{old_k}_{s}"].expr)
                 if ex and "p0_" not in ex:
                     new[f"p{new_k}_{s}"].set(expr=ex)
@@ -276,7 +318,9 @@ class FitModel:
             y = func(x, h, c, w, self.udfa)
         else:
             _, func, conv, _ = PEAK_TYPES[kind]
-            if conv:
+            if kind in SHAPE_PARAMS:
+                y = func(x, h, c, w, params[pre + "shape"].value)
+            elif conv:
                 y = convolve_resolution(func, x, h, c, w, self.hw)
             else:
                 y = func(x, h, c, w)
@@ -341,7 +385,8 @@ class FitModel:
             if integ is None:
                 out.append((np.nan, np.nan))
                 continue
-            val = integ(h.value, w.value)
+            val = integ(h.value, w.value, params[pre + "shape"].value) \
+                if kind in SHAPE_PARAMS else integ(h.value, w.value)
             if kind == "edge":  # integral = step height
                 out.append((val, h.stderr if h.stderr else np.nan))
                 continue

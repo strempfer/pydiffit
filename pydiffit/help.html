@@ -117,6 +117,7 @@ shows where each old command lives now.</p>
   <li>Files without data, from aborted scans, are skipped. The status bar tells how many.</li>
   <li>Data are read only when a scan is shown or fitted, so folders with hundreds of scans open in about a second.</li>
   <li><i>Reload</i> (<kbd>Cmd</kbd>+<kbd>R</kbd>) picks up scans written since the folder was opened and keeps the current scan selected.</li>
+  <li><i>Follow new scans</i> does this by itself during the experiment: every 3 s it checks the file or folder and shows each new scan. With <i>fit + add to results</i> the new scan is also fitted with the current model (estimated first if there is none) and, if the fit succeeds, added to the batch results. Read errors appear in the status bar.</li>
 </ul>
 <h3>SPEC files</h3>
 <p>SPEC files written by SPEC itself and the <code>.dat</code> files written by Bluesky are both supported.
@@ -197,8 +198,13 @@ height <i>h</i>, center <i>c</i> and width <i>w</i>, the half width at half maxi
   <tr><td><code>ba</code></td><td><code>BA</code></td><td>Blech-Averbach h·sin(Qr)/(Qr) + w·[sin(Qr)/(Qr)³ − cos(Qr)/(Qr)²], with x = Q and c = r</td><td>none</td></tr>
   <tr><td><code>uf</code></td><td><code>UF</code></td><td>your own expression, see <a href="#corr">user function</a></td><td>none</td></tr>
   <tr><td><code>pvoigt</code></td><td>new</td><td>pseudo-Voigt, half Gaussian, half Lorentzian</td><td>mean of both</td></tr>
+  <tr><td><code>pvoigtf</code></td><td>new</td><td>pseudo-Voigt η·Lorentzian + (1 − η)·Gaussian with free η = <code>shape</code> (0 … 1)</td><td>mean weighted by η</td></tr>
+  <tr><td><code>pearson7</code></td><td>new</td><td>Pearson VII h/[1 + ((x−c)/w)²·(2^(1/m) − 1)]^m with m = <code>shape</code>; m = 1 Lorentzian, large m Gaussian</td><td>closed form</td></tr>
+  <tr><td><code>splitgauss</code></td><td>new</td><td>asymmetric Gaussian, half width w·(1 − a) left and w·(1 + a) right of c, a = <code>shape</code> (−0.9 … 0.9); w is the mean half width</td><td>as Gaussian</td></tr>
   <tr><td><code>edge</code></td><td>new</td><td>knife-edge scan: error-function step h/2·[1 + erf(√ln2·(x−c)/w)], the integral of a Gaussian beam of half width w; h &lt; 0 for a falling edge</td><td>|h|, the step</td></tr>
 </table>
+<p>The last three types have a fourth parameter <code>p<i>k</i>_shape</code> in the parameter table and the
+report; it can be fixed, bounded and plotted in the batch window like the others.</p>
 <p><b>Knife-edge scans.</b> Choose type <code>edge</code> and press <i>Estimate</i>, or <i>Add (click plot)</i> at the
 edge. <i>Estimate</i> finds every step in the scan, for example the two edges of a slit, wire or gap
 (<i>N</i> = 0), or the <i>N</i> largest. For each edge the height and its sign come from the size of the step,
@@ -256,6 +262,7 @@ If the resolution is known, enter it as <i>Resolution HWHM</i> and use <code>lor
   <li><b>FIT</b> runs a Levenberg-Marquardt least-squares fit, like <code>LS</code>. <i>max evals</i> limits the number of model evaluations.</li>
   <li><b>Max. likelihood (Poisson)</b> fits raw counts with Poisson statistics, like <code>LS ...,1</code>. As in DIFFIT it needs unmodified counts, so it is refused after combining, transforming or averaging data.</li>
   <li><b>Report</b> (<code>LR SS</code>). Reduced chi-squared, the weighted R-factor and the number of points and free parameters, then one line per peak with type, center, height, half and full width and integrated intensity, each with its error. Fixed values are marked <code>*</code>, constrained ones <code>=</code>. Background, range, correlations above 0.7 and the constraints follow. The panel scrolls.</li>
+  <li><b>Warnings.</b> Lines starting with <code>!</code> below chi-squared point out fits not to be trusted: no convergence, errors that could not be estimated, parameters at a limit, widths below half the point spacing (not determined by the data), errors larger than the value, and parameters correlated by more than 0.99. The status bar counts them after each fit.</li>
   <li><b>Long listing</b> (<code>LR SL</code>). <i>Fit &gt; Long listing with data</i> opens the full report with the data table: x, y, error, fit, background, residual and every peak. It can be copied or saved.</li>
   <li><b>Residuals</b> (y − fit)/error are shown below the plot.</li>
   <li><b>Summation.</b> The <i>SU</i> row below the fit buttons integrates the data over the fit range above a straight background through the mean of the outer points, like <code>SU</code>. Enter the numbers of background points on the left and right and press <i>SUM</i>, or Return in one of the fields. <i>Fit &gt; Summation</i> does the same through a dialog. The same numbers are the default for summation batch runs. The short listing (<code>SU SS</code>) adds the result to the report; the long listing, <i>Calc output</i> (<code>SU SL</code>), also shows each point with its background and whether it counted as background or peak.</li>
@@ -339,6 +346,7 @@ they are the numeric <code>%p</code> parameters and comments.</p>
   <li>The plot updates with every change. The toolbar zooms, pans and saves the figure.</li>
   <li>A new scan scales the axes to its data. After a fit, y rescales to the data and fit and a zoom in x is kept. A model left over from another scan never sets the scale.</li>
   <li><i>Plot</i> menu: log y and log x (<code>AX</code>), individual peaks (<code>PL ALL</code>), residuals, labels and title (<code>NX</code>, <code>NY</code>, <code>TI</code>), autoscale (<code>SC CAL</code>).</li>
+  <li><i>Derivative (beam profile of knife edges)</i> shows dy/dx of the data, with errors, and the derivative of the fit; with individual peaks, every edge as its Gaussian beam profile. Individual edges in the normal plot are drawn as steps through the fitted curve at their centers.</li>
 </ul>
 
 <h2 id="keys">Shortcuts and settings</h2>

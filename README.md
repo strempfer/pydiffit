@@ -109,6 +109,9 @@ xl = left edge of the fit range. Up to 10 peaks, each with its own type.
 | ba      | ba     | Blech-Averbach (x = Q, center = shell radius) |
 | uf      | uf     | user function, any numpy expression in x, h, c, w, u1..u10 |
 | pvoigt  | (new)  | pseudo-Voigt, eta = 0.5 |
+| pvoigtf | (new)  | pseudo-Voigt with free eta (4th parameter p<k>_shape) |
+| pearson7 | (new) | Pearson VII, exponent m = shape (1 Lorentzian ... large Gaussian) |
+| splitgauss | (new) | asymmetric Gaussian, HWHM w(1-a) left / w(1+a) right, a = shape |
 | edge    | (new)  | knife-edge scan: erf step h/2*(1+erf(sqrt(ln2)*(x-c)/w)); beam FWHM = 2w (full width in the report) |
 
 ### Narrow + broad component on one peak

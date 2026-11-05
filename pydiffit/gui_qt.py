@@ -488,6 +488,9 @@ class App(Core, W.QMainWindow):
         self.var_logy = CheckVar(self._action(m, "log y", lambda: self.redraw(rescale_y=True),
                                              checkable=True))
         self.var_logx = CheckVar(self._action(m, "log x", self.redraw, checkable=True))
+        self.var_deriv = CheckVar(self._action(m, "Derivative (beam profile of knife edges)",
+                                               lambda: self.redraw(rescale_y=True),
+                                               checkable=True))
         self.var_peaks = CheckVar(self._action(m, "Show individual peaks", self.redraw,
                                                checkable=True, checked=True))
         self.var_resid = CheckVar(self._action(m, "Show residuals", self.redraw,
@@ -544,6 +547,18 @@ class App(Core, W.QMainWindow):
         L.addWidget(hbox(button("Open file...", self.ask_open),
                          button("Open folder...", self.ask_open_folder),
                          button("Reload", self.reload)))
+        fol = W.QCheckBox("Follow new scans")
+        fol.setToolTip("check the file or folder every 3 s; show each new scan")
+        fit = W.QCheckBox("fit + add to results")
+        fit.setToolTip("fit each new scan with the current model (estimate if there is "
+                       "none) and add it to the batch results")
+        self.var_follow, self.var_follow_fit = CheckVar(fol), CheckVar(fit)
+        self._follow_timer = QtCore.QTimer(self)
+        self._follow_timer.setInterval(3000)
+        self._follow_timer.timeout.connect(self.follow_tick)
+        fol.toggled.connect(lambda on: (self._follow_timer.start() if on
+                                        else self._follow_timer.stop(), self.follow_changed(on)))
+        L.addWidget(hbox(fol, fit))
         lf = W.QLabel("no file")
         lf.setWordWrap(True)
         self.lbl_file = LabelAdapter(lf)
