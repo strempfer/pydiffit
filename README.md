@@ -1,6 +1,6 @@
 # pydiffit
 
-Python port of DIFFIT (T. Brückel and M. Vrtis, `../current/diffit.for`)
+Python port of DIFFIT (T. Brückel and M. Vrtis)
 by Jörg Strempfer, Argonne National Laboratory.
 
 Full documentation: `pydiffit/help.html`, also under *Help* in the program menu bar, together
@@ -16,8 +16,7 @@ Copy the whole `pydiffit` directory, then create the conda environment once:
 
 Start the program, optionally with a file or folder:
 
-    ./pydiffit.sh [file or folder]          # Qt interface
-    ./pydiffit.sh --tk [file or folder]     # old Tk interface (fallback)
+    ./pydiffit.sh [file or folder]
 
 or install it into the environment, which adds a `pydiffit` command. Use
 `python -m pip`, so that the environment's pip is used and not a system pip:
@@ -26,11 +25,10 @@ or install it into the environment, which adds a `pydiffit` command. Use
     python -m pip install -e .
     pydiffit [file or folder]
 
-Without conda: `python -m pip install -r requirements.txt`. It
-includes PySide6 for the Qt interface; without PySide6 pydiffit starts the Tk interface,
-which needs Tk from the system (`sudo apt install python3-tk`).
+Without conda: `python -m pip install -r requirements.txt` (includes PySide6 for the
+Qt interface). `pydiffit --info` shows the version, Python and whether PySide6 loads.
 Requires Python 3.9 or newer (tested with 3.9, 3.12 and 3.15). Run the tests with `pytest tests`.
-Code layout: `core.py` holds all logic shared by `gui_qt.py` (Qt) and `gui.py` (Tk);
+Code layout: `core.py` holds the program logic, `gui_qt.py` the Qt interface;
 `models.py`, `readers.py`, `estimate.py`, `dataops.py` and `batch.py` do the fitting and I/O.
 
 ## Data

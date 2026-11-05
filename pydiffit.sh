@@ -1,6 +1,5 @@
 #!/bin/bash
-# Start pydiffit: ./pydiffit.sh [file or folder]      (Qt interface)
-#                ./pydiffit.sh --tk [file or folder] (old Tk interface)
+# Start pydiffit: ./pydiffit.sh [file or folder]
 # directory of this script, following symlinks (e.g. ln -s .../pydiffit.sh ~/bin/pydiffit)
 SOURCE="$0"
 while [ -L "$SOURCE" ]; do

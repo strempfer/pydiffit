@@ -1,8 +1,7 @@
-"""Start pydiffit: the Qt interface if PySide6 is installed, otherwise Tk.
+"""Start pydiffit (Qt interface, PySide6).
 
-    python -m pydiffit [file or folder]        Qt (or Tk if PySide6 is missing)
-    python -m pydiffit --tk [file or folder]   force the Tk interface
-    PYDIFFIT_GUI=tk python -m pydiffit         same
+    python -m pydiffit [file or folder]
+    python -m pydiffit --info                  version, Python and Qt (no window)
 """
 
 import os
@@ -23,22 +22,16 @@ def info():
 
         del QtWidgets  # imported only to check that the Qt libraries load
 
-        print(f"PySide6 {PySide6.__version__}: OK (Qt interface is used)")
+        print(f"PySide6 {PySide6.__version__}: OK")
     except Exception as exc:  # ImportError or missing system libraries
-        print(f"PySide6 not usable: {exc}  -> the Tk interface would be used")
-    try:
-        import tkinter
-
-        print(f"Tk {tkinter.TkVersion}: available (fallback, --tk)")
-    except Exception as exc:
-        print(f"Tk not usable: {exc}")
+        print(f"PySide6 not usable: {exc}")
     print(f"DISPLAY={os.environ.get('DISPLAY', '(not set)')}")
 
 
 def set_macos_app_name(name="pydiffit"):
     """Show `name` instead of "Python" in the macOS menu bar.
 
-    Must run before the QApplication / Tk root is created.
+    Must run before the QApplication is created.
     """
     if sys.platform != "darwin":
         return
@@ -74,22 +67,16 @@ def main():
     if "--info" in sys.argv or "--version" in sys.argv:
         info()
         return
-    want_tk = "--tk" in sys.argv or os.environ.get("PYDIFFIT_GUI", "").lower() == "tk"
-    sys.argv = [a for a in sys.argv if a not in ("--tk", "--qt")]
-    if not want_tk:
-        try:
-            import importlib
+    try:
+        import importlib
 
-            importlib.import_module("PySide6")  # only checks availability
-        except ImportError:
-            print("PySide6 not found: starting the Tk interface "
-                  "(install pyside6 for the Qt interface).", file=sys.stderr)
-            want_tk = True
+        importlib.import_module("PySide6")  # only checks availability
+    except ImportError:
+        sys.exit("pydiffit needs PySide6 (Qt): conda install -c conda-forge pyside6, "
+                 "or python -m pip install PySide6.  Details: pydiffit --info")
     set_macos_app_name()
-    if want_tk:
-        from .gui import main as run
-    else:
-        from .gui_qt import main as run
+    from .gui_qt import main as run
+
     run()
 
 

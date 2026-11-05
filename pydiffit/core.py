@@ -2,9 +2,10 @@
 
 ``Core`` holds the state and all logic of the main window (data, model, fitting,
 report, summation, batch runs, plotting with matplotlib) and ``BatchCore`` the logic
-of the batch results window.  The GUIs (Qt in gui_qt.py, Tk in gui.py) subclass them
-and provide the widgets.  The logic talks to widgets only through a few duck-typed
-objects that Tk widgets provide natively and Qt adapters imitate:
+of the batch results window.  The Qt interface (gui_qt.py) subclasses them and
+provides the widgets.  The logic talks to widgets only through a few duck-typed
+objects with Tk-style calls (from the earlier Tk interface), which small Qt
+adapters in gui_qt.py implement:
 
   self.var_<name>.get()/.set()        entry fields and check boxes
   self.cb[k], self.cb_type, ...       combo boxes: .get(), .set(), ["values"]
@@ -14,7 +15,7 @@ objects that Tk widgets provide natively and Qt adapters imitate:
   self.lbl_file, self.lbl_ops         labels: configure(text=...)
   self.fig, self.ax, self.axr, self.canvas, self.toolbar, self.span   matplotlib
 
-and through hooks every GUI implements: set_status, refresh_tree, process_events,
+and through hooks the GUI implements: set_status, refresh_tree, process_events,
 set_busy, bind_escape, select_peak_row, selected_peak, update_recent_menu.
 Message boxes, file dialogs, forms and extra windows go through ``set_backend``.
 """
@@ -206,8 +207,8 @@ class Core:
                      "port with interactive model building, Bluesky HDF5, SPEC and FIO "
                      "support, batch fitting with peak matching, plots against temperature "
                      "and metadata."),
-        ("Nov 2026", f"pydiffit {__version__}: Qt interface (PySide6) for macOS and Linux; "
-                     "the Tk interface remains available with --tk."),
+        ("Nov 2026", f"pydiffit {__version__}: Qt interface (PySide6) for macOS and Linux, "
+                     "replacing the earlier Tk interface."),
     ]
 
     def open_help(self, anchor=""):

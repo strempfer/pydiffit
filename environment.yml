@@ -14,6 +14,5 @@ dependencies:
   - pyside6>=6.4           # Qt GUI
   - lmfit>=1.2
   - h5py>=3.6
-  - tk              # only for the old Tk interface (./pydiffit.sh --tk)
   - pip
   - pytest        # only for running the tests

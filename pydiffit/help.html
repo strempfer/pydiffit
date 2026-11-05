@@ -337,14 +337,10 @@ they are the numeric <code>%p</code> parameters and comments.</p>
   <tr><td><kbd>Esc</kbd></td><td>Stop removing points</td></tr>
   <tr><td>Right-click</td><td>Parameter menu in the parameter table (on macOS also Ctrl-click)</td></tr>
 </table>
-<h3>Interfaces and Linux</h3>
+<h3>Interface and Linux</h3>
 <p>pydiffit uses a Qt interface (PySide6) on macOS and Linux, with native fonts, file dialogs and
-high-resolution support. The earlier Tk interface is still there as a fallback and starts
-automatically when PySide6 is not installed:</p>
-<pre>./pydiffit.sh            # Qt
-./pydiffit.sh --tk       # Tk</pre>
-<p>Qt scales for high-resolution screens by itself; if needed, set e.g. <code>QT_SCALE_FACTOR=1.5</code>.
-For the Tk interface the factor is <code>PYDIFFIT_SCALING=2</code>.</p>
+high-resolution support. PySide6 is required; <code>pydiffit --info</code> shows whether it loads.</p>
+<p>Qt scales for high-resolution screens by itself; if needed, set e.g. <code>QT_SCALE_FACTOR=1.5</code>.</p>
 <p>The last folder, the last file location and the ten most recent files and folders, listed under
 <i>File &gt; Open recent</i>, are stored in <code>~/.pydiffit.json</code>. Delete that file to reset them.</p>
 
@@ -413,12 +409,11 @@ of <code>FF L</code>, <code>FF P</code> and <code>FF D</code>. <i>Help &gt; Orig
   <tr><td>14 Mar 1994</td><td>Framework program FITFAX and new data input (GETDAT, LESDAT) by Brückel and Vrtis.</td></tr>
   <tr><td>Mar 1996</td><td>HASYLAB version, DIFFIT 03/96 by Brückel and Vrtis, linked with xSPECTRA by Thorsten Kracht. Reader for SPECTRA FIO files, AUTO_FIT for automatic fitting and FITRES for plotting fit results.</td></tr>
   <tr><td>1999–2002</td><td>Extensions by Jörg Strempfer: SPEC file reader (March 1999), plain ASCII data (July 2001) and Igor data (November 2002).</td></tr>
-  <tr><td>Nov 2026</td><td>pydiffit 0.4.0: Qt interface (PySide6) for macOS and Linux; the Tk interface remains available.</td></tr>
+  <tr><td>Nov 2026</td><td>pydiffit 0.4.0: Qt interface (PySide6) for macOS and Linux, replacing the earlier Tk interface.</td></tr>
   <tr><td>Nov 2026</td><td>pydiffit by Jörg Strempfer, Argonne National Laboratory: a Python port with interactive model building, Bluesky HDF5 and SPEC support, batch fitting with peak matching, and plots against temperature and metadata.</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
-corrections, so results can be compared with fits made with the Fortran program. The original
-Fortran source and help file are in <code>~/Programs/diffit/current</code>.</p>
+corrections, so results can be compared with fits made with the Fortran program.</p>
 <p>Harmonic oscillator after Brückel et al., Z. Phys. B 72 (1988) 483. Form factor approximation after P. J. Brown,
 International Tables for Crystallography, Vol. C. DIFFIT's resolution-volume factor for triple-axis energy scans, after
 B. Dorner, Acta Cryst. A 28 (1972) 319, is not part of pydiffit.</p>
