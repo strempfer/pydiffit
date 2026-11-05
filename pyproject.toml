@@ -22,7 +22,7 @@ pydiffit = "pydiffit.__main__:main"
 packages = ["pydiffit"]
 
 [tool.setuptools.package-data]
-pydiffit = ["help.html", "diffit_original.hlp", "icon.png"]
+pydiffit = ["help.html", "icon.png"]
 
 [tool.setuptools.dynamic]
 version = { attr = "pydiffit.__version__" }

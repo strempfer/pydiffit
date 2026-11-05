@@ -258,17 +258,6 @@ class Core:
         if not webbrowser.open(url):
             messagebox.showinfo("Help", f"Open this file in a web browser:\n{page}")
 
-    def show_original_help(self):
-        import pathlib
-
-        path = pathlib.Path(__file__).with_name("diffit_original.hlp")
-        try:
-            text = path.read_text(errors="replace").expandtabs(8)
-        except OSError:
-            text = f"{path} not found."
-        TextWindow(self, "DIFFIT help file (T. Brückel, M. Vrtis; ILL 1990, HASYLAB 1996)",
-                   text)
-
     def ask_open(self):
         p = filedialog.askopenfilename(
             title="Open data file (SPEC, ASCII, HDF5)",
@@ -893,7 +882,7 @@ class Core:
         n = len(self.model.peaks)
         if n < 2:
             return
-        s = simpledialog.askstring("Reorder peaks (OR)",
+        s = simpledialog.askstring("Reorder peaks",
                                    f"New order of the {n} peaks, e.g. '{' '.join(str(i) for i in range(n, 0, -1))}':",
                                    parent=self)
         if not s:
@@ -1226,7 +1215,7 @@ class Core:
         else:
             matched, _, _ = batch_rows(rows)
             win = BatchWindow(self, matched, [], raw_rows=rows,
-                              title=st.get("title") or "Batch summation (SU) results")
+                              title=st.get("title") or "Batch summation results")
         found = sum(self.find_scan(r) is not None for r in rows)
         self.set_status(f"Loaded batch results from {p}: {found} of {len(rows)} scans "
                         "found in the loaded data")
@@ -1318,7 +1307,7 @@ class Core:
         if self.x is None:
             return
         text = self.report_text() + "\n\n" + self.data_table()
-        TextWindow(self, f"Long listing (LR SL): {self.scan.name if self.scan else ''}", text)
+        TextWindow(self, f"Long listing: {self.scan.name if self.scan else ''}", text)
 
     def show_report(self, extra=""):
         self.txt.delete("1.0", END)
@@ -1426,8 +1415,8 @@ class Core:
 
     def labels_dialog(self):
         d = FormDialog(self, "Plot labels (empty = default)",
-                       [("x label (NX)", self.labels["x"]), ("y label (NY)", self.labels["y"]),
-                        ("title (TI)", self.labels["title"])])
+                       [("x label", self.labels["x"]), ("y label", self.labels["y"]),
+                        ("title", self.labels["title"])])
         if d.result:
             self.labels = dict(zip(("x", "y", "title"), d.result))
             self.redraw()
@@ -1442,7 +1431,7 @@ class Core:
             ("average to N points (AV, 0 = off)", str(o["avg"])),
             ("combine with scan (AS, AP)", (other, names)),
             ("operation", (o["op"], list(COMBINE_OPS))),
-            ("apply corrections to data instead of fit (BO D)",
+            ("apply corrections to data instead of fit",
              (str(self.corr_to_data), ["False", "True"])),
         ], note="Operations are applied in the order combine, transform, average, every "
                 "time a scan is loaded (also in batch fits).")
@@ -1532,7 +1521,7 @@ class Core:
 
     def summation_dialog(self):
         """Fit > Summation: the SU row's values; asks for short or long listing."""
-        d = FormDialog(self, "Summation (SU)", [
+        d = FormDialog(self, "Summation", [
             ("background points left", self.var_su_left.get()),
             ("background points right", self.var_su_right.get()),
             ("listing", ("short (SS)", ["short (SS)", "long, with data (SL)"]))],
@@ -1575,7 +1564,7 @@ class Core:
             text = (f"scan: {self.scan.name}\n{msg}\n\n"
                     f"{'x':>14}{'y':>14}{'err':>14}{'background':>14}{'y - bg':>14}   used as\n"
                     + "\n".join(rows))
-            TextWindow(self, f"Summation (SU SL): {self.scan.name}", text)
+            TextWindow(self, f"Summation with all points: {self.scan.name}", text)
 
     def summation_values(self, nl, nr):
         """SU for the current scan and fit range, as batch result columns."""
@@ -1756,7 +1745,9 @@ class Core:
             w.writerow(row)
         self.set_status(f"Appended to {self.results_path}")
 
-    BATCH_START = ("previous result", "same starting parameters", "estimate before each fit")
+    BATCH_START = ("previous result", "same starting parameters", "estimate before each fit",
+                   "estimate first scan, then previous result",
+                   "estimate first scan, then same starting parameters")
 
     def reestimate(self):
         """Refresh starting values from an estimate, keeping the model.
@@ -1833,7 +1824,7 @@ class Core:
                             if not start[f"p{k}_center"].expr]
         self.estimate(quiet=True, n=len(guesses), keep=False)
 
-    BATCH_RUN = ("fit", "summation (SU)")
+    BATCH_RUN = ("fit", "summation")
 
     def batch_fit(self):
         """Batch run over the selected scans: either fitting or summation (SU)."""
@@ -1847,7 +1838,7 @@ class Core:
         d = FormDialog(self, "Batch run", [
             ("run", (self.BATCH_RUN[0], list(self.BATCH_RUN))),
             ("fit: start each fit from", (self.BATCH_START[2], list(self.BATCH_START))),
-            ("fit: number of peaks (estimate mode)", (count_choices[0], count_choices)),
+            ("fit: number of peaks (estimates)", (count_choices[0], count_choices)),
             ("summation: background points left, right",
              f"{self.var_su_left.get()}, {self.var_su_right.get()}")],
             note="fit: the current model is fitted to every scan.\n"
@@ -1857,8 +1848,11 @@ class Core:
                  "first. If it shows as many peaks as the current model, the model is kept "
                  "(types, fixed parameters, bounds, constraints) and only the start values "
                  "are refreshed; otherwise the scan gets a fresh estimate with the peaks "
-                 "actually found.\n"
-                 "summation (SU): no fit; the data in the fit range are integrated above a "
+                 "actually found.\n  estimate first scan, then ...: only the first scan is "
+                 "estimated (type and N from the Peaks box, or the number of peaks chosen "
+                 "here); the following scans start from the previous result or from that "
+                 "estimate.\n"
+                 "summation: no fit; the data in the fit range are integrated above a "
                  "straight background through the given numbers of outer points.")
         if not d.result:
             return
@@ -1874,7 +1868,11 @@ class Core:
             return
         mode = d.result[1]
         nfix = 0 if d.result[2] == count_choices[0] else int(d.result[2].split()[1])
-        # no peaks defined yet: estimate them (N and type from the Peaks box)
+        # estimate the first scan: chosen, or no peaks defined yet (N and type from
+        # the Peaks box); the later scans continue as 'previous' or 'same' mode
+        first_est = mode in self.BATCH_START[3:]
+        if first_est:
+            mode = self.BATCH_START[0] if mode == self.BATCH_START[3] else self.BATCH_START[1]
         auto = not self.model.peaks
         start = copy.deepcopy(self.params)
         start_peaks = list(self.model.peaks)
@@ -1888,10 +1886,11 @@ class Core:
                 self.model.peaks = list(start_peaks)
             if mode == self.BATCH_START[2]:
                 self.batch_estimate(start, start_peaks, nfix)
-            elif auto and not rows:
-                self.model.peaks = []
-                self.params = self.model.make_params(self.params)
-                self.estimate(quiet=True)
+            elif (auto or first_est) and not rows:
+                if auto:
+                    self.model.peaks = []
+                    self.params = self.model.make_params(self.params)
+                self.estimate(quiet=True, n=nfix or None, keep=False)
                 start = copy.deepcopy(self.params)
                 start_peaks = list(self.model.peaks)
             res = self.do_fit(quiet=True)
@@ -1927,7 +1926,7 @@ class Core:
             self.lst.selection_set(i)
         self.set_status(f"Summation of {len(rows)} scans ({su[0]}+{su[1]} background points)")
         matched, _, _ = batch_rows(rows)
-        BatchWindow(self, matched, [], raw_rows=rows, title="Batch summation (SU) results")
+        BatchWindow(self, matched, [], raw_rows=rows, title="Batch summation results")
 
 
 

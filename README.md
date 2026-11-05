@@ -4,7 +4,7 @@ Python port of DIFFIT (T. Brückel and M. Vrtis)
 by Jörg Strempfer, Argonne National Laboratory.
 
 Full documentation: `pydiffit/help.html`, also under *Help* in the program menu bar, together
-with the original DIFFIT help text and the version history.
+with the version history.
 
 ## Installation
 
@@ -141,7 +141,7 @@ xl = left edge of the fit range. Up to 10 peaks, each with its own type.
 | SU | Fit > Summation |
 | GP / WP | File > Load / Save parameters (JSON) |
 | WD | File > Write data + fit |
-| AF | Batch fit selected scans (start from previous result, same start values, or a fresh estimate). Results window: tick height/center/width/integral per peak in a grid (row and column "all" toggles), plus background, chi2 and column means; layouts: one panel per quantity, single plot, or normalized single plot; peaks matched between scans by position and width and numbered left to right; x = scan number, temperature (auto-detected sensor columns or SPEC #X header, with spread as x error bars) or any column; click a point to show that fit; table, CSV, save plot |
+| AF | Batch fit selected scans (start from previous result, same start values, a fresh estimate for every scan, or an estimate of the first scan followed by previous result or same start values). Results window: tick height/center/width/integral per peak in a grid (row and column "all" toggles), plus background, chi2 and column means; layouts: one panel per quantity, single plot, or normalized single plot; peaks matched between scans by position and width and numbered left to right; x = scan number, temperature (auto-detected sensor columns or SPEC #X header, with spread as x error bars) or any column; click a point to show that fit; table, CSV, save plot |
 | PL, PL ALL, AX, SC, NX, NY, TI | plot updates live; Plot menu: log x/y, individual peaks, labels, autoscale; toolbar zoom |
 
 Not ported: the Dorner kf^3 cot(theta) resolution-volume factor of BO (neutron

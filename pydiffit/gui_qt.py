@@ -454,46 +454,46 @@ class App(Core, W.QMainWindow):
         self._action(m, "Reload (also finds new scans)", self.reload, "Ctrl+R")
         self._action(m, "HDF5 tree...", self.inspect_hdf5)
         m.addSeparator()
-        self._action(m, "Load parameters... (GP)", self.load_params)
-        self._action(m, "Save parameters... (WP)", self.save_params)
+        self._action(m, "Load parameters...", self.load_params)
+        self._action(m, "Save parameters...", self.save_params)
         m.addSeparator()
-        self._action(m, "Write data + fit... (WD)", self.export_curve)
-        self._action(m, "Append report to file... (LR FS)", self.save_report)
-        self._action(m, "Append to results table... (LR RE)", self.append_results)
+        self._action(m, "Write data + fit...", self.export_curve)
+        self._action(m, "Append report to file...", self.save_report)
+        self._action(m, "Append to results table...", self.append_results)
         m.addSeparator()
         self._action(m, "Quit", self.close, QtGui.QKeySequence.Quit)
 
         m = mb.addMenu("&Data")
-        self._action(m, "Transform / combine data... (GD options)", self.data_dialog)
+        self._action(m, "Transform / combine data...", self.data_dialog)
         self._action(m, "Exclude region (drag on plot)", lambda: self.start_span("exclude"))
         self._action(m, "Remove points (click on plot)", self.start_remove)
-        self._action(m, "Clear exclusions and removed points (XR RES)", self.clear_exclusions)
+        self._action(m, "Clear exclusions and removed points", self.clear_exclusions)
 
         m = mb.addMenu("&Model")
-        self._action(m, "User function... (UF / HW u1..u10)", self.uf_dialog)
-        self._action(m, "Bose / form factor corrections... (BO, FF)", self.corr_dialog)
-        self._action(m, "Reorder peaks... (OR)", self.reorder_dialog)
+        self._action(m, "User function...", self.uf_dialog)
+        self._action(m, "Bose / form factor corrections...", self.corr_dialog)
+        self._action(m, "Reorder peaks...", self.reorder_dialog)
         self._action(m, "Clear model (all peaks and values)", self.clear_model_button)
-        self._action(m, "Cancel all constraints (LC CAN)", self.cancel_constraints)
+        self._action(m, "Cancel all constraints", self.cancel_constraints)
 
         m = mb.addMenu("F&it")
-        self._action(m, "Fit (LS)", self.do_fit, "Ctrl+F")
+        self._action(m, "Fit", self.do_fit, "Ctrl+F")
         self._action(m, "Undo", self.undo, QtGui.QKeySequence.Undo)
-        self._action(m, "Batch run on selected scans: fit or summation (AF)", self.batch_fit)
+        self._action(m, "Batch run on selected scans: fit or summation", self.batch_fit)
         self._action(m, "Load batch results...", self.load_batch_results)
-        self._action(m, "Summation integral... (SU)", self.summation_dialog)
-        self._action(m, "Long listing with data... (LR SL)", self.long_listing)
+        self._action(m, "Summation integral...", self.summation_dialog)
+        self._action(m, "Long listing with data...", self.long_listing)
 
         m = mb.addMenu("&Plot")
-        self.var_logy = CheckVar(self._action(m, "log y (AX)", lambda: self.redraw(rescale_y=True),
+        self.var_logy = CheckVar(self._action(m, "log y", lambda: self.redraw(rescale_y=True),
                                              checkable=True))
         self.var_logx = CheckVar(self._action(m, "log x", self.redraw, checkable=True))
-        self.var_peaks = CheckVar(self._action(m, "Show individual peaks (PL ALL)", self.redraw,
+        self.var_peaks = CheckVar(self._action(m, "Show individual peaks", self.redraw,
                                                checkable=True, checked=True))
         self.var_resid = CheckVar(self._action(m, "Show residuals", self.redraw,
                                                checkable=True, checked=True))
-        self._action(m, "Labels and title... (NX, NY, TI)", self.labels_dialog)
-        self._action(m, "Autoscale (SC CAL)", lambda: self.redraw(autoscale=True))
+        self._action(m, "Labels and title...", self.labels_dialog)
+        self._action(m, "Autoscale", lambda: self.redraw(autoscale=True))
 
         m = mb.addMenu("&Help")
         self._action(m, "pydiffit Help", lambda: self.open_help())
@@ -502,7 +502,6 @@ class App(Core, W.QMainWindow):
                               ("diffit commands in pydiffit", "commands")):
             self._action(m, f"    {label}", lambda a=anchor: self.open_help(a))
         m.addSeparator()
-        self._action(m, "Original diffit help (Brückel, Vrtis)...", self.show_original_help)
         self._action(m, "About pydiffit and history...", self.show_about)
         self.update_recent_menu()
 
@@ -634,7 +633,7 @@ class App(Core, W.QMainWindow):
         gl.addWidget(W.QLabel("Background"))
         gl.addWidget(bgc)
         gl.addSpacing(16)
-        gl.addWidget(W.QLabel("Resolution HWHM (HW)"))
+        gl.addWidget(W.QLabel("Resolution HWHM"))
         gl.addWidget(hw)
         gl.addStretch(1)
         R.addWidget(g)
@@ -672,12 +671,12 @@ class App(Core, W.QMainWindow):
         ns = W.QSpinBox()
         ns.setRange(0, 10)
         self.var_nest = LineVar(ns)
-        keep = W.QCheckBox("keep current peaks (ES -N)")
+        keep = W.QCheckBox("keep current peaks")
         self.var_keep = CheckVar(keep)
-        P.addWidget(hbox(button("Estimate (ES)", self.estimate, is_bold=True), "N", ns, keep))
+        P.addWidget(hbox(button("Estimate", self.estimate, is_bold=True), "N", ns, keep))
         R.addWidget(g)
 
-        g = W.QGroupBox("Fit range (XR)")
+        g = W.QGroupBox("Fit range")
         xmin, xmax = line(width=110, on_return=self.user_range), line(width=110,
                                                                        on_return=self.user_range)
         self.var_xmin, self.var_xmax = LineVar(xmin), LineVar(xmax)
@@ -718,7 +717,7 @@ class App(Core, W.QMainWindow):
         self.cb_method = Combo(mc)
         mf = line("2000", width=70)
         self.var_maxfev = LineVar(mf)
-        R.addWidget(hbox(button("FIT (LS)", self.do_fit, is_bold=True),
+        R.addWidget(hbox(button("FIT", self.do_fit, is_bold=True),
                          button("Undo", self.undo),
                          button("Add to results", self.add_to_results,
                                 tip="put this fit into the batch results (replaces the "
@@ -728,9 +727,11 @@ class App(Core, W.QMainWindow):
         sl, sr = (line("5", width=45, on_return=lambda: self.run_summation(long=False)),
                   line("5", width=45, on_return=lambda: self.run_summation(long=False)))
         self.var_su_left, self.var_su_right = LineVar(sl), LineVar(sr)
-        R.addWidget(hbox(button("SUM (SU)", lambda: self.run_summation(long=False), is_bold=True),
+        R.addWidget(hbox(button("SUM", lambda: self.run_summation(long=False), is_bold=True),
                          "background points: left", sl, "right", sr,
-                         button("SU SL (with data)", lambda: self.run_summation(long=True))))
+                         button("Calc output", lambda: self.run_summation(long=True),
+                                tip="summation with every point, its background and its role "
+                                    "(diffit SU SL)")))
         rep = W.QPlainTextEdit()
         rep.setReadOnly(True)
         rep.setLineWrapMode(W.QPlainTextEdit.NoWrap)
@@ -903,7 +904,7 @@ class App(Core, W.QMainWindow):
             self.table.selectRow(row)
             menu.addAction(f"Fix {iid}", lambda: self.toggle_vary(iid, False))
             menu.addAction(f"Free {iid}", lambda: self.toggle_vary(iid, True))
-            menu.addAction("Constrain with expression... (LC)", lambda: self.ask_expr(iid))
+            menu.addAction("Constrain with expression...", lambda: self.ask_expr(iid))
             suffix = iid.split("_", 1)[1] if "_" in iid else None
             if suffix:
                 sub = menu.addMenu("Set equal to")

@@ -258,7 +258,7 @@ If the resolution is known, enter it as <i>Resolution HWHM</i> and use <code>lor
   <li><b>Report</b> (<code>LR SS</code>). Reduced chi-squared, the weighted R-factor and the number of points and free parameters, then one line per peak with type, center, height, half and full width and integrated intensity, each with its error. Fixed values are marked <code>*</code>, constrained ones <code>=</code>. Background, range, correlations above 0.7 and the constraints follow. The panel scrolls.</li>
   <li><b>Long listing</b> (<code>LR SL</code>). <i>Fit &gt; Long listing with data</i> opens the full report with the data table: x, y, error, fit, background, residual and every peak. It can be copied or saved.</li>
   <li><b>Residuals</b> (y − fit)/error are shown below the plot.</li>
-  <li><b>Summation.</b> The <i>SU</i> row below the fit buttons integrates the data over the fit range above a straight background through the mean of the outer points, like <code>SU</code>. Enter the numbers of background points on the left and right and press <i>SUM (SU)</i>, or Return in one of the fields. <i>Fit &gt; Summation</i> does the same through a dialog. The same numbers are the default for summation batch runs. The short listing (<code>SU SS</code>) adds the result to the report; the long listing (<code>SU SL</code>) also shows each point with its background and whether it counted as background or peak.</li>
+  <li><b>Summation.</b> The <i>SU</i> row below the fit buttons integrates the data over the fit range above a straight background through the mean of the outer points, like <code>SU</code>. Enter the numbers of background points on the left and right and press <i>SUM</i>, or Return in one of the fields. <i>Fit &gt; Summation</i> does the same through a dialog. The same numbers are the default for summation batch runs. The short listing (<code>SU SS</code>) adds the result to the report; the long listing, <i>Calc output</i> (<code>SU SL</code>), also shows each point with its background and whether it counted as background or peak.</li>
 </ul>
 
 <h2 id="corr">Resolution and corrections</h2>
@@ -296,6 +296,7 @@ The model in the main window is not touched. Clicking a point shows the scan and
   <tr><td>estimate before each fit</td><td>Peaks move, appear or disappear. Every scan is estimated first. If it shows as many peaks as your model, the model is kept with its types, fixed values, bounds and constraints, and only the start values are refreshed. Otherwise the scan gets a fresh estimate with the peaks actually found.</td></tr>
   <tr><td>previous result</td><td>A slowly changing series. Each fit starts where the last one ended.</td></tr>
   <tr><td>same starting parameters</td><td>Every scan starts from the current parameters.</td></tr>
+  <tr><td>estimate first scan, then previous result / same starting parameters</td><td>Only the first scan is estimated, with type and N from the Peaks box or the number of peaks chosen in the dialog. The following scans start from the previous result, or all from that estimate.</td></tr>
 </table>
 <p><i>Number of peaks</i> is either as found in each scan, or always a fixed number. Without any peaks
 defined, the batch estimates them first. A component tied to another peak's center counts with its
@@ -391,7 +392,7 @@ high-resolution support. PySide6 is required; <code>pydiffit --info</code> shows
   <tr><td><code>CY</code>, <code>FE</code>, <code>FN</code>, <code>LI</code>, <code>FL</code>, <code>SP</code>, <code>ZE</code>, <code>TO</code></td><td>ILL and VMS specific</td><td>not needed; HDF5 folders and the scan list replace file name patterns</td></tr>
 </table>
 <p>Not ported: the Dorner resolution-volume factor of <code>BO</code> for triple-axis data, and the form factor table file
-of <code>FF L</code>, <code>FF P</code> and <code>FF D</code>. <i>Help &gt; Original diffit help</i> shows the full DIFFIT help text.</p>
+of <code>FF L</code>, <code>FF P</code> and <code>FF D</code>.</p>
 
 <h2 id="formats">File format details</h2>
 <h3>Bluesky HDF5 (APS POLAR layout)</h3>
