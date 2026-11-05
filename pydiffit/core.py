@@ -247,6 +247,9 @@ class Core:
         ("Nov 2026", "pydiffit 0.5.0: Qt only (Tk interface removed); batch results can be "
                      "saved and loaded and follow re-fits of a scan; Duplicate peak; "
                      "application icon."),
+        ("Nov 2026", "pydiffit 0.6.0: one batch results window with scan list, sorting and "
+                     "Add to results; knife-edge type 'edge' with estimate for one or more "
+                     "edges; batch runs estimating only the first scan; step for Prev/Next."),
     ]
 
     def open_help(self, anchor=""):

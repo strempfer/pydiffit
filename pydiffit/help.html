@@ -80,7 +80,7 @@ ol li, ul li { margin: 3px 0; }
 <h1>pydiffit</h1>
 <p class="sub">Peak fitting and display of diffraction scans. A Python port of DIFFIT
 by Thomas Brückel and Mary Vrtis, extended for SPEC and Bluesky HDF5 data by Jörg Strempfer,
-Argonne National Laboratory. Version 0.5.0.</p>
+Argonne National Laboratory. Version 0.6.0.</p>
 
 <h2 id="overview">Overview</h2>
 <p>pydiffit fits up to ten peaks at a time on a polynomial background, using the peak shapes
@@ -426,6 +426,7 @@ of <code>FF L</code>, <code>FF P</code> and <code>FF D</code>.</p>
   <tr><td>Nov 2026</td><td>pydiffit 0.4.0: Qt interface (PySide6) for macOS and Linux.</td></tr>
   <tr><td>Nov 2026</td><td>pydiffit by Jörg Strempfer, Argonne National Laboratory: a Python port with interactive model building, Bluesky HDF5 and SPEC support, batch fitting with peak matching, and plots against temperature and metadata.</td></tr>
   <tr><td>Nov 2026</td><td>pydiffit 0.5.0: Qt interface only, the Tk interface is removed. Batch results can be saved and loaded, and follow re-fits of a scan made from the batch window. <i>Duplicate</i> button for peaks, application icon.</td></tr>
+  <tr><td>Nov 2026</td><td>pydiffit 0.6.0: one batch results window with a scan list, sorting (scan number, temperature, metadata, peak parameters) and <i>Add to results</i>; knife-edge type <code>edge</code> with an estimate for one or several edges; batch runs that estimate only the first scan; step for <i>Prev</i>/<i>Next</i>; plain labels without diffit codes.</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
 corrections, so results can be compared with fits made with the Fortran program.</p>

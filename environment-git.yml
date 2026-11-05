@@ -3,7 +3,7 @@
 #   conda activate pydiffit
 #   pydiffit
 # While the repository is private this needs an SSH key with access on GitHub.
-# Change the tag (@v0.5.0) for another version, or remove it for the newest main.
+# Change the tag (@v0.6.0) for another version, or remove it for the newest main.
 name: pydiffit
 channels:
   - conda-forge
@@ -18,4 +18,4 @@ dependencies:
   - h5py>=3.6
   - pip
   - pip:
-    - git+ssh://git@github.com/strempfer/pydiffit.git@v0.5.0
+    - git+ssh://git@github.com/strempfer/pydiffit.git@v0.6.0
