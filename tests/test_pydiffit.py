@@ -758,3 +758,25 @@ def test_power_guess_and_fit(below):
     assert r.success and r.redchi < 2
     assert r.params["p1_center"].value == pytest.approx(tc, abs=0.5)
     assert r.params["p1_hwhm"].value == pytest.approx(0.66, abs=0.05)
+
+
+def test_lunch_reminder(monkeypatch):
+    """Once a day, for the first FIT between 12:00 and 12:30."""
+    import datetime
+
+    from pydiffit import core
+
+    shown = []
+    monkeypatch.setattr(core, "messagebox", type("M", (), {
+        "showinfo": staticmethod(lambda title, msg, **k: shown.append(msg))})())
+    c = core.Core.__new__(core.Core)
+    day = datetime.date(2026, 11, 6)
+    at = lambda h, m: datetime.datetime.combine(day, datetime.time(h, m))  # noqa: E731
+    c.lunch_reminder(at(11, 59))
+    c.lunch_reminder(at(12, 31))
+    assert shown == []
+    c.lunch_reminder(at(12, 5))
+    c.lunch_reminder(at(12, 20))
+    assert shown == ["Lunch time!"]
+    c.lunch_reminder(at(12, 10) + datetime.timedelta(days=1))
+    assert len(shown) == 2

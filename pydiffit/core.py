@@ -22,6 +22,7 @@ Message boxes, file dialogs, forms and extra windows go through ``set_backend``.
 
 import copy
 import csv
+import datetime
 import json
 import os
 import re
@@ -1162,9 +1163,19 @@ class Core:
         self.refresh_tree()
         self.redraw()
 
+    def lunch_reminder(self, now=None):
+        """First FIT pressed between 12:00 and 12:30: a reminder, once a day (after
+        DIFFIT's ZE command)."""
+        now = now or datetime.datetime.now()
+        if now.hour == 12 and now.minute < 30 and getattr(self, "_lunch_day", None) != now.date():
+            self._lunch_day = now.date()
+            messagebox.showinfo("pydiffit", "Lunch time!")
+
     def do_fit(self, quiet=False):
         if self.x is None:
             return None
+        if not quiet:
+            self.lunch_reminder()
         self.read_hw()
         self.change_range(draw=False)
         m = self.mask()
