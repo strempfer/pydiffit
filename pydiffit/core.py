@@ -207,8 +207,10 @@ class Core:
                      "port with interactive model building, Bluesky HDF5, SPEC and FIO "
                      "support, batch fitting with peak matching, plots against temperature "
                      "and metadata."),
-        ("Nov 2026", f"pydiffit {__version__}: Qt interface (PySide6) for macOS and Linux, "
-                     "replacing the earlier Tk interface."),
+        ("Nov 2026", "pydiffit 0.4.0: Qt interface (PySide6) for macOS and Linux."),
+        ("Nov 2026", "pydiffit 0.5.0: Qt only (Tk interface removed); batch results can be "
+                     "saved and loaded and follow re-fits of a scan; Duplicate peak; "
+                     "application icon."),
     ]
 
     def open_help(self, anchor=""):
