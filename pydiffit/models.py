@@ -80,6 +80,16 @@ def power_law(x, h, c, w):
     return out
 
 
+def power_below(x, h, c, w):
+    """h * (c - x)**w for x < c, zero above: e.g. an order parameter intensity
+    vanishing at c = T_c (w = 2 beta)."""
+    a = np.asarray(c - x, dtype=float)
+    out = np.zeros_like(a)
+    pos = a > 0
+    out[pos] = h * a[pos] ** w
+    return out
+
+
 def ba(x, h, c, w):
     """diffit 'ba': h*j0(|x c|) + w*j1(|x c|)/(|x c|) (spherical Bessel terms)."""
     xi = np.abs(np.asarray(x, dtype=float) * c)
@@ -113,6 +123,7 @@ PEAK_TYPES = {
     "harm": ("Damped harmonic osc.", harmonic, False, None),
     "harmc": ("Damped harm. osc. * resolution", harmonic, True, None),
     "power": ("Power law h*(x-c)^w", power_law, False, None),
+    "powerbelow": ("Power law h*(c-x)^w below c", power_below, False, None),
     "ba": ("Blech-Averbach (x = Q, center = r)", ba, False, None),
     "pvoigt": ("Pseudo-Voigt (eta = 0.5)", pseudo_voigt, False,
                lambda h, w: 0.5 * np.pi * h * w + 0.5 * h * w * np.sqrt(np.pi / LN2)),
@@ -251,7 +262,7 @@ class FitModel:
             pre = f"p{k + 1}_"
             p.add(pre + "height", value=1.0)
             p.add(pre + "center", value=0.0)
-            p.add(pre + "hwhm", value=0.1, min=0 if kind not in ("power", "ba", "uf") else -np.inf)
+            p.add(pre + "hwhm", value=0.1, min=0 if kind not in ("power", "powerbelow", "ba", "uf") else -np.inf)
             if kind in SHAPE_PARAMS:
                 _, v0, lo, hi = SHAPE_PARAMS[kind]
                 p.add(pre + "shape", value=v0, min=lo, max=hi)

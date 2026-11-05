@@ -706,3 +706,55 @@ def test_follow_new_scans(monkeypatch, tmp_path):
         assert not w._follow_timer.isActive()
     finally:
         w.close()
+
+
+def test_send_batch_results_to_main_window(monkeypatch):
+    """Batch results (integral vs temperature) sent to the main window become a scan
+    with errors; a power law below T_c can be fitted; Reload drops the derived scan."""
+    core, w, bw = _qt_batch(monkeypatch, scans=tuple(range(10)))
+    try:
+        rw = w.results_window
+        rw.var_xmode.set("temp")
+        rw.send_to_main()
+        assert len(w.scans) == 11 and w.scan.name.startswith("batch: ")
+        y_col, err_col = w.current_columns()[1], w.current_columns()[3]
+        assert err_col == y_col + "_err" and len(w.x) >= 8  # the main peak's track
+        assert np.all(np.diff(w.x) > 0)
+        w.excluded = []
+        w.add_peak("powerbelow", 85.0, 0.0)
+        w.params["p1_height"].value, w.params["p1_hwhm"].value = 1e-4, 1.0
+        assert w.do_fit(quiet=True) is not None  # T_c beyond the last good point here
+        row = next(line for line in w.report_text().splitlines() if line.startswith("1  powerbelow"))
+        assert row.split()[5] == "-"  # no FWHM for a power law
+        w.reload()
+        assert len(w.scans) == 10
+    finally:
+        w.close()
+
+
+@pytest.mark.parametrize("below", [True, False])
+def test_power_guess_and_fit(below):
+    """Order-parameter-like data h*(Tc - T)^(2 beta) (or the mirror image above c):
+    the estimate gives start values from which the fit finds c and the exponent
+    (data through c, as in a real temperature series)."""
+    from pydiffit.estimate import power_guess
+    from pydiffit.models import power_below, power_law
+
+    rng = np.random.default_rng(5)
+    x = np.concatenate([[12.0], np.linspace(60, 79.5, 45)])
+    if not below:
+        x = 150 - x  # mirror: c = 71.8 below the data
+    tc = 78.2 if below else 150 - 78.2
+    func = power_below if below else power_law
+    y_true = func(x, 2.2, tc, 0.66)
+    e = 0.03 * y_true + 0.05
+    y = y_true + rng.normal(0, e)
+    g = power_guess(x, y, below=below, err=e)
+    assert g is not None and g[1] == pytest.approx(tc, abs=3)
+    m = FitModel(peaks=["powerbelow" if below else "power"], bg_order=0, xl=x.min())
+    p = m.make_params()
+    p["p1_height"].value, p["p1_center"].value, p["p1_hwhm"].value = g
+    r = m.fit(p, x, y, e)
+    assert r.success and r.redchi < 2
+    assert r.params["p1_center"].value == pytest.approx(tc, abs=0.5)
+    assert r.params["p1_hwhm"].value == pytest.approx(0.66, abs=0.05)

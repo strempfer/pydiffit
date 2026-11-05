@@ -113,6 +113,41 @@ def edge_guesses(x, y, nedges=0, err=None):
     return lo, out
 
 
+def power_guess(x, y, below=True, center=None, err=None):
+    """Start values (height, c, exponent) for a power law h*(c - x)^w below c
+    (below=True, models.power_below) or h*(x - c)^w above c (models.power_law).
+
+    For the right c, log y is linear in log|x - c|: try c on a grid (or use
+    ``center``), fit that line through the positive points on the power-law side,
+    weighted with the errors, and keep the best c.  Slope = exponent, intercept =
+    log h.  Returns None if there are fewer than 3 usable points."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    w8 = 1 / np.maximum(np.asarray(err, float) / np.maximum(np.abs(y), 1e-300), 1e-3) \
+        if err is not None else np.ones_like(y)
+    span = np.ptp(x) or 1.0
+    xs = np.sort(x)
+    dx = float(np.median(np.diff(xs))) if len(xs) > 1 else span / 10
+    if center is not None:
+        cands = [float(center)]
+    elif below:  # c beyond the last strong point, possibly beyond the data
+        cands = np.linspace(xs[len(xs) // 2], xs[-1] + 0.5 * span, 400)
+    else:
+        cands = np.linspace(xs[0] - 0.5 * span, xs[len(xs) // 2], 400)
+    best = None
+    for c in cands:
+        u = (c - x) if below else (x - c)
+        ok = (u > 0.05 * dx) & (y > 0) & np.isfinite(y)
+        if ok.sum() < 3:
+            continue
+        lu, ly, ww = np.log(u[ok]), np.log(y[ok]), w8[ok] ** 2
+        A = np.vstack([np.ones(ok.sum()), lu]).T * np.sqrt(ww)[:, None]
+        coef, *_ = np.linalg.lstsq(A, ly * np.sqrt(ww), rcond=None)
+        sse = float(np.sum(ww * (ly - coef[0] - coef[1] * lu) ** 2)) / ok.sum()
+        if best is None or sse < best[0]:
+            best = (sse, float(np.exp(coef[0])), float(c), float(coef[1]))
+    return None if best is None else best[1:]
+
+
 def _gauss(x, h, c, w):
     return h * np.exp(-np.log(2) * (x - c) ** 2 / w**2)
 

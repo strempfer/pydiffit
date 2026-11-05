@@ -34,11 +34,12 @@ import numpy as np
 from . import __version__
 from .batch import match_peaks
 from .dataops import COMBINE_OPS, average, combine, transform
-from .estimate import edge_guess, edge_guesses, find_peak_guesses
+from .estimate import edge_guess, edge_guesses, find_peak_guesses, power_guess
 from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, FitModel, compile_user_function, edge_derivative,
                      peak_suffixes, summation)
 from .readers import (
     FIO_EXT,
+    Scan,
     HDF5_EXT,
     TEMP_PATTERN,
     get_xy,
@@ -822,6 +823,8 @@ class Core:
         self.params[f"p{k}_hwhm"].value = hwhm
         if kind == "edge" and height is None and self.x is not None:
             self.edge_start(k, center)
+        if kind in ("power", "powerbelow") and height is None and self.x is not None:
+            self.apply_power_guess(k, center)
         if link_to:
             self.params[f"p{k}_center"].set(expr=f"p{link_to}_center")
         self.result = None
@@ -849,6 +852,25 @@ class Core:
             par = self.params[name]
             if par.vary and not par.expr:
                 par.value = v
+
+    def apply_power_guess(self, k, center=None):
+        """Start values of power law k from the data (estimate.power_guess): c on a
+        grid (or the clicked x), exponent and height from the log-log line; for a
+        single peak the background starts at zero.  Returns False if not possible."""
+        m = self.mask()
+        kind = self.model.peaks[k - 1]
+        g = power_guess(self.x[m], self.y[m], below=kind == "powerbelow", center=center,
+                        err=self.e[m])
+        if g is None:
+            return False
+        vals = dict(zip((f"p{k}_height", f"p{k}_center", f"p{k}_hwhm"), g))
+        if len(self.model.peaks) == 1:
+            vals.update(bg0=0.0, bg1=0.0, bg2=0.0)
+        for name, v in vals.items():
+            par = self.params[name]
+            if par.vary and not par.expr:
+                par.value = v
+        return True
 
     def add_component(self):
         """Second component at the position of the selected peak, e.g. a broad
@@ -997,6 +1019,12 @@ class Core:
                     self.params[f"p{k}_height"].value = h
                     self.params[f"p{k}_center"].value = c
                     self.params[f"p{k}_hwhm"].value = w
+        elif kind in ("power", "powerbelow"):  # power law, e.g. intensity vs T
+            self.model.peaks = [kind]
+            self.params = self.model.make_params()
+            if not self.apply_power_guess(1):
+                self.set_status("Estimate: no power law found (needs 3 positive points).")
+                return
         elif kind == "edge":  # knife-edge scan: steps, estimated as steps
             lo, guesses = edge_guesses(self.x[m], self.y[m], n, err=self.e[m])
             if not guesses:
@@ -1239,6 +1267,18 @@ class Core:
         self.set_status(f"{'Replaced' if replaced else 'Added'} {self.scan.name} in the batch "
                         f"results (row {win.row_index(row) + 1} of {len(win.raw_rows)})")
 
+    def add_derived_scan(self, scan):
+        """Put a scan made from results (batch window: Send to main window) at the end
+        of the scan list and show it with an empty model, e.g. to fit a power law to
+        an intensity against temperature.  Reload or opening data drops it again."""
+        self.clear_model(data_too=True)  # the old model stays on the undo stack
+        self.scans.append(scan)
+        self.lst.insert(END, scan.name)
+        self.user_cols = set()
+        self.show_scan_index(len(self.scans) - 1)
+        self.redraw(autoscale=True)
+        self.set_status(f"Added '{scan.name}' to the scan list: choose a type and fit it")
+
     def find_scan(self, row):
         """Index in the scan list of the scan a batch row belongs to, or None.  The
         scan is recognized by its name (and its file in folder mode), so saved
@@ -1302,7 +1342,7 @@ class Core:
             txt += "*"
         return txt
 
-    NO_WIDTH = ("power", "ba", "uf", "harm", "harmc")  # w is not a width
+    NO_WIDTH = ("power", "powerbelow", "ba", "uf", "harm", "harmc")  # w is not a width
 
     def fit_warnings(self):
         """Signs that the last fit is not trustworthy, as short texts for the report."""
@@ -1379,8 +1419,9 @@ class Core:
                 val, err = ints[k - 1]
                 integ = f"{val:.6g}" + (f"±{err:.2g}" if np.isfinite(err) else "") \
                     if np.isfinite(val) else "-"
+                fwhm = "-" if kind in self.NO_WIDTH else f"{2 * wd.value:.4g}"
                 lines.append(f"{k:<3}{kind:<11}{self.pm(c):<22}{self.pm(h):<20}{self.pm(wd):<20}"
-                             f"{2 * wd.value:<11.4g}{integ}")
+                             f"{fwhm:<11}{integ}")
             shapes = [f"p{k} {SHAPE_PARAMS[kind][0]} = {self.pm(P[f'p{k}_shape'])}"
                       for k, kind in enumerate(self.model.peaks, start=1) if kind in SHAPE_PARAMS]
             if shapes:
@@ -2482,6 +2523,32 @@ class BatchCore:
         self.set_window_geometry(st["geometry"])
 
     # ---------------------------------------------------------------- output
+    def send_to_main(self):
+        """The quantities plotted now (good fits only) against the current x, with
+        their errors, as a new scan in the main window, to fit them there."""
+        keys = self.selected()
+        if not keys:
+            messagebox.showinfo("Send to main window", "Select the quantities to send first.",
+                                parent=self)
+            return
+        xk = self.xkey()
+        good = [r for r in self.rows if r.get("ok", True)]
+        x = np.array([r.get(xk, np.nan) for r in good], float)
+        order = np.argsort(x, kind="stable")
+        cols = {xk: x[order]}
+        for k in keys:
+            cols[k] = np.array([r.get(k, np.nan) for r in good], float)[order]
+            err = np.array([r.get(k + "_err", np.nan) for r in good], float)[order]
+            if np.isfinite(err).any():
+                cols[k + "_err"] = err
+        # shown first: the quantity with the most values (other ones are columns too)
+        main = max(keys, key=lambda k: int(np.isfinite(cols[k]).sum()))
+        name = f"batch: {', '.join(keys)} vs {xk.strip('<>')}"
+        err_col = main + "_err" if main + "_err" in cols else None
+        scan = Scan(name, cols, default_x=xk, default_y=main,
+                    meta={"error_column": err_col} if err_col else {})
+        self.master_app.add_derived_scan(scan)
+
     def save_results(self):
         """All rows with their fitted models, to reopen with Load results."""
         app = self.master_app

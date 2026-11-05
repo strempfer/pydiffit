@@ -1135,7 +1135,10 @@ class BatchWindowQt(BatchCore, W.QWidget):
         L.addWidget(hbox(button("Save CSV", self.save), button("Save plot", self.save_plot),
                          button("Table", self.show_table)))
         L.addWidget(hbox(button("Save results", self.save_results),
-                         button("Load results", self.master_app.load_batch_results)))
+                         button("Load results", self.master_app.load_batch_results),
+                         button("Send to main window", self.send_to_main,
+                                tip="the plotted quantities against x as a new scan in the "
+                                    "main window, to fit them (e.g. a power law)")))
         self.lbl_info = W.QLabel()
         self.lbl_info.setWordWrap(True)
         L.addWidget(self.lbl_info)
