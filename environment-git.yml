@@ -1,0 +1,21 @@
+# conda environment with pydiffit installed from GitHub (no clone needed)
+#   conda env create -f environment-git.yml
+#   conda activate pydiffit
+#   pydiffit
+# While the repository is private this needs an SSH key with access on GitHub.
+# Change the tag (@v0.5.0) for another version, or remove it for the newest main.
+name: pydiffit
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python>=3.9
+  - numpy>=1.22
+  - scipy>=1.8
+  - matplotlib-base>=3.5
+  - pyside6>=6.4
+  - lmfit>=1.2
+  - h5py>=3.6
+  - pip
+  - pip:
+    - git+ssh://git@github.com/strempfer/pydiffit.git@v0.5.0

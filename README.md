@@ -8,25 +8,67 @@ with the original DIFFIT help text and the version history.
 
 ## Installation
 
-Copy the whole `pydiffit` directory, then create the conda environment once:
+pydiffit is on GitHub: <https://github.com/strempfer/pydiffit>. While the repository
+is private, installing needs read access to it and an SSH key (or a personal
+access token for https) set up on GitHub. Released versions are tagged, e.g. `v0.5.0`.
+Leave out `@v0.5.0` below to get the newest version on `main`.
 
+### 1. Clone with git and use conda (recommended)
+
+    git clone git@github.com:strempfer/pydiffit.git
     cd pydiffit
-    conda env create -f environment.yml           # macOS and Linux
+    git checkout v0.5.0                           # optional: a released version
+    conda env create -f environment.yml           # macOS and Linux, once
     conda activate pydiffit
-
-Start the program, optionally with a file or folder:
-
     ./pydiffit.sh [file or folder]
 
-or install it into the environment, which adds a `pydiffit` command. Use
-`python -m pip`, so that the environment's pip is used and not a system pip:
+To get a `pydiffit` command, install it into the environment (use `python -m pip`,
+so that the environment's pip is used and not a system pip):
 
-    python --version           # must be 3.9 or newer
     python -m pip install -e .
     pydiffit [file or folder]
 
-Without conda: `python -m pip install -r requirements.txt` (includes PySide6 for the
-Qt interface). `pydiffit --info` shows the version, Python and whether PySide6 loads.
+Update later with `git pull` (no reinstall needed with `-e`). This way includes
+the examples and tests.
+
+### 2. pip install directly from GitHub
+
+    python -m pip install "git+ssh://git@github.com/strempfer/pydiffit.git@v0.5.0"
+    pydiffit [file or folder]
+
+Once the repository is public: `git+https://github.com/strempfer/pydiffit.git@v0.5.0`.
+pip also installs PySide6 and the other dependencies. In a conda environment,
+install those with conda first (`conda env create -f environment.yml`, see 1.) and then
+run pip. Update with `python -m pip install --upgrade` and the same URL.
+Examples and tests are not installed.
+
+### 3. One conda command
+
+[`environment-git.yml`](environment-git.yml) creates an environment named
+`pydiffit` with all dependencies and pydiffit itself (from GitHub, via pip). Download
+that single file and run:
+
+    conda env create -f environment-git.yml
+    conda activate pydiffit
+    pydiffit [file or folder]
+
+### 4. Download a ZIP (no git)
+
+On the GitHub page use *Code > Download ZIP* for the newest version, or for a
+release <https://github.com/strempfer/pydiffit/archive/refs/tags/v0.5.0.zip>
+(needs to be logged in to GitHub while the repository is private). Unpack it and
+continue as in 1. (without `git clone` and `git checkout`):
+
+    cd pydiffit-0.5.0                              # or pydiffit-main
+    conda env create -f environment.yml
+    conda activate pydiffit
+    ./pydiffit.sh [file or folder]
+
+### Without conda, and checks
+
+`python -m pip install -r requirements.txt` in the unpacked or cloned directory
+installs the dependencies (including PySide6). `pydiffit --info` (or
+`./pydiffit.sh --info`) shows the version, Python and whether PySide6 loads.
 Requires Python 3.9 or newer (tested with 3.9, 3.12 and 3.15). Run the tests with `pytest tests`.
 Code layout: `core.py` holds the program logic, `gui_qt.py` the Qt interface;
 `models.py`, `readers.py`, `estimate.py`, `dataops.py` and `batch.py` do the fitting and I/O.
