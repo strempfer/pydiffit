@@ -1105,6 +1105,7 @@ def make_app(path=None):
     """Create the QApplication (once) and the main window; returns the window."""
     qapp = W.QApplication.instance() or W.QApplication(sys.argv[:1])
     qapp.setApplicationName("pydiffit")
+    qapp.setWindowIcon(QtGui.QIcon(os.path.join(os.path.dirname(__file__), "icon.png")))
     win = App(path)
     win.show()
     win._qapp = qapp

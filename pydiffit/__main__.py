@@ -35,6 +35,41 @@ def info():
     print(f"DISPLAY={os.environ.get('DISPLAY', '(not set)')}")
 
 
+def set_macos_app_name(name="pydiffit"):
+    """Show `name` instead of "Python" in the macOS menu bar.
+
+    Must run before the QApplication / Tk root is created.
+    """
+    if sys.platform != "darwin":
+        return
+    try:
+        import ctypes
+        import ctypes.util
+
+        objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+        ctypes.cdll.LoadLibrary(ctypes.util.find_library("Foundation"))
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.sel_registerName.restype = ctypes.c_void_p
+        msg = objc.objc_msgSend
+        msg.restype = ctypes.c_void_p
+
+        def send(obj, sel, *args):
+            msg.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_void_p] * len(args)
+            return msg(obj, objc.sel_registerName(sel), *args)
+
+        def nsstr(text):
+            msg.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p]
+            return msg(objc.objc_getClass(b"NSString"),
+                       objc.sel_registerName(b"stringWithUTF8String:"), text.encode())
+
+        bundle = send(objc.objc_getClass(b"NSBundle"), b"mainBundle")
+        info = send(bundle, b"localizedInfoDictionary") or send(bundle, b"infoDictionary")
+        if info:
+            send(info, b"setObject:forKey:", nsstr(name), nsstr("CFBundleName"))
+    except Exception:  # cosmetic only; never block startup
+        pass
+
+
 def main():
     if "--info" in sys.argv or "--version" in sys.argv:
         info()
@@ -50,6 +85,7 @@ def main():
             print("PySide6 not found: starting the Tk interface "
                   "(install pyside6 for the Qt interface).", file=sys.stderr)
             want_tk = True
+    set_macos_app_name()
     if want_tk:
         from .gui import main as run
     else:

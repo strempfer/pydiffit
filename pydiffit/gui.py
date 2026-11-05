@@ -73,6 +73,11 @@ class App(Core, tk.Tk):
             if "clam" in st.theme_names():  # nicer than Tk's 'default' on X11
                 st.theme_use("clam")
         self.title(f"pydiffit {__version__}")
+        try:
+            self._icon = tk.PhotoImage(file=os.path.join(os.path.dirname(__file__), "icon.png"))
+            self.iconphoto(True, self._icon)
+        except tk.TclError:
+            pass
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         self.geometry(f"{min(1800, sw - 40)}x{min(950, sh - 80)}+20+20")
 
