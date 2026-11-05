@@ -132,6 +132,7 @@ class App(Core, tk.Tk):
         m.add_command(label="Undo", command=self.undo, accelerator=f"{MOD_LABEL}Z")
         m.add_command(label="Batch run on selected scans: fit or summation (AF)",
                       command=self.batch_fit)
+        m.add_command(label="Load batch results...", command=self.load_batch_results)
         m.add_command(label="Summation integral... (SU)", command=self.summation_dialog)
         m.add_command(label="Long listing with data... (LR SL)", command=self.long_listing)
         mb.add_cascade(label="Fit", menu=m)
@@ -878,6 +879,9 @@ class TkBatchWindow(BatchCore, tk.Toplevel):
         ttk.Button(bt, text="Save CSV", command=self.save).pack(side=tk.LEFT)
         ttk.Button(bt, text="Save plot", command=self.save_plot).pack(side=tk.LEFT)
         ttk.Button(bt, text="Table", command=self.show_table).pack(side=tk.LEFT)
+        ttk.Button(bt, text="Save results", command=self.save_results).pack(side=tk.LEFT)
+        ttk.Button(bt, text="Load results",
+                   command=self.master_app.load_batch_results).pack(side=tk.LEFT)
         nbad = sum(not r["ok"] for r in rows)
         txt = f"{len(rows)} scans, {nbad} failed" if nbad else f"{len(rows)} scans"
         if assignments is not None:
@@ -894,6 +898,25 @@ class TkBatchWindow(BatchCore, tk.Toplevel):
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
         self.canvas.mpl_connect("pick_event", self.on_pick)
         self.plot()
+
+    # window helpers for BatchCore.replace_row
+    def is_open(self):
+        try:
+            return bool(self.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def window_title(self):
+        return self.title()
+
+    def window_geometry(self):
+        return self.geometry()
+
+    def set_window_geometry(self, g):
+        self.geometry(g)
+
+    def close_window(self):
+        self.destroy()
 
     # ---------------------------------------------------------------- selection
     def show_table(self):

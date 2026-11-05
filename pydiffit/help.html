@@ -301,6 +301,8 @@ pick the detector by hand before starting, so that all scans are fitted with the
   <li><b>Options.</b> Error bars, lines, log y, and failed fits drawn as open symbols or hidden.</li>
   <li><b>Click a point</b> to show that scan in the main window with the model it was fitted with.</li>
   <li><b>Output.</b> <i>Table</i>, <i>Save CSV</i> and <i>Save plot</i> as PNG, PDF or SVG.</li>
+  <li><b>Save and load results.</b> <i>Save results</i> writes all rows with their fitted models to a JSON file in the data folder. <i>Load results</i>, here or in <i>Fit &gt; Load batch results</i>, opens such a file in a new batch window. If none of its scans is loaded, the data file or folder it came from is opened. Scans are found again by name, so clicking a point and re-fitting work as after a batch run.</li>
+  <li><b>Re-fit a scan.</b> After a click on a point, fitting that scan again in the main window, for example with more peaks, replaces its row in the batch results.</li>
 </ul>
 <p>Metadata entries start with <code>md:</code>. For Bluesky HDF5 scans they are all baseline readings, such as
 motor positions, magnet field and energy. For classic SPEC files they are the motor positions from

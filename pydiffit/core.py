@@ -151,6 +151,7 @@ class Core:
         self.scans = []
         self.scan = None
         self.path = None
+        self.batch_link = None  # (batch window, row) shown via a click in batch results
         self.x = self.y = self.e = self.counts = None
         self.model = FitModel(peaks=[], bg_order=1)
         self.params = self.model.make_params()
@@ -1048,7 +1049,73 @@ class Core:
         self.redraw(rescale_y=True)
         self.set_status(f"Fit done: reduced chi2 = {res.redchi:.4g}, {res.nfev} evaluations"
                         + ("" if res.success else f"  (warning: {res.message})"))
+        self.update_batch_row()
         return res
+
+    def update_batch_row(self):
+        """After a fit of the scan last shown from a batch results window, put the
+        new fit into that window (its row is replaced, peaks are matched again)."""
+        link = getattr(self, "batch_link", None)
+        if not link or self.scan is None:
+            return
+        win, i = link
+        index = self.scans.index(self.scan) if self.scan in self.scans else None
+        if not win.is_open() or index != win.raw_rows[i].get("list_index"):
+            return
+        new = win.replace_row(i, self.result_row(self.scan, index))
+        self.batch_link = (new, i)
+        self.set_status(f"Batch results updated for {self.scan.name}")
+
+    def find_scan(self, row):
+        """Index in the scan list of the scan a batch row belongs to, or None.  The
+        scan is recognized by its name (and its file in folder mode), so saved
+        results find their scans again when the same data are loaded."""
+        def same(scan):
+            if scan.name != row.get("scan"):
+                return False
+            src = getattr(scan, "path", None)
+            return not (src and row.get("_source")) or \
+                os.path.abspath(src) == os.path.abspath(row["_source"])
+
+        i = row.get("list_index")
+        if isinstance(i, int) and 0 <= i < len(self.scans) and same(self.scans[i]):
+            return i
+        return next((j for j, sc in enumerate(self.scans) if same(sc)), None)
+
+    def load_batch_results(self, path=None):
+        """Open saved batch results (BatchCore.save_results).  If none of their scans
+        is in the loaded data, the data they came from are opened (if they exist)."""
+        p = path or filedialog.askopenfilename(
+            title="Load batch results", initialdir=self.data_dir(),
+            filetypes=[("pydiffit batch results", "*.json"), ("All files", "*")])
+        if not p:
+            return None
+        try:
+            with open(p) as f:
+                st = json.load(f)
+            rows = st["rows"]
+            assert st.get("pydiffit_batch") and rows
+        except Exception:
+            messagebox.showerror("Load batch results", f"{p}\n\nis not a pydiffit batch results file.")
+            return None
+        src = st.get("source")
+        if src and os.path.exists(src) and not any(self.find_scan(r) is not None for r in rows):
+            if st.get("folder_mode"):
+                self.open_folder(src)
+            else:
+                self.open_file(src)
+            self.process_events()
+        if any(r.get("_state") for r in rows):
+            matched, types, assign = match_peaks(rows)
+            win = BatchWindow(self, matched, types, raw_rows=rows, assignments=assign,
+                              title=st.get("title") or "Batch fit results")
+        else:
+            win = BatchWindow(self, rows, [], raw_rows=rows,
+                              title=st.get("title") or "Batch summation (SU) results")
+        found = sum(self.find_scan(r) is not None for r in rows)
+        self.set_status(f"Loaded batch results from {p}: {found} of {len(rows)} scans "
+                        "found in the loaded data")
+        return win
 
     @staticmethod
     def pm(par, value=None, err=None):
@@ -1487,7 +1554,8 @@ class Core:
 
     def meta_row(self, scan, index):
         """Scan identification, column averages, temperatures and metadata."""
-        row = {"scan": scan.name, "scan_number": scan_number(scan, index), "list_index": index}
+        row = {"scan": scan.name, "scan_number": scan_number(scan, index), "list_index": index,
+               "_source": getattr(scan, "path", None) or self.path}
         temps = set(temperature_columns(scan))
         for col, arr in scan.columns.items():
             row[f"<{col}>"] = float(np.nanmean(arr))
@@ -1643,6 +1711,7 @@ class Core:
 
     def batch_fit(self):
         """Batch run over the selected scans: either fitting or summation (SU)."""
+        self.batch_link = None  # fits of this run must not change an older window
         sel = list(self.lst.curselection())
         if len(sel) < 2:
             messagebox.showinfo("Batch run", "Select two or more scans in the list "
@@ -1860,6 +1929,8 @@ class BatchCore:
 
     # ---------------------------------------------------------------- plot
     def plot(self):
+        if getattr(self, "_hold_plot", False):
+            return
         self.fig.clf()
         keys = self.selected()
         xk = self.xkey()
@@ -1938,10 +2009,90 @@ class BatchCore:
         self.show_row(int(ev.ind[0]))
 
     def show_row(self, i):
-        """Show batch row i in the main window with its fitted model."""
-        self.master_app.show_batch_result(self.raw_rows[i])
+        """Show batch row i in the main window with its fitted model.  A new fit of
+        that scan in the main window then replaces the row (replace_row)."""
+        row = self.raw_rows[i]
+        app = self.master_app
+        index = app.find_scan(row)
+        if index is None:
+            messagebox.showinfo("Batch results", f"Scan {row['scan']} is not in the loaded "
+                                f"data.\nOpen {row.get('_source') or 'its data file'}.",
+                                parent=self)
+            return
+        row["list_index"] = index  # position in the scan list as loaded now
+        app.show_batch_result(row)
+        app.batch_link = (self, i) if row.get("_state") else None
+
+    def replace_row(self, i, row):
+        """Batch results with row i replaced by a new fit: peaks are matched again and,
+        as the peak grid may change, the window is rebuilt with the same view."""
+        raw = list(self.raw_rows)
+        raw[i] = row
+        matched, types, assign = match_peaks(raw)
+        state = self.view_state()
+        new = BatchWindow(self.master_app, matched, types, raw_rows=raw, assignments=assign,
+                          title=self.window_title())
+        new.apply_view_state(state)
+        self.close_window()
+        return new
+
+    def view_state(self):
+        """Plot choices and window geometry, to rebuild the window (replace_row)."""
+        return {"xmode": self.var_xmode.get(), "cx": self.cx.get(), "ct": self.ct.get(),
+                "sel": {k: v.get() for k, v in self.sel.items()},
+                "other": set(self.other_sel), "layout": self.cb_layout.get(),
+                "opts": {k: getattr(self, k).get() for k in self.VIEW_OPTS},
+                "geometry": self.window_geometry()}
+
+    VIEW_OPTS = ("var_err", "var_line", "var_logy", "var_failed", "var_xerr")
+
+    def apply_view_state(self, st):
+        self._hold_plot = True  # widget signals would replot after every change
+        try:
+            self._apply_view_state(st)
+        finally:
+            self._hold_plot = False
+        self.plot()
+
+    def _apply_view_state(self, st):
+        for k, on in st["sel"].items():
+            if k in self.sel:  # new peak tracks keep their defaults
+                self.sel[k].set(on)
+        self.other_sel = st["other"] & set(self.all_others)
+        self.fill_others()
+        self.other_sel = st["other"] & set(self.all_others)  # list signals may change it
+        if st["cx"] in self.x_choices:
+            self.cx.set(st["cx"])
+        if st["ct"] in self.temps:
+            self.ct.set(st["ct"])
+        if st["xmode"] != "temp" or self.temps:
+            self.var_xmode.set(st["xmode"])
+        self.cb_layout.set(st["layout"])
+        for k, on in st["opts"].items():
+            getattr(self, k).set(on)
+        self.set_window_geometry(st["geometry"])
 
     # ---------------------------------------------------------------- output
+    def save_results(self):
+        """All rows with their fitted models, to reopen with Load results."""
+        app = self.master_app
+        src = app.path
+        name = os.path.splitext(os.path.basename(src.rstrip("/")))[0] if src else "batch"
+        p = filedialog.asksaveasfilename(
+            title="Save batch results", defaultextension=".json", parent=self,
+            initialdir=app.data_dir(), initialfile=f"{name}_batch.json",
+            filetypes=[("pydiffit batch results", "*.json")])
+        if not p:
+            return
+        sources = {r.get("_source") for r in self.raw_rows}
+        st = {"pydiffit_batch": 1, "version": __version__, "title": self.window_title(),
+              "source": src, "folder_mode": bool(app.folder_mode), "rows": self.raw_rows}
+        if src is None and len(sources) == 1:
+            st["source"] = sources.pop()
+        with open(p, "w") as f:
+            json.dump(st, f, indent=1, default=float)
+        app.set_status(f"Saved batch results to {p}")
+
     def save(self):
         p = filedialog.asksaveasfilename(defaultextension=".csv", parent=self)
         if not p:

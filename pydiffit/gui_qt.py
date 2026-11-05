@@ -377,7 +377,8 @@ class QtBackend:
         opts = W.QFileDialog.Option(0)
         if not confirmoverwrite:
             opts |= W.QFileDialog.DontConfirmOverwrite
-        p, _ = W.QFileDialog.getSaveFileName(self._parent(kw), title, initialdir or "",
+        start = os.path.join(initialdir or "", kw.get("initialfile") or "")
+        p, _ = W.QFileDialog.getSaveFileName(self._parent(kw), title, start,
                                              _filters(filetypes), options=opts)
         if p and defaultextension and not os.path.splitext(p)[1]:
             p += defaultextension
@@ -476,6 +477,7 @@ class App(Core, W.QMainWindow):
         self._action(m, "Fit (LS)", self.do_fit, "Ctrl+F")
         self._action(m, "Undo", self.undo, QtGui.QKeySequence.Undo)
         self._action(m, "Batch run on selected scans: fit or summation (AF)", self.batch_fit)
+        self._action(m, "Load batch results...", self.load_batch_results)
         self._action(m, "Summation integral... (SU)", self.summation_dialog)
         self._action(m, "Long listing with data... (LR SL)", self.long_listing)
 
@@ -1059,6 +1061,8 @@ class BatchWindowQt(BatchCore, W.QWidget):
         L.addWidget(opts["var_failed"])
         L.addWidget(hbox(button("Save CSV", self.save), button("Save plot", self.save_plot),
                          button("Table", self.show_table)))
+        L.addWidget(hbox(button("Save results", self.save_results),
+                         button("Load results", self.master_app.load_batch_results)))
         nbad = sum(not r.get("ok", True) for r in rows)
         txt = f"{len(rows)} scans, {nbad} failed" if nbad else f"{len(rows)} scans"
         if assignments is not None:
@@ -1082,6 +1086,29 @@ class BatchWindowQt(BatchCore, W.QWidget):
         self.fill_others()
         self.plot()
         self.show()
+
+    # window helpers for BatchCore.replace_row
+    def is_open(self):
+        try:
+            return self.isVisible()
+        except RuntimeError:  # deleted on the C++ side
+            return False
+
+    def window_title(self):
+        return self.windowTitle()
+
+    def window_geometry(self):
+        return self.geometry()
+
+    def set_window_geometry(self, g):
+        self.setGeometry(g)
+
+    def close_window(self):
+        windows = self.master_app._windows
+        if self in windows:
+            windows.remove(self)
+        self.close()
+        self.deleteLater()
 
     def show_table(self):
         cols = [k for k in self.keys if k != "scan"]

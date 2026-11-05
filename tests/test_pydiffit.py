@@ -1,3 +1,6 @@
+import os
+import time
+
 import h5py
 import numpy as np
 import pytest
@@ -406,3 +409,84 @@ def test_fio_online_prefixed_columns(tmp_path):
     assert (s.default_x, s.default_y) == ("POS", "EXP_C01_POINT_DETECTOR")
     assert s.default_mon == "EXP_VFC01_BEAM_MONITOR_VERT."
     assert s.name == "hfb_01525  EXP_MOT17  (11 pts)" and s.meta["md:ENERGY"] == 8068.68
+
+
+EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "examples", "temperature_series.h5")
+
+
+def _qt_batch(monkeypatch, path=EXAMPLE, scans=(0, 1, 2)):
+    """Qt main window (offscreen, dialogs fail the test) with a 1-peak batch fit of
+    `scans`; returns (core module, main window, batch window)."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror", "showwarning"):  # never block on a dialog
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"),
+                            raising=False)
+    w = make_app(path)
+    for _ in range(200):  # the file is loaded from the event loop
+        w._qapp.processEvents()
+        if len(w.scans) > max(scans):
+            break
+        time.sleep(0.01)
+    assert len(w.scans) > max(scans)
+    w.show_scan_index(scans[0])
+    w.estimate(quiet=True, n=1)
+    monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
+        [w.BATCH_RUN[0], w.BATCH_START[1], "as found in each scan", "5, 5"]))
+    w.lst.selection_clear(0, core.END)
+    for i in scans:
+        w.lst.selection_set(i)
+    w.batch_fit()
+    return core, w, w._windows[-1]
+
+
+def test_refit_from_batch_window_updates_row(monkeypatch):
+    """A scan shown from the batch results and fitted again (here with a second
+    peak) replaces its row in the batch results; other scans are untouched."""
+    core, w, bw = _qt_batch(monkeypatch)
+    try:
+        bw.var_logy.set(True)
+        before = dict(bw.raw_rows[2])
+        bw.show_row(1)
+        w.select_peak_row(1)
+        w.duplicate_peak()
+        w.params["p2_center"].value += 3 * abs(w.params["p2_hwhm"].value)
+        w.params["p2_height"].value *= 0.3
+        assert w.do_fit(quiet=True) is not None
+        nb = w._windows[-1]
+        assert nb is not bw and bw not in w._windows
+        assert nb.raw_rows[1]["peaks"] == "gauss gauss" and nb.npk == 2
+        assert nb.raw_rows[2]["p1_center"] == before["p1_center"]
+        assert nb.var_logy.get()
+        w.show_scan_index(2)  # fitting another scan leaves the window alone
+        w.do_fit(quiet=True)
+        assert w._windows[-1] is nb
+    finally:
+        w.close()
+
+
+def test_batch_results_save_load_reconnect(monkeypatch, tmp_path):
+    """Saved batch results reopen in a new main window with no data: the data file
+    is opened, values are the same, and a click shows the scan with its model."""
+    from pydiffit.gui_qt import W, make_app
+
+    core, w, bw = _qt_batch(monkeypatch, os.path.abspath(EXAMPLE), scans=(2, 3, 4))
+    out = str(tmp_path / "res.json")
+    monkeypatch.setattr(W.QFileDialog, "getSaveFileName", lambda *a, **k: (out, ""))
+    bw.save_results()
+    centers = [r["p1_center"] for r in bw.raw_rows]
+    w.close()
+    w2 = make_app()
+    try:
+        assert not w2.scans
+        lw = w2.load_batch_results(out)
+        assert len(w2.scans) == 10
+        assert [r["p1_center"] for r in lw.raw_rows] == centers
+        lw.show_row(1)
+        assert w2.scans.index(w2.scan) == 3 and w2.model.peaks == ["gauss"]
+        assert w2.batch_link[0] is lw
+    finally:
+        w2.close()
