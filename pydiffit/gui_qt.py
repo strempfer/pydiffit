@@ -374,7 +374,7 @@ class QtBackend:
         if not filetypes and defaultextension:
             filetypes = [(defaultextension.lstrip(".").upper(), f"*{defaultextension}"),
                          ("All files", "*")]
-        opts = W.QFileDialog.Options()
+        opts = W.QFileDialog.Option(0)
         if not confirmoverwrite:
             opts |= W.QFileDialog.DontConfirmOverwrite
         p, _ = W.QFileDialog.getSaveFileName(self._parent(kw), title, initialdir or "",
@@ -480,7 +480,8 @@ class App(Core, W.QMainWindow):
         self._action(m, "Long listing with data... (LR SL)", self.long_listing)
 
         m = mb.addMenu("&Plot")
-        self.var_logy = CheckVar(self._action(m, "log y (AX)", self.redraw, checkable=True))
+        self.var_logy = CheckVar(self._action(m, "log y (AX)", lambda: self.redraw(rescale_y=True),
+                                             checkable=True))
         self.var_logx = CheckVar(self._action(m, "log x", self.redraw, checkable=True))
         self.var_peaks = CheckVar(self._action(m, "Show individual peaks (PL ALL)", self.redraw,
                                                checkable=True, checked=True))
@@ -658,7 +659,8 @@ class App(Core, W.QMainWindow):
         P.addWidget(hbox(button("Remove", self.remove_peak),
                          button("Clear model", self.clear_model_button),
                          button("Up", lambda: self.move_peak(-1)),
-                         button("Down", lambda: self.move_peak(1))))
+                         button("Down", lambda: self.move_peak(1)),
+                         button("Duplicate", self.duplicate_peak)))
         ns = W.QSpinBox()
         ns.setRange(0, 10)
         self.var_nest = LineVar(ns)

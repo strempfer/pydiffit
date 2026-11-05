@@ -348,6 +348,7 @@ class App(Core, tk.Tk):
         ttk.Button(b2, text="Clear model", command=self.clear_model_button).pack(side=tk.LEFT)
         ttk.Button(b2, text="Up", width=4, command=lambda: self.move_peak(-1)).pack(side=tk.LEFT)
         ttk.Button(b2, text="Down", width=5, command=lambda: self.move_peak(1)).pack(side=tk.LEFT)
+        ttk.Button(b2, text="Duplicate", command=self.duplicate_peak).pack(side=tk.LEFT)
         b3 = ttk.Frame(pk)
         b3.pack(fill=tk.X, pady=2)
         ttk.Button(b3, text="Estimate (ES)", style="Bold.TButton",

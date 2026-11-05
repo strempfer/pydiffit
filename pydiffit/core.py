@@ -251,6 +251,15 @@ class Core:
         if d:
             self.open_folder(d)
 
+    def data_dir(self):
+        """Folder of the current data (the folder itself in folder mode), else the
+        last folder a file was opened from."""
+        if self.path:
+            d = self.path if self.folder_mode else os.path.dirname(os.path.abspath(self.path))
+            if os.path.isdir(d):
+                return d
+        return self.start_dir("last_file_dir")
+
     def start_dir(self, key):
         """Folder for a file dialog: the remembered one if it still exists."""
         d = self.settings.get(key)
@@ -746,6 +755,33 @@ class Core:
         h, c, w = (p[f"p{k}_{s}"].value for s in PARAM_SUFFIXES)
         self.add_peak(self.cb_type.get(), c, None, hwhm=5 * abs(w), height=0.1 * h,
                       link_to=k if self.var_link.get() else None)
+
+    def duplicate_peak(self):
+        """New last peak with the type and parameters of the selected peak (values,
+        fixed/free, limits and constraints)."""
+        k = self.selected_peak()
+        if k is None:
+            if len(self.model.peaks) == 1:
+                k = 1
+            else:
+                messagebox.showinfo("Duplicate peak", "Select the peak in the peak list first.")
+                return
+        if len(self.model.peaks) >= 10:
+            messagebox.showinfo("Limit", "Maximum of 10 peaks (as in diffit).")
+            return
+        self.push_undo()
+        self.model.peaks.append(self.model.peaks[k - 1])
+        self.params = self.model.make_params(self.params)
+        n = len(self.model.peaks)
+        for sfx in PARAM_SUFFIXES:
+            o = self.params[f"p{k}_{sfx}"]
+            self.params[f"p{n}_{sfx}"].set(value=o.value, min=o.min, max=o.max, vary=o.vary,
+                                           expr=o.expr or "")
+        self.result = None
+        self.refresh_tree()
+        self.select_peak_row(n)
+        self.redraw()
+        self.set_status(f"Peak {n} is a copy of peak {k} ({self.model.peaks[k - 1]}).")
 
     def set_type_selected(self):
         k = self.selected_peak()
@@ -1381,7 +1417,7 @@ class Core:
         }
 
     def save_params(self):
-        p = filedialog.asksaveasfilename(defaultextension=".json",
+        p = filedialog.asksaveasfilename(defaultextension=".json", initialdir=self.data_dir(),
                                          filetypes=[("pydiffit parameters", "*.json")])
         if p:
             with open(p, "w") as f:
@@ -1389,7 +1425,8 @@ class Core:
             self.set_status(f"Saved parameters to {p}")
 
     def load_params(self, path=None):
-        p = path or filedialog.askopenfilename(filetypes=[("pydiffit parameters", "*.json")])
+        p = path or filedialog.askopenfilename(initialdir=self.data_dir(),
+                                               filetypes=[("pydiffit parameters", "*.json")])
         if not p:
             return
         with open(p) as f:
