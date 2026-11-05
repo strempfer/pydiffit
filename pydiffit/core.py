@@ -199,7 +199,7 @@ class Core:
         ("14 Mar 1994", "Framework FITFAX and new data input, Brückel and Vrtis."),
         ("Mar 1996", "HASYLAB version, DIFFIT 03/96 by Brückel and Vrtis, linked with "
                      "xSPECTRA (Thorsten Kracht); FIO reader, AUTO_FIT and FITRES."),
-        ("1999–2002", "Extensions by Jörg Strempfer, Argonne National Laboratory: SPEC "
+        ("1999–2002", "Extensions by Jörg Strempfer: SPEC "
                       "reader (1999), plain ASCII (2001) "
                       "and Igor data (2002)."),
         ("Nov 2026", "pydiffit by Jörg Strempfer, Argonne National Laboratory: Python "
