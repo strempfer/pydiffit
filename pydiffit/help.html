@@ -335,6 +335,8 @@ they are the numeric <code>%p</code> parameters and comments.</p>
 <h2 id="files">Saving and exporting</h2>
 <table>
   <tr><th>Menu item</th><th>diffit</th><th>Result</th></tr>
+  <tr><td>File &gt; Save session</td><td>new</td><td>JSON file with everything needed to continue later: the data file or folder and the current scan, columns, data operations and weights, the model with range, exclusions, removed points and corrections, the settings and plot options, the last report and the batch results window with its order. <kbd>Cmd</kbd>+<kbd>S</kbd>.</td></tr>
+  <tr><td>File &gt; Open session</td><td>new</td><td>Restores such a file, also from <i>Open recent</i>. The data are opened again; if they are gone, model, settings and batch results are restored anyway. The saved report is shown; press FIT for a new fit result.</td></tr>
   <tr><td>File &gt; Save parameters</td><td><code>WP</code></td><td>JSON file with peaks, types, values, bounds, constraints, range and exclusions.</td></tr>
   <tr><td>File &gt; Load parameters</td><td><code>GP</code></td><td>Restores such a file. Its range is kept for the following scans.</td></tr>
   <tr><td>File &gt; Write data + fit</td><td><code>WD</code></td><td>Text file with x, y, error, fit, background and every peak, headed by the report.</td></tr>
@@ -356,6 +358,7 @@ they are the numeric <code>%p</code> parameters and comments.</p>
 <table>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>Open file</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>R</kbd></td><td>Reload, also finds new scans</td></tr>
+  <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Save session</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Fit</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>Stop removing points</td></tr>

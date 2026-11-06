@@ -454,6 +454,9 @@ class App(Core, W.QMainWindow):
         self._action(m, "Reload (also finds new scans)", self.reload, "Ctrl+R")
         self._action(m, "HDF5 tree...", self.inspect_hdf5)
         m.addSeparator()
+        self._action(m, "Open session...", self.open_session)
+        self._action(m, "Save session...", self.save_session, "Ctrl+S")
+        m.addSeparator()
         self._action(m, "Load parameters...", self.load_params)
         self._action(m, "Save parameters...", self.save_params)
         m.addSeparator()
@@ -514,6 +517,8 @@ class App(Core, W.QMainWindow):
         for kind, path in self.settings.get("recent", []):
             label = (f"{os.path.basename(path)}/   ({os.path.dirname(path)})" if kind == "folder"
                      else f"{os.path.basename(path)}   ({os.path.dirname(path)})")
+            if kind == "session":
+                label = "session: " + label
             self._action(m, label, lambda k=kind, p=path: self.open_recent(k, p))
         if not self.settings.get("recent"):
             a = m.addAction("(empty)")

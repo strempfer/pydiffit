@@ -425,6 +425,7 @@ def _qt_batch(monkeypatch, path=EXAMPLE, scans=(0, 1, 2)):
     for name in ("showinfo", "showerror", "showwarning"):  # never block on a dialog
         monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"),
                             raising=False)
+    monkeypatch.setattr(core, "save_settings", lambda s: None)  # keep ~/.pydiffit.json
     w = make_app(path)
     for _ in range(200):  # the file is loaded from the event loop
         w._qapp.processEvents()
@@ -685,8 +686,11 @@ def test_follow_new_scans(monkeypatch, tmp_path):
     monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
     from pydiffit.gui_qt import QtBackend, make_app
 
+    from pydiffit import core
+
     for name in ("showinfo", "showerror"):
         monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)  # keep ~/.pydiffit.json
     _bluesky_file(tmp_path / "scan_000001_master.hdf", "huber_euler_mu", 41, 10.0)
     w = make_app()
     try:
@@ -780,3 +784,43 @@ def test_lunch_reminder(monkeypatch):
     assert shown == ["Lunch time!"]
     c.lunch_reminder(at(12, 10) + datetime.timedelta(days=1))
     assert len(shown) == 2
+
+
+def test_session_save_and_open(monkeypatch, tmp_path):
+    """A saved session restores data, scan, settings, model (fixed and constrained
+    parameters, range, exclusions, removed points) and the batch results with their
+    order; fitting again gives the same chi-squared."""
+    from pydiffit.gui_qt import make_app
+
+    core, w, bw = _qt_batch(monkeypatch, os.path.abspath(EXAMPLE), scans=(0, 1, 2, 3))
+    out = str(tmp_path / "s.json")
+    try:
+        w.results_window.sort_by("scan_number", True)
+        w.show_scan_index(2)
+        w.var_wb.set("4")
+        w.load_xy()
+        w.estimate(quiet=True, n=2)
+        w.params["p2_hwhm"].set(vary=False)
+        w.params["p2_center"].set(expr="p1_center + 0.6")
+        w.excluded = [(31.5, 31.8)]
+        w.removed = {float(w.x[5])}
+        w.labels["title"] = "session test"
+        w.var_logy.set(True)
+        chi2 = w.do_fit(quiet=True).redchi
+        order = [r["scan"] for r in w.results_window.raw_rows]
+        w.save_session(out)
+    finally:
+        w.close()
+    w2 = make_app()
+    try:
+        w2.open_session(out)
+        assert w2.scan.name == "scan003" and w2.var_wb.get() == "4" and w2.var_logy.get()
+        assert not w2.params["p2_hwhm"].vary and w2.params["p2_center"].expr == "p1_center + 0.6"
+        assert w2.excluded == [(31.5, 31.8)] and len(w2.removed) == 1
+        assert w2.labels["title"] == "session test"
+        assert "restored session" in w2.txt.w.toPlainText()
+        assert [r["scan"] for r in w2.results_window.raw_rows] == order
+        assert w2.results_window.sort_key == "scan_number" and w2.results_window.sort_desc
+        assert w2.do_fit(quiet=True).redchi == pytest.approx(chi2, rel=1e-6)
+    finally:
+        w2.close()
