@@ -766,43 +766,78 @@ def probe_scan_file(path):
         return None
 
 
+def natural_key(name):
+    """Sort key: cof2_11 before cof2_100."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
+
+
+def list_scan_files(path):
+    """Names of the HDF5 and FIO files of a folder, naturally sorted.  Only the
+    directory is read (os.scandir), no file is opened: fast also for thousands of
+    files on network file systems."""
+    with os.scandir(path) as it:
+        names = [e.name for e in it if not e.name.startswith(".")
+                 and e.name.lower().endswith(HDF5_EXT + FIO_EXT) and e.is_file()]
+    return sorted(names, key=natural_key)
+
+
+class PendingScan:
+    """List entry for a scan file of a folder that has not been read yet (or had no
+    data yet: ``empty``).  Replaced by the real scan(s) once read."""
+
+    pending = True
+
+    def __init__(self, path, empty=False):
+        self.path = path
+        self.empty = empty
+        stem = os.path.splitext(os.path.basename(path))[0].replace("_master", "")
+        self.name = stem + ("  (no data yet)" if empty else "")
+        self.default_x = self.default_y = self.default_mon = ""
+        self.columns, self.meta, self._meta = {}, {}, {}
+
+    def labels(self):
+        return []
+
+
+def read_folder_file(path):
+    """The scan(s) of one file of a scan folder: a list of scans, EMPTY for a scan
+    file without data yet (e.g. still being written), or [] if it cannot be read."""
+    fn = os.path.basename(path)
+    if fn.lower().endswith(FIO_EXT):
+        try:
+            return [read_fio(path)]
+        except Exception:
+            return []
+    s = probe_scan_file(path)
+    if s == EMPTY:
+        return EMPTY
+    if s is not None:
+        return [s]
+    try:
+        subs = read_hdf5(path)
+    except Exception:
+        return []
+    for sub in subs:
+        sub.name = f"{fn}: {sub.name}"
+        sub.path = path
+    return subs
+
+
 def read_folder(path):
-    """All HDF5 scan files of a folder, one Scan per file, sorted by name.
+    """All scan files of a folder (HDF5, one Scan per file, or FIO), sorted by name.
 
     SPEC/ASCII files in the folder are ignored.  HDF5 files that are not
-    single-scan files are read with ``read_hdf5`` (one Scan per entry).
+    single-scan files are read with ``read_hdf5`` (one Scan per entry).  The GUI
+    reads folders lazily instead (Core.open_folder) with the same functions.
     """
-    def natural(name):  # cof2_11 before cof2_100
-        return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
-
-    files = sorted((f for f in os.listdir(path)
-                    if f.lower().endswith(HDF5_EXT + FIO_EXT) and not f.startswith(".")),
-                   key=natural)
     scans = []
     skipped = []
-    for fn in files:
-        full = os.path.join(path, fn)
-        if fn.lower().endswith(FIO_EXT):
-            try:
-                scans.append(read_fio(full))
-            except Exception:
-                skipped.append(fn)
-            continue
-        s = probe_scan_file(full)
-        if s == EMPTY:
+    for fn in list_scan_files(path):
+        got = read_folder_file(os.path.join(path, fn))
+        if got == EMPTY or not got:
             skipped.append(fn)
-            continue
-        if s is not None:
-            scans.append(s)
-            continue
-        try:
-            for sub in read_hdf5(full):
-                sub.name = f"{fn}: {sub.name}"
-                sub.path = full
-                scans.append(sub)
-        except Exception:
-            skipped.append(fn)
-            continue
+        else:
+            scans += got
     read_folder.skipped = skipped
     return scans
 

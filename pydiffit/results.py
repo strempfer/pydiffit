@@ -1,0 +1,503 @@
+"""Logic of the batch results window (BatchCore) and the helpers that build,
+sort and merge its rows.  The widgets are in gui_qt.BatchWindowQt."""
+
+import csv
+import json
+import os
+import re
+
+import matplotlib
+import numpy as np
+
+from . import __version__
+from .batch import match_peaks
+from .common import END, LAYOUTS, MARKERS, QUANTITIES, BatchWindow, filedialog, messagebox, peak_of
+from .readers import TEMP_PATTERN, Scan
+
+
+def batch_rows(raw):
+    """Rows for a batch results window from the rows of the fits (in list order):
+    (rows, track types, assignments).  Fit results get their peaks matched between
+    scans (match_peaks); every row gets its 1-based list_position."""
+    if any(r.get("_state") for r in raw):
+        rows, types, assign = match_peaks(raw)
+    else:  # summation results
+        rows, types, assign = [dict(r) for r in raw], [], None
+    for n, r in enumerate(rows, start=1):
+        r["list_position"] = n
+    return rows, types, assign
+
+
+def sort_raw(raw, key, desc=False):
+    """Rows of the fits ordered by the value of `key` in the batch rows (peak keys
+    after matching); rows without a value last, ties keep their order."""
+    rows, _, _ = batch_rows(raw)
+    vals = [rows[i].get(key, np.nan) for i in range(len(raw))]
+
+    def rank(i):
+        v = vals[i]
+        ok = isinstance(v, (int, float)) and np.isfinite(v)
+        return (not ok, (-v if desc else v) if ok else 0)
+
+    return [raw[i] for i in sorted(range(len(raw)), key=rank)]
+
+
+def same_scan(a, b):
+    """Two result rows of the same scan: same name and, where known, same file."""
+    if a.get("scan") != b.get("scan"):
+        return False
+    sa, sb = a.get("_source"), b.get("_source")
+    return not (sa and sb) or os.path.abspath(sa) == os.path.abspath(sb)
+
+
+class BatchCore:
+    """Logic of the batch results window.  Widgets used: self.sel {key: var},
+    self.cx / self.ct (combos), self.var_xmode/var_xfilter/var_ofilter/var_err/
+    var_line/var_logy/var_failed/var_xerr (vars), self.cb_layout (combo),
+    self.lst_other (list), self.lbl_xcount (label), self.fig, self.canvas,
+    self.master_app."""
+
+    def init_batch(self, master, rows, peaks=None, raw_rows=None, assignments=None):
+        self.master_app = master
+        if not hasattr(self, "sort_key"):
+            self.sort_key, self.sort_desc = "scan_number", False
+        self.rows = rows
+        self.raw_rows = raw_rows or rows
+        self.assignments = assignments
+        keys = []
+        for r in rows:
+            for k in r:
+                if k not in keys and not k.startswith("_"):
+                    keys.append(k)
+        self.keys = keys
+        self.peaks = peaks or []
+        if not self.peaks:
+            longest = max((r.get("peaks", "").split() for r in rows), key=len, default=[])
+            self.peaks = longest
+        self.npk = max([peak_of(k) or 0 for k in keys] + [0])
+        self.numeric = [k for k in keys if k not in ("scan", "ok", "peaks", "su_points_left_right")
+                        and not k.endswith("_err")]
+        self.temps = self.temperature_keys(self.numeric)
+        self.x_choices = [k for k in self.numeric if k in ("scan_number", "list_index")
+                          or (not peak_of(k) and self.varies(k))]
+        self.all_others = [k for k in self.numeric if not peak_of(k)
+                           and k not in ("scan_number", "list_index", "list_position")
+                           and (self.varies(k) or not k.startswith(("md:", "<", "T_")))]
+        self.other_sel = set()
+        self.others = []
+        # peak-grid entries that exist: {key: default checked}
+        has_int = any(f"p{j}_integral" in keys for j in range(1, self.npk + 1))
+        self.grid_keys = {}
+        for q, _ in QUANTITIES:
+            for k in range(1, self.npk + 1):
+                key = f"p{k}_{q}"
+                if key in keys and any(np.isfinite(r.get(key, np.nan)) for r in rows):
+                    self.grid_keys[key] = (q == "integral") if has_int else (q == "height")
+        if not self.grid_keys and "su_integral" in self.all_others:  # summation run
+            self.other_sel = {"su_integral"}
+
+    PREFERRED_T = ("samp", "sample", "temp", "t_sample")
+
+    def temperature_keys(self, numeric):
+        """Batch columns holding temperatures, most likely sample sensor first."""
+        keys = [k for k in numeric if k.startswith("T_")
+                or (k.startswith("<") and TEMP_PATTERN.search(k.strip("<>").split("/")[-1]))]
+        keys = [k for k in keys if np.nanstd(self.column(k)) > 0 or len(self.rows) == 1]
+
+        def rank(k):
+            name = k.strip("<>").lower()
+            pref = next((i for i, p in enumerate(self.PREFERRED_T) if p in name), 9)
+            if re.search(r"temp\w*_s$", name):  # FIO: temperature_s = sample sensor
+                pref = 0
+            return (k.startswith("T_"), pref, name)  # data columns before header values
+
+        return sorted(keys, key=rank)
+
+    def xkey(self):
+        mode = self.var_xmode.get()
+        if mode == "temp" and self.temps:
+            return self.ct.get()
+        if mode == "scan":
+            return "scan_number" if "scan_number" in self.keys else self.cx.get()
+        if mode == "pos":
+            return "list_position"
+        return self.cx.get()
+
+    def toggle_row(self, q):
+        vs = [v for k, v in self.sel.items() if k.endswith("_" + q)]
+        state = not all(v.get() for v in vs)
+        for v in vs:
+            v.set(state)
+        self.plot()
+
+    def toggle_column(self, k):
+        vs = [v for key, v in self.sel.items() if peak_of(key) == k]
+        state = not all(v.get() for v in vs)
+        for v in vs:
+            v.set(state)
+        self.plot()
+
+    def varies(self, key):
+        v = self.column(key)
+        v = v[np.isfinite(v)]
+        return len(v) > 0 and (len(self.rows) == 1 or np.ptp(v) > 1e-12 * (np.abs(v).max() + 1e-300))
+
+    def filter_x(self):
+        f = self.var_xfilter.get().strip().lower()
+        vals = [k for k in self.x_choices if f in k.lower()] if f else self.x_choices
+        self.cx["values"] = vals
+        self.lbl_xcount.configure(text=f"{len(vals)} of {len(self.x_choices)}")
+        if len(vals) == 1:
+            self.cx.set(vals[0])
+            self.var_xmode.set("other")
+            self.plot()
+
+    def fill_others(self):
+        f = self.var_ofilter.get().strip().lower()
+        self.others = [k for k in self.all_others if f in k.lower()] if f else list(self.all_others)
+        self.lst_other.delete(0, END)
+        for i, k in enumerate(self.others):
+            self.lst_other.insert(END, k)
+            if k in self.other_sel:
+                self.lst_other.selection_set(i)
+
+    def others_selected(self):
+        shown = set(self.others)
+        picked = {self.others[i] for i in self.lst_other.curselection()}
+        self.other_sel = (self.other_sel - shown) | picked
+        self.plot()
+
+    def selected(self):
+        keys = [k for k, v in self.sel.items() if v.get()]
+        keys += [k for k in self.all_others if k in self.other_sel]
+        return keys
+
+    def column(self, key):
+        return np.array([r.get(key, np.nan) for r in self.rows], float)
+
+    # ---------------------------------------------------------------- plot
+    def plot(self):
+        if getattr(self, "_hold_plot", False):
+            return
+        self.fig.clf()
+        keys = self.selected()
+        xk = self.xkey()
+        x = self.column(xk)
+        xe = self.column(xk + "_err") if self.var_xerr.get() else np.full_like(x, np.nan)
+        xe = np.where(np.isfinite(xe), xe, 0)
+        ok = np.array([r["ok"] for r in self.rows])
+        if not keys:
+            ax = self.fig.add_subplot(111)
+            ax.text(0.5, 0.5, "select quantities on the left", ha="center", va="center",
+                    transform=ax.transAxes, color="gray")
+            self.canvas.draw_idle()
+            return
+        layout = self.cb_layout.get()
+        groups = {}
+        for k in keys:
+            q = k.split("_", 1)[1] if peak_of(k) else k
+            groups.setdefault(q if layout == LAYOUTS[0] else "all", []).append(k)
+        n = len(groups)
+        axes = self.fig.subplots(n, 1, sharex=True, squeeze=False)[:, 0]
+        colors = matplotlib.rcParams["axes.prop_cycle"].by_key()["color"]
+        order = np.argsort(x, kind="stable")
+        self.pick_map = {}
+        for ax, (g, gkeys) in zip(axes, groups.items()):
+            for j, k in enumerate(gkeys):
+                pk = peak_of(k)
+                q = k.split("_", 1)[1] if pk else None
+                color = colors[(pk - 1) % len(colors)] if pk else colors[(j + 3) % len(colors)]
+                marker = MARKERS.get(q, "o") if layout != LAYOUTS[0] else "o"
+                y = self.column(k)
+                e = self.column(k + "_err")
+                if layout == LAYOUTS[2]:
+                    first = next((v for v, good_fit in zip(y[order], ok[order])
+                                  if good_fit and np.isfinite(v) and v != 0), 1.0)
+                    y, e = y / first, e / abs(first)
+                label = k
+                if pk and pk <= len(self.peaks):
+                    label = f"{k} ({self.peaks[pk - 1]})"
+                show = ok | self.var_failed.get()
+                xs, ys, es, xes = x[order], y[order], e[order], xe[order]
+                good = ok[order] & show[order]
+                if self.var_line.get():
+                    ax.plot(xs[show[order]], ys[show[order]], "-", color=color, lw=0.8,
+                            alpha=0.6)
+                ax.errorbar(xs[good], ys[good],
+                            np.where(np.isfinite(es[good]), es[good], 0)
+                            if self.var_err.get() else None,
+                            xerr=xes[good] if xes[good].any() else None,
+                            fmt=marker, ms=5, color=color, label=label, capsize=2,
+                            linestyle="none")
+                bad = ~ok[order] & show[order]
+                if bad.any():
+                    ax.plot(xs[bad], ys[bad], marker, ms=6, mfc="none", color=color)
+                pts = ax.plot(x, y, marker, ms=8, alpha=0, picker=6)[0]
+                self.pick_map[pts] = k
+            ylabel = {"hwhm": "width (hwhm)"}.get(g, g)
+            if layout == LAYOUTS[2]:
+                ylabel = "relative to first good fit"
+            elif layout == LAYOUTS[1]:
+                ylabel = "value"
+            ax.set_ylabel(ylabel)
+            if self.var_logy.get():
+                ax.set_yscale("log")
+            ax.legend(fontsize=8, loc="best", ncol=2 if len(gkeys) > 4 else 1)
+            ax.grid(alpha=0.3)
+        xlabel = xk.strip("<>")
+        if self.var_xmode.get() == "temp":
+            xlabel = f"temperature (K): {xlabel}"
+        axes[-1].set_xlabel(xlabel)
+        self.fig.tight_layout()
+        self.canvas.draw_idle()
+
+    def on_pick(self, ev):
+        if ev.artist not in self.pick_map or not len(ev.ind):
+            return
+        self.show_row(int(ev.ind[0]))  # plotted in row order: index = row
+
+    def show_row(self, i):
+        """Show batch row i in the main window with its fitted model.  A new fit of
+        that scan in the main window then replaces the row (replace_row)."""
+        row = self.raw_rows[i]
+        app = self.master_app
+        index = app.find_scan(row)
+        if index is None:
+            messagebox.showinfo("Batch results", f"Scan {row['scan']} is not in the loaded "
+                                f"data.\nOpen {row.get('_source') or 'its data file'}.",
+                                parent=self)
+            return
+        row["list_index"] = index  # position in the scan list as loaded now
+        self.select_list_row(i)
+        app.show_batch_result(row)
+        app.batch_link = (self, row) if row.get("_state") else None
+
+    def is_fit(self):
+        return self.assignments is not None
+
+    def row_index(self, row):
+        """Position of a row (the dict itself, rows move) in the list, or None."""
+        return next((i for i, r in enumerate(self.raw_rows) if r is row), None)
+
+    def row_intensity(self, i):
+        """Intensity shown in the scan list: sum of the peak integrals of a fit, or
+        the summation integral."""
+        r = self.rows[i]
+        vals = [v for k, v in r.items() if k.endswith("_integral") and peak_of(k)
+                and isinstance(v, float) and np.isfinite(v)]
+        if vals:
+            return float(sum(vals))
+        return r.get("su_integral", np.nan)
+
+    def replace_row(self, i, row):
+        """Batch results with row i replaced by a new fit (see set_rows)."""
+        raw = list(self.raw_rows)
+        raw[i] = row
+        return self.set_rows(raw, select=row)
+
+    def move_row(self, where):
+        """Move the selected scan: 'up', 'down', 'top' or 'bottom'.  The order is
+        then hand-made: new scans are added at the end."""
+        i = self.selected_row()
+        if i is None:
+            return
+        raw = list(self.raw_rows)
+        row = raw.pop(i)
+        j = {"up": max(i - 1, 0), "down": min(i + 1, len(raw)), "top": 0,
+             "bottom": len(raw)}[where]
+        raw.insert(j, row)
+        if j != i:
+            self.set_sort_state(None, self.sort_desc)
+            self.set_rows(raw, select=row)
+
+    def set_sort_state(self, key, desc):
+        """key: quantity the scans are sorted by, None for a hand-made order."""
+        self.sort_key, self.sort_desc = key, bool(desc)
+        self.show_sort_state()
+
+    def sort_by(self, key, desc):
+        """Sort choice in the window: re-sort the scans now."""
+        i = self.selected_row()
+        sel = self.raw_rows[i] if i is not None else None
+        self.set_sort_state(key, desc)
+        if key:
+            self.set_rows(self.raw_rows, select=sel)
+
+    def sort_choices(self):
+        """Quantities to sort by: scan number, temperatures, metadata and other
+        values, peak parameters."""
+        out = ["scan_number"] + list(self.temps) + list(self.all_others) + list(self.grid_keys)
+        return [k for i, k in enumerate(out) if k in self.keys and k not in out[:i]]
+
+    def remove_row(self):
+        """Remove the selected scan from the batch results."""
+        i = self.selected_row()
+        if i is None:
+            messagebox.showinfo("Remove scan", "Select the scan in the list first.", parent=self)
+            return
+        app = self.master_app
+        row = self.raw_rows[i]
+        if app.batch_link and app.batch_link[1] is row:
+            app.batch_link = None
+        raw = [r for r in self.raw_rows if r is not row]
+        if not raw:  # last scan: nothing left to show
+            if app.results_window is self:
+                app.results_window = None
+            self.close_window()
+            return
+        win = self.set_rows(raw, select=raw[min(i, len(raw) - 1)])
+        app.set_status(f"Removed {row['scan']} from the batch results")
+        return win
+
+    def clear_results(self):
+        if not messagebox.askyesno("Clear batch results",
+                                   f"Remove all {len(self.raw_rows)} scans from the batch "
+                                   "results?", parent=self):
+            return
+        app = self.master_app
+        if app.results_window is self:
+            app.results_window = None
+        if app.batch_link and app.batch_link[0] is self:
+            app.batch_link = None
+        self.close_window()
+
+    def grid_signature(self):
+        """What the widgets of the window are built from (peak grid, x choices,
+        Other list): if it stays the same, new rows need no rebuild."""
+        return (frozenset(self.keys), frozenset(self.grid_keys), tuple(self.peaks), self.npk,
+                frozenset(self.x_choices), tuple(self.temps), frozenset(self.all_others))
+
+    def set_rows(self, raw, select=None):
+        """Show new rows (a re-fit, an added scan, a new order).  Peaks are matched
+        again; if the peak grid and the choices stay the same the window is updated
+        in place, else it is rebuilt with the same view.  Returns the window that
+        holds the rows; select (a row dict) is selected in the scan list."""
+        app = self.master_app
+        was_results = app.results_window is self
+        if self.sort_key:
+            raw = sort_raw(raw, self.sort_key, self.sort_desc)
+        rows, types, assign = batch_rows(raw)
+        state = self.view_state()
+        old = self.grid_signature()
+        self.init_batch(app, rows, types, raw, assign)
+        if self.grid_signature() == old:
+            win = self
+            self.other_sel = state["other"] & set(self.all_others)
+            self.fill_scan_list()
+            self.update_info()
+            self.plot()
+        else:
+            win = BatchWindow(app, rows, types, raw_rows=raw, assignments=assign,
+                              title=self.window_title())
+            win.apply_view_state(state)
+            self.close_window()
+        if select is not None and win.row_index(select) is not None:
+            win.select_list_row(win.row_index(select))
+        link = getattr(app, "batch_link", None)
+        if link and link[0] is self:
+            app.batch_link = (win, link[1])
+        if was_results:
+            app.results_window = win
+        return win
+
+    def view_state(self):
+        """Plot choices and window geometry, to rebuild the window (replace_row)."""
+        return {"xmode": self.var_xmode.get(), "cx": self.cx.get(), "ct": self.ct.get(),
+                "sel": {k: v.get() for k, v in self.sel.items()},
+                "other": set(self.other_sel), "layout": self.cb_layout.get(),
+                "opts": {k: getattr(self, k).get() for k in self.VIEW_OPTS},
+                "sort": (self.sort_key, self.sort_desc), "geometry": self.window_geometry()}
+
+    VIEW_OPTS = ("var_err", "var_line", "var_logy", "var_failed", "var_xerr")
+
+    def apply_view_state(self, st):
+        self._hold_plot = True  # widget signals would replot after every change
+        try:
+            self._apply_view_state(st)
+        finally:
+            self._hold_plot = False
+        self.plot()
+
+    def _apply_view_state(self, st):
+        for k, on in st["sel"].items():
+            if k in self.sel:  # new peak tracks keep their defaults
+                self.sel[k].set(on)
+        self.other_sel = st["other"] & set(self.all_others)
+        self.fill_others()
+        self.other_sel = st["other"] & set(self.all_others)  # list signals may change it
+        if st["cx"] in self.x_choices:
+            self.cx.set(st["cx"])
+        if st["ct"] in self.temps:
+            self.ct.set(st["ct"])
+        if st["xmode"] != "temp" or self.temps:
+            self.var_xmode.set(st["xmode"])
+        self.cb_layout.set(st["layout"])
+        for k, on in st["opts"].items():
+            getattr(self, k).set(on)
+        self.set_sort_state(*st["sort"])
+        if st.get("geometry") is not None:
+            self.set_window_geometry(st["geometry"])
+
+    # ---------------------------------------------------------------- output
+    def send_to_main(self):
+        """The quantities plotted now (good fits only) against the current x, with
+        their errors, as a new scan in the main window, to fit them there."""
+        keys = self.selected()
+        if not keys:
+            messagebox.showinfo("Send to main window", "Select the quantities to send first.",
+                                parent=self)
+            return
+        xk = self.xkey()
+        good = [r for r in self.rows if r.get("ok", True)]
+        x = np.array([r.get(xk, np.nan) for r in good], float)
+        order = np.argsort(x, kind="stable")
+        cols = {xk: x[order]}
+        for k in keys:
+            cols[k] = np.array([r.get(k, np.nan) for r in good], float)[order]
+            err = np.array([r.get(k + "_err", np.nan) for r in good], float)[order]
+            if np.isfinite(err).any():
+                cols[k + "_err"] = err
+        # shown first: the quantity with the most values (other ones are columns too)
+        main = max(keys, key=lambda k: int(np.isfinite(cols[k]).sum()))
+        name = f"batch: {', '.join(keys)} vs {xk.strip('<>')}"
+        err_col = main + "_err" if main + "_err" in cols else None
+        scan = Scan(name, cols, default_x=xk, default_y=main,
+                    meta={"error_column": err_col} if err_col else {})
+        self.master_app.add_derived_scan(scan)
+
+    def save_results(self):
+        """All rows with their fitted models, to reopen with Load results."""
+        app = self.master_app
+        src = app.path
+        name = os.path.splitext(os.path.basename(src.rstrip("/")))[0] if src else "batch"
+        p = filedialog.asksaveasfilename(
+            title="Save batch results", defaultextension=".json", parent=self,
+            initialdir=app.data_dir(), initialfile=f"{name}_batch.json",
+            filetypes=[("pydiffit batch results", "*.json")])
+        if not p:
+            return
+        sources = {r.get("_source") for r in self.raw_rows}
+        st = {"pydiffit_batch": 1, "version": __version__, "title": self.window_title(),
+              "source": src, "folder_mode": bool(app.folder_mode), "sort": self.sort_key,
+              "sort_desc": self.sort_desc, "rows": self.raw_rows}
+        if src is None and len(sources) == 1:
+            st["source"] = sources.pop()
+        with open(p, "w") as f:
+            json.dump(st, f, indent=1, default=float)
+        app.set_status(f"Saved batch results to {p}")
+
+    def save(self):
+        p = filedialog.asksaveasfilename(defaultextension=".csv", parent=self)
+        if not p:
+            return
+        with open(p, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=self.keys, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(self.rows)
+
+    def save_plot(self):
+        p = filedialog.asksaveasfilename(defaultextension=".png", parent=self,
+                                         filetypes=[("PNG", "*.png"), ("PDF", "*.pdf"),
+                                                    ("SVG", "*.svg")])
+        if p:
+            self.fig.savefig(p, dpi=200)

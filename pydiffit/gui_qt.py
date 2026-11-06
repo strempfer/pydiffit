@@ -20,19 +20,19 @@ from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
 
 from . import __version__  # noqa: E402
-from .core import (  # noqa: E402
+from .common import (  # noqa: E402
     BG_NAMES,
     END,
     IS_MAC,
     LAYOUTS,
     METHODS,
     QUANTITIES,
-    BatchCore,
-    Core,
     fmt,
     peak_of,
     set_backend,
 )
+from .core import Core  # noqa: E402
+from .results import BatchCore  # noqa: E402
 from .models import PEAK_TYPES  # noqa: E402
 
 W = QtWidgets
@@ -161,7 +161,29 @@ class ListAdapter:
         self.w.blockSignals(False)
 
     def insert(self, index, text):
-        self.w.addItem(text)
+        if index == END or int(index) >= self.w.count():
+            self.w.addItem(text)
+        else:
+            self.w.insertItem(int(index), text)
+
+    def remove(self, i):
+        self.w.blockSignals(True)
+        self.w.takeItem(self._idx(i))
+        self.w.blockSignals(False)
+
+    def set_text(self, i, text):
+        it = self.w.item(self._idx(i))
+        if it is not None:
+            it.setText(text)
+
+    def visible_rows(self):
+        """Rows shown in the list now (read first while a folder is filled in)."""
+        vp = self.w.viewport()
+        top, bottom = self.w.indexAt(vp.rect().topLeft()), self.w.indexAt(vp.rect().bottomLeft())
+        if not top.isValid():
+            return range(0)
+        last = bottom.row() if bottom.isValid() else self.w.count() - 1
+        return range(top.row(), last + 1)
 
     def get(self, i):
         it = self.w.item(self._idx(i))
@@ -571,6 +593,7 @@ class App(Core, W.QMainWindow):
         L.addWidget(W.QLabel("Scans (multi-select for batch):"))
         lw = W.QListWidget()
         lw.setSelectionMode(W.QAbstractItemView.ExtendedSelection)
+        lw.setUniformItemSizes(True)  # cheap layout for folders with thousands of scans
         lw.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         lw.itemSelectionChanged.connect(lambda: self.select_scan())
         self.lst = ListAdapter(lw)
@@ -791,6 +814,9 @@ class App(Core, W.QMainWindow):
 
     def process_events(self):
         W.QApplication.processEvents()
+
+    def schedule(self, fn):
+        QtCore.QTimer.singleShot(0, fn)  # next round of the event loop
 
     def set_busy(self, busy):
         if busy:
@@ -1286,6 +1312,7 @@ def make_app(path=None):
     """Create the QApplication (once) and the main window; returns the window."""
     qapp = W.QApplication.instance() or W.QApplication(sys.argv[:1])
     qapp.setApplicationName("pydiffit")
+    qapp.setDesktopFileName("pydiffit")  # Linux/Wayland: icon of the menu entry
     qapp.setWindowIcon(QtGui.QIcon(os.path.join(os.path.dirname(__file__), "icon.png")))
     win = App(path)
     win.show()

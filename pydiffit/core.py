@@ -2,7 +2,8 @@
 
 ``Core`` holds the state and all logic of the main window (data, model, fitting,
 report, summation, batch runs, plotting with matplotlib) and ``BatchCore`` the logic
-of the batch results window.  The Qt interface (gui_qt.py) subclasses them and
+of the batch results window (results.py; sessions and following new scans are
+mixins in session.py and follow.py).  The Qt interface (gui_qt.py) subclasses them and
 provides the widgets.  The logic talks to widgets only through a few duck-typed
 objects with Tk-style calls (from the earlier Tk interface), which small Qt
 adapters in gui_qt.py implement:
@@ -26,166 +27,50 @@ import datetime
 import json
 import os
 import re
-import sys
+import time
 
 import lmfit
-import matplotlib
 import numpy as np
 
 from . import __version__
-from .batch import match_peaks
+from .common import _FormResult  # noqa: F401  (tests answer dialogs through core)
+from .common import (
+    BG_NAMES,
+    END,
+    METHODS,
+    NONE,
+    BatchWindow,
+    FormDialog,
+    TextWindow,
+    filedialog,
+    fmt,
+    load_settings,
+    messagebox,
+    save_settings,
+    scan_number,
+    simpledialog,
+)
+from .follow import FollowMixin
+from .results import BatchCore, batch_rows, same_scan, sort_raw  # noqa: F401  (tests)
+from .session import SessionMixin
 from .dataops import COMBINE_OPS, average, combine, transform
 from .estimate import edge_guess, edge_guesses, find_peak_guesses, power_guess
 from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, FitModel, compile_user_function, edge_derivative,
                      peak_suffixes, summation)
 from .readers import (
-    FIO_EXT,
-    Scan,
-    HDF5_EXT,
-    TEMP_PATTERN,
+    EMPTY,
+    PendingScan,
     get_xy,
+    list_scan_files,
+    read_folder_file,
     hdf5_tree,
     is_hdf5,
     is_scan_folder_file,
     read_file,
-    read_folder,
     temperature_columns,
 )
 
-END = "end"
-BG_NAMES = ["constant", "linear", "quadratic"]
-NONE = "<none>"
-METHODS = {"least squares": "leastsq", "max. likelihood (Poisson)": "poisson"}
-CHECK, UNCHECK = "\u2611", "\u2610"
-QUANTITIES = [("height", "height"), ("center", "center"), ("hwhm", "width (hwhm)"),
-              ("shape", "shape"), ("integral", "integral")]
-MARKERS = {"height": "o", "center": "s", "hwhm": "^", "shape": "v", "integral": "D"}
-LAYOUTS = ("one panel per quantity", "single plot", "single plot, normalized to first good fit")
-
-# platform: macOS uses Command; Linux/Windows use Control.
-# PYDIFFIT_PLATFORM=linux can be set to try the non-mac behaviour on a Mac.
-IS_MAC = os.environ.get("PYDIFFIT_PLATFORM", sys.platform).startswith("darwin")
-SETTINGS_FILE = os.path.expanduser("~/.pydiffit.json")
-
-
-def load_settings():
-    try:
-        with open(SETTINGS_FILE) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
-
-
-def save_settings(settings):
-    try:
-        with open(SETTINGS_FILE, "w") as f:
-            json.dump(settings, f, indent=1)
-    except OSError:
-        pass
-
-
-def fmt(v):
-    if v is None or (isinstance(v, float) and not np.isfinite(v)):
-        return ""
-    return f"{v:.6g}"
-
-
-def scan_number(scan, index):
-    """SPEC scan number ('#S 63 ...' -> 63), else the trailing digits of an HDF5
-    entry name ('scan0063' -> 63), else the 1-based position in the file."""
-    parts = scan.name.split()
-    if len(parts) > 1 and parts[0] == "#S" and parts[1].isdigit():
-        return int(parts[1])
-    m = re.search(r"(\d+)\s*$", parts[0] if parts else "")
-    return int(m.group(1)) if m else index + 1
-
-
-def peak_of(name):
-    """'p3_hwhm' -> 3, 'bg0' -> None."""
-    if name.startswith("p") and "_" in name:
-        return int(name[1:].split("_")[0])
-    return None
-
-
-# ------------------------------------------------------------------ GUI backend
-class _Backend:
-    """Set by the GUI with set_backend(): showerror/showinfo(title, msg),
-    askopenfilename/asksaveasfilename/askdirectory(**kw), askstring(title, prompt,
-    initialvalue=, parent=), form(master, title, fields, note) -> list or None,
-    text_window(master, title, text), batch_window(master, rows, peaks, **kw)."""
-
-    impl = None
-
-    def __getattr__(self, name):
-        if _Backend.impl is None:
-            raise RuntimeError("no GUI backend set")
-        return getattr(_Backend.impl, name)
-
-
-messagebox = filedialog = simpledialog = _Backend()
-
-
-def set_backend(impl):
-    _Backend.impl = impl
-
-
-class _FormResult:
-    def __init__(self, result):
-        self.result = result
-
-
-def FormDialog(master, title, fields, note=""):  # noqa: N802 (keeps the old call style)
-    """fields: (label, default) or (label, (default, choices)); .result is a list of
-    strings or None when cancelled."""
-    return _FormResult(_Backend.impl.form(master, title, fields, note))
-
-
-def TextWindow(master, title, text):  # noqa: N802
-    return _Backend.impl.text_window(master, title, text)
-
-
-def BatchWindow(master, rows, peaks=None, raw_rows=None, assignments=None,  # noqa: N802
-                title="Batch fit results"):
-    return _Backend.impl.batch_window(master, rows, peaks, raw_rows=raw_rows,
-                                      assignments=assignments, title=title)
-
-
-def batch_rows(raw):
-    """Rows for a batch results window from the rows of the fits (in list order):
-    (rows, track types, assignments).  Fit results get their peaks matched between
-    scans (match_peaks); every row gets its 1-based list_position."""
-    if any(r.get("_state") for r in raw):
-        rows, types, assign = match_peaks(raw)
-    else:  # summation results
-        rows, types, assign = [dict(r) for r in raw], [], None
-    for n, r in enumerate(rows, start=1):
-        r["list_position"] = n
-    return rows, types, assign
-
-
-def sort_raw(raw, key, desc=False):
-    """Rows of the fits ordered by the value of `key` in the batch rows (peak keys
-    after matching); rows without a value last, ties keep their order."""
-    rows, _, _ = batch_rows(raw)
-    vals = [rows[i].get(key, np.nan) for i in range(len(raw))]
-
-    def rank(i):
-        v = vals[i]
-        ok = isinstance(v, (int, float)) and np.isfinite(v)
-        return (not ok, (-v if desc else v) if ok else 0)
-
-    return [raw[i] for i in sorted(range(len(raw)), key=rank)]
-
-
-def same_scan(a, b):
-    """Two result rows of the same scan: same name and, where known, same file."""
-    if a.get("scan") != b.get("scan"):
-        return False
-    sa, sb = a.get("_source"), b.get("_source")
-    return not (sa and sb) or os.path.abspath(sa) == os.path.abspath(sb)
-
-
-class Core:
+class Core(SessionMixin, FollowMixin):
     """State and logic of the main window (see module docstring)."""
 
     def init_state(self):
@@ -343,64 +228,10 @@ class Core:
         sel = self.lst.curselection()
         cur = self.scans[sel[0]].name if sel else None
         if self.folder_mode:
-            self.open_folder(self.path, select_name=cur, quiet=quiet)
+            cur_path = getattr(self.scans[sel[0]], "path", None) if sel else None
+            self.open_folder(self.path, select_path=cur_path, select_name=cur, quiet=quiet)
         else:
             self.open_file(self.path, keep_selection=sel, quiet=quiet)
-
-    # ---------------------------------------------------------------- follow new scans
-    def source_signature(self):
-        """Names, sizes and times of the data files: changes when scans are added or
-        written.  Cheap (no file is opened), so it can be checked every few seconds."""
-        if not self.path:
-            return None
-        try:
-            if self.folder_mode:
-                return tuple(sorted((f, os.stat(os.path.join(self.path, f)).st_mtime_ns,
-                                     os.stat(os.path.join(self.path, f)).st_size)
-                                    for f in os.listdir(self.path)
-                                    if f.lower().endswith(HDF5_EXT + FIO_EXT)
-                                    and not f.startswith(".")))
-            st = os.stat(self.path)
-            return (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return None
-
-    def follow_tick(self):
-        """Follow new scans (timer of the GUI): when the data files change, reload;
-        show the newest new scan and, with 'fit + add', fit it with the current model
-        (estimated if there is none) and add it to the batch results."""
-        sig = self.source_signature()
-        if sig is None or sig == getattr(self, "_follow_sig", None):
-            return
-        first = getattr(self, "_follow_sig", None) is None
-        self._follow_sig = sig
-        if first:  # just switched on: remember the current state
-            self._follow_known = {(s.name, getattr(s, "path", None)) for s in self.scans}
-            return
-        known = getattr(self, "_follow_known", set())
-        self.reload(quiet=True)
-        new = [i for i, s in enumerate(self.scans) if (s.name, getattr(s, "path", None)) not in known]
-        self._follow_known = {(s.name, getattr(s, "path", None)) for s in self.scans}
-        if not new:
-            return
-        self.show_scan_index(new[-1])
-        msg = f"New scan {self.scan.name}"
-        if self.var_follow_fit.get() and self.x is not None:
-            if not self.model.peaks:
-                self.estimate(quiet=True)
-            res = self.do_fit(quiet=True) if self.model.peaks else None
-            if res is not None and res.success:
-                self.add_to_results()
-                msg += f": fitted (chi2_red = {res.redchi:.3g}) and added to the batch results"
-            else:
-                msg += ": fit failed, not added"
-        self.set_status(msg)
-
-    def follow_changed(self, on):
-        """Follow switched on or off: forget the old state, check at once."""
-        self._follow_sig = None
-        if on:
-            self.follow_tick()
 
     def open_file(self, path, keep_selection=None, quiet=False):
         """SPEC, ASCII or multi-entry HDF5 file: all scans in one file."""
@@ -419,42 +250,177 @@ class Core:
         self.set_status(f"Read {len(scans)} scan(s) from {path}")
 
     def open_folder(self, folder, select_path=None, select_name=None, quiet=False):
-        """Folder of HDF5 files, one scan per file (APS POLAR / Bluesky).
-        SPEC and other files in the folder are ignored; open them with Open file."""
-        self.set_busy(True)
+        """Folder of scan files, one scan per file (APS POLAR / Bluesky HDF5, FIO).
+        SPEC and other files in the folder are ignored; open them with Open file.
+
+        Lazy: only the file names are listed, so the scans appear at once; the files
+        are read in short slices while the GUI stays usable (fill_slice), visible
+        rows and the newest scans first.  Files read before and unchanged since are
+        taken from a cache (Reload, Follow new scans)."""
         try:
-            scans = read_folder(folder)
-        except Exception as exc:
+            names = list_scan_files(folder)
+        except OSError as exc:
             if quiet:
                 self.set_status(f"Read error {folder}: {exc}")
             else:
                 messagebox.showerror("Read error", f"{folder}\n\n{exc}")
             return
-        finally:
-            self.set_busy(False)
-        if not scans:
+        if not names:
             if not quiet:
                 messagebox.showinfo("Open folder", f"No HDF5 or FIO scan files found in\n{folder}")
             return
+        scans = []
+        for fn in names:
+            path = os.path.join(folder, fn)
+            got = self.cached_scans(path)
+            if got is None or got == EMPTY:
+                scans.append(PendingScan(path, empty=got == EMPTY))
+            else:
+                scans += got  # [] = not a scan file: left out
         idx = len(scans) - 1  # newest scan by default
-        for i, s in enumerate(scans):
-            if (select_path and os.path.abspath(getattr(s, "path", "")) == os.path.abspath(select_path)) or \
-                    (select_name and s.name == select_name):
+        stem = select_name.split()[0] if select_name else None
+        for i, sc in enumerate(scans):
+            if (select_path and os.path.abspath(getattr(sc, "path", "")) == os.path.abspath(select_path)
+                    and (select_name is None or getattr(sc, "pending", False) or sc.name == select_name)) \
+                    or (not select_path and stem and sc.name.split()[0] == stem):
                 idx = i
                 break
-        reloading = select_name is not None and self.folder_mode and self.path == folder
+        reloading = (select_path or select_name) is not None and self.folder_mode \
+            and self.path == folder
+        self._listed_names = set(names)  # also files that are no scans (Follow new scans)
+        self._fill_gen = getattr(self, "_fill_gen", 0) + 1  # stops a fill still running
         self.folder_mode = True
         self.remember("folder", folder)
         self.set_scans(folder, scans, f"{os.path.basename(folder)}/  (scan folder)", idx,
                        reset=not reloading)
-        skipped = getattr(read_folder, "skipped", [])
+        self.start_fill()
+
+    # ---------------------------------------------------------------- lazy folder reading
+    def cached_scans(self, path):
+        """Scans of a folder file read before and unchanged since (same time and
+        size): a list ([] = not a scan file), EMPTY for a file without data yet, or
+        None if not known."""
+        hit = getattr(self, "_scan_cache", {}).get(path)
+        if hit is None:
+            return None
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return hit[1] if hit[0] == (st.st_mtime_ns, st.st_size) else None
+
+    def read_scan_file(self, path):
+        """read_folder_file with the cache: list of scans, EMPTY, or []."""
+        got = self.cached_scans(path)
+        if got is not None:
+            return got
+        try:
+            st = os.stat(path)
+            key = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return []
+        got = read_folder_file(path)
+        if not hasattr(self, "_scan_cache"):
+            self._scan_cache = {}
+        self._scan_cache[path] = (key, got)  # read again only when the file changes
+        return got
+
+    def resolve_scan(self, i, retry=False):
+        """Read the file of list entry i if it is still pending (retry: also files
+        that had no data yet) and put its scan(s) in place; a file that is not a
+        scan file is removed from the list.  Returns True if the entry now holds a
+        scan with data."""
+        sc = self.scans[i]
+        if not getattr(sc, "pending", False):
+            return True
+        if sc.empty and not retry:
+            return False
+        if retry:
+            getattr(self, "_scan_cache", {}).pop(sc.path, None)
+        got = self.read_scan_file(sc.path)
+        if isinstance(got, list) and not got:  # not a scan file
+            del self.scans[i]
+            self.lst.remove(i)
+            return False
+        new = got if got != EMPTY else [PendingScan(sc.path, empty=True)]
+        self.scans[i:i + 1] = new
+        self.lst.set_text(i, new[0].name)
+        for k, extra in enumerate(new[1:], start=1):  # several entries in one HDF5 file
+            self.lst.insert(i + k, extra.name)
+        return not getattr(new[0], "pending", False)
+
+    def pending_count(self):
+        return sum(getattr(s, "pending", False) and not s.empty for s in self.scans)
+
+    def schedule(self, fn):
+        """Run fn later from the event loop (GUI hook).  Without a GUI the queued
+        calls run one after another here (no recursion, also for large folders)."""
+        queue = self.__dict__.setdefault("_sched_queue", [])
+        queue.append(fn)
+        if getattr(self, "_sched_running", False):
+            return
+        self._sched_running = True
+        try:
+            while queue:
+                queue.pop(0)()
+        finally:
+            self._sched_running = False
+
+    def visible_rows(self):
+        """Rows of the scan list on screen (GUI hook)."""
+        vis = getattr(self.lst, "visible_rows", None)
+        return vis() if vis else range(0)
+
+    def start_fill(self):
+        gen = self._fill_gen
+        self._fill_next = len(self.scans) - 1  # newest first
+        if self.pending_count():
+            self.set_status(f"Reading {self.pending_count()} scan files of {self.path} ...")
+            self.schedule(lambda: self.fill_slice(gen))
+        else:
+            self.fill_done()
+
+    def next_pending(self, visible=()):
+        for i in visible:
+            if i < len(self.scans) and getattr(self.scans[i], "pending", False) \
+                    and not self.scans[i].empty:
+                return i
+        while self._fill_next >= 0:
+            i = self._fill_next
+            self._fill_next -= 1
+            if i < len(self.scans) and getattr(self.scans[i], "pending", False) \
+                    and not self.scans[i].empty:
+                return i
+        return None
+
+    def fill_slice(self, gen, budget=0.005):
+        """Read pending folder files for about `budget` seconds, then give the GUI
+        the time back; stops when another folder was opened (gen)."""
+        if gen != getattr(self, "_fill_gen", None):
+            return
+        t0 = time.monotonic()
+        visible = self.visible_rows()  # once per slice: asking the widget is not free
+        while time.monotonic() - t0 < budget:
+            i = self.next_pending(visible)
+            if i is None:
+                self.fill_done()
+                return
+            self.resolve_scan(i)
+        n = self.pending_count()
+        self.set_status(f"Reading scan files of {self.path}: {len(self.scans) - n} of "
+                        f"{len(self.scans)} ...")
+        self.schedule(lambda: self.fill_slice(gen))
+
+    def fill_done(self):
+        empty = sum(getattr(s, "empty", False) for s in self.scans)
         nfio = sum(getattr(sc, "meta", {}).get("format") == "fio"
-                   for sc in scans if not hasattr(sc, "_meta"))
-        kinds = ", ".join(t for t in (f"{len(scans) - nfio} HDF5" if len(scans) - nfio else "",
+                   for sc in self.scans if not hasattr(sc, "_meta"))
+        n = len(self.scans) - empty
+        kinds = ", ".join(t for t in (f"{n - nfio} HDF5" if n - nfio else "",
                                        f"{nfio} FIO" if nfio else "") if t)
-        msg = f"Read {len(scans)} scans ({kinds}) from {folder}"
-        if skipped:
-            msg += f"; skipped {len(skipped)} file(s) without data"
+        msg = f"Read {n} scans ({kinds}) from {self.path}"
+        if empty:
+            msg += f"; {empty} file(s) without data (yet)"
         self.set_status(msg)
 
     def set_scans(self, path, scans, label, idx, reset=True):
@@ -534,6 +500,17 @@ class Core:
     def select_scan(self, reset_columns=False):
         sel = self.lst.curselection()
         if not sel:
+            return
+        n = len(self.scans)
+        if not self.resolve_scan(sel[0], retry=getattr(self.scans[sel[0]], "empty", False)):
+            if len(self.scans) < n:  # not a scan file: removed, show the neighbour
+                if self.scans:
+                    self.show_scan_index(min(sel[0], len(self.scans) - 1))
+                return
+            self.scan = self.scans[sel[0]]  # file without data (yet): nothing to show
+            self.x = self.y = self.e = self.counts = None
+            self.redraw()
+            self.set_status(f"{os.path.basename(self.scan.path)}: no data (yet)")
             return
         scan = self.scans[sel[0]]
         old = {k: c.get() for k, c in self.cb.items()}
@@ -1297,11 +1274,11 @@ class Core:
         scan is recognized by its name (and its file in folder mode), so saved
         results find their scans again when the same data are loaded."""
         def same(scan):
-            if scan.name != row.get("scan"):
-                return False
-            src = getattr(scan, "path", None)
-            return not (src and row.get("_source")) or \
-                os.path.abspath(src) == os.path.abspath(row["_source"])
+            src, rsrc = getattr(scan, "path", None), row.get("_source")
+            if src and rsrc:  # folder files: by file (labels appear only once read)
+                return os.path.abspath(src) == os.path.abspath(rsrc) and \
+                    (getattr(scan, "pending", False) or scan.name == row.get("scan"))
+            return scan.name == row.get("scan")
 
         i = row.get("list_index")
         if isinstance(i, int) and 0 <= i < len(self.scans) and same(self.scans[i]):
@@ -1845,127 +1822,6 @@ class Core:
         loaded = lmfit.Parameters().loads(json.dumps(st["params"]))
         self.params = self.model.make_params(loaded)
 
-    # ---------------------------------------------------------------- sessions
-    SESSION_FIELDS = ("var_norm", "var_wa", "var_wb", "var_nest", "var_keep", "var_link",
-                      "cb_type", "cb_method", "var_maxfev", "var_su_left", "var_su_right",
-                      "var_step", "var_logy", "var_logx", "var_deriv", "var_peaks", "var_resid")
-
-    def session_dict(self):
-        """Everything needed to continue later: data, scan and columns, data
-        operations, model with range, exclusions and corrections, settings, plot
-        options, the last report and the batch results window."""
-        from dataclasses import asdict
-
-        ops = dict(self.ops)
-        if ops.get("other") is not None and ops["other"] < len(self.scans):
-            ops["other_name"] = self.scans[ops["other"]].name
-        st = {"pydiffit_session": 1, "version": __version__, "path": self.path,
-              "folder_mode": bool(self.folder_mode),
-              "scan": self.scan.name if self.scan else None,
-              "scan_path": getattr(self.scan, "path", None),
-              "columns": self.current_columns(), "user_cols": sorted(self.user_cols),
-              "ops": ops, "corr": asdict(self.model.corr), "corr_to_data": self.corr_to_data,
-              "labels": dict(self.labels), "removed": sorted(self.removed),
-              "range_user": self.range_user, "show_model": self.show_model,
-              "fields": {k: getattr(self, k).get() for k in self.SESSION_FIELDS
-                         if hasattr(self, k)},
-              "model": self.state_dict(),
-              "report": self.report_text() if self.result is not None else None}
-        win = self.fit_results_window()
-        if win is not None:
-            view = win.view_state()
-            view.pop("geometry", None)
-            view["other"] = sorted(view["other"])
-            st["results"] = {"rows": win.raw_rows, "title": win.window_title(), "view": view}
-        return st
-
-    def save_session(self, path=None):
-        name = os.path.splitext(os.path.basename((self.path or "pydiffit").rstrip("/")))[0]
-        p = path or filedialog.asksaveasfilename(
-            title="Save session", defaultextension=".json", initialdir=self.data_dir(),
-            initialfile=f"{name}_session.json", filetypes=[("pydiffit session", "*.json")])
-        if not p:
-            return
-        with open(p, "w") as f:
-            json.dump(self.session_dict(), f, indent=1, default=float)
-        self.remember("session", p)
-        self.set_status(f"Saved session to {p}")
-
-    def open_session(self, path=None):
-        """Restore a saved session (save_session).  The data are opened again; if
-        they are gone, model, settings and batch results are restored anyway."""
-        p = path or filedialog.askopenfilename(
-            title="Open session", initialdir=self.data_dir(),
-            filetypes=[("pydiffit session", "*.json"), ("All files", "*")])
-        if not p:
-            return
-        try:
-            with open(p) as f:
-                st = json.load(f)
-            assert st.get("pydiffit_session")
-        except Exception:
-            messagebox.showerror("Open session", f"{p}\n\nis not a pydiffit session file.")
-            return
-        src = st.get("path")
-        missing = ""
-        if src and os.path.exists(src):
-            if st.get("folder_mode"):
-                self.open_folder(src, select_path=st.get("scan_path"), select_name=st.get("scan"))
-            else:
-                self.open_file(src)
-                i = next((j for j, s in enumerate(self.scans) if s.name == st.get("scan")), None)
-                if i is not None:
-                    self.show_scan_index(i)
-        elif src:
-            missing = f"  (data not found: {src})"
-        for k, v in st.get("fields", {}).items():
-            if hasattr(self, k):
-                getattr(self, k).set(v)
-        ops = dict(st.get("ops") or self.ops)
-        name = ops.pop("other_name", None)
-        ops["other"] = next((j for j, s in enumerate(self.scans) if s.name == name), None) \
-            if name else None
-        self.ops = ops
-        for key, val in zip(("x", "y", "mon", "err"), st.get("columns", ())):
-            if val is not None and val in self.cb[key]["values"]:
-                self.cb[key].set(val)
-            elif val is None and key in ("mon", "err"):
-                self.cb[key].set(NONE)
-        self.user_cols = set(st.get("user_cols", []))
-        corr = self.model.corr
-        for k, v in st.get("corr", {}).items():
-            setattr(corr, k, tuple(v) if isinstance(v, list) else v)
-        self.corr_to_data = st.get("corr_to_data", False)
-        self.labels = dict(st.get("labels", self.labels))
-        self.push_undo()
-        self.load_xy()
-        self.apply_model_state(st["model"])
-        self.removed = set(st.get("removed", []))
-        self.range_user = st.get("range_user", self.range_user)
-        self.show_model = st.get("show_model", True)
-        self.result = None
-        self.refresh_tree()
-        if st.get("report"):
-            self.txt.delete("1.0", END)
-            self.txt.insert("1.0", "(restored session: report of the saved fit; press FIT "
-                                   "to fit again)\n" + st["report"])
-        else:
-            self.show_report()
-        self.redraw(rescale_y=True)
-        res = st.get("results")
-        if res and res.get("rows"):
-            old = self.fit_results_window()
-            if old is not None:
-                old.close_window()
-                self.results_window = None
-            view = res.get("view", {})
-            win = self.merge_rows(res["rows"], sort=tuple(view.get("sort", ("scan_number", False))))
-            if view:
-                view["other"] = set(view.get("other", []))
-                win.apply_view_state(view)
-        self.remember("session", p)
-        self.set_status(f"Opened session {p}{missing}")
-
     def export_curve(self):
         if self.x is None:
             return
@@ -2270,461 +2126,3 @@ class Core:
         self.set_status(f"Summation of {len(rows)} scans ({su[0]}+{su[1]} background points)")
         matched, _, _ = batch_rows(rows)
         BatchWindow(self, matched, [], raw_rows=rows, title="Batch summation results")
-
-
-
-
-class BatchCore:
-    """Logic of the batch results window.  Widgets used: self.sel {key: var},
-    self.cx / self.ct (combos), self.var_xmode/var_xfilter/var_ofilter/var_err/
-    var_line/var_logy/var_failed/var_xerr (vars), self.cb_layout (combo),
-    self.lst_other (list), self.lbl_xcount (label), self.fig, self.canvas,
-    self.master_app."""
-
-    def init_batch(self, master, rows, peaks=None, raw_rows=None, assignments=None):
-        self.master_app = master
-        if not hasattr(self, "sort_key"):
-            self.sort_key, self.sort_desc = "scan_number", False
-        self.rows = rows
-        self.raw_rows = raw_rows or rows
-        self.assignments = assignments
-        keys = []
-        for r in rows:
-            for k in r:
-                if k not in keys and not k.startswith("_"):
-                    keys.append(k)
-        self.keys = keys
-        self.peaks = peaks or []
-        if not self.peaks:
-            longest = max((r.get("peaks", "").split() for r in rows), key=len, default=[])
-            self.peaks = longest
-        self.npk = max([peak_of(k) or 0 for k in keys] + [0])
-        self.numeric = [k for k in keys if k not in ("scan", "ok", "peaks", "su_points_left_right")
-                        and not k.endswith("_err")]
-        self.temps = self.temperature_keys(self.numeric)
-        self.x_choices = [k for k in self.numeric if k in ("scan_number", "list_index")
-                          or (not peak_of(k) and self.varies(k))]
-        self.all_others = [k for k in self.numeric if not peak_of(k)
-                           and k not in ("scan_number", "list_index", "list_position")
-                           and (self.varies(k) or not k.startswith(("md:", "<", "T_")))]
-        self.other_sel = set()
-        self.others = []
-        # peak-grid entries that exist: {key: default checked}
-        has_int = any(f"p{j}_integral" in keys for j in range(1, self.npk + 1))
-        self.grid_keys = {}
-        for q, _ in QUANTITIES:
-            for k in range(1, self.npk + 1):
-                key = f"p{k}_{q}"
-                if key in keys and any(np.isfinite(r.get(key, np.nan)) for r in rows):
-                    self.grid_keys[key] = (q == "integral") if has_int else (q == "height")
-        if not self.grid_keys and "su_integral" in self.all_others:  # summation run
-            self.other_sel = {"su_integral"}
-
-    PREFERRED_T = ("samp", "sample", "temp", "t_sample")
-
-    def temperature_keys(self, numeric):
-        """Batch columns holding temperatures, most likely sample sensor first."""
-        keys = [k for k in numeric if k.startswith("T_")
-                or (k.startswith("<") and TEMP_PATTERN.search(k.strip("<>").split("/")[-1]))]
-        keys = [k for k in keys if np.nanstd(self.column(k)) > 0 or len(self.rows) == 1]
-
-        def rank(k):
-            name = k.strip("<>").lower()
-            pref = next((i for i, p in enumerate(self.PREFERRED_T) if p in name), 9)
-            if re.search(r"temp\w*_s$", name):  # FIO: temperature_s = sample sensor
-                pref = 0
-            return (k.startswith("T_"), pref, name)  # data columns before header values
-
-        return sorted(keys, key=rank)
-
-    def xkey(self):
-        mode = self.var_xmode.get()
-        if mode == "temp" and self.temps:
-            return self.ct.get()
-        if mode == "scan":
-            return "scan_number" if "scan_number" in self.keys else self.cx.get()
-        if mode == "pos":
-            return "list_position"
-        return self.cx.get()
-
-    def toggle_row(self, q):
-        vs = [v for k, v in self.sel.items() if k.endswith("_" + q)]
-        state = not all(v.get() for v in vs)
-        for v in vs:
-            v.set(state)
-        self.plot()
-
-    def toggle_column(self, k):
-        vs = [v for key, v in self.sel.items() if peak_of(key) == k]
-        state = not all(v.get() for v in vs)
-        for v in vs:
-            v.set(state)
-        self.plot()
-
-    def varies(self, key):
-        v = self.column(key)
-        v = v[np.isfinite(v)]
-        return len(v) > 0 and (len(self.rows) == 1 or np.ptp(v) > 1e-12 * (np.abs(v).max() + 1e-300))
-
-    def filter_x(self):
-        f = self.var_xfilter.get().strip().lower()
-        vals = [k for k in self.x_choices if f in k.lower()] if f else self.x_choices
-        self.cx["values"] = vals
-        self.lbl_xcount.configure(text=f"{len(vals)} of {len(self.x_choices)}")
-        if len(vals) == 1:
-            self.cx.set(vals[0])
-            self.var_xmode.set("other")
-            self.plot()
-
-    def fill_others(self):
-        f = self.var_ofilter.get().strip().lower()
-        self.others = [k for k in self.all_others if f in k.lower()] if f else list(self.all_others)
-        self.lst_other.delete(0, END)
-        for i, k in enumerate(self.others):
-            self.lst_other.insert(END, k)
-            if k in self.other_sel:
-                self.lst_other.selection_set(i)
-
-    def others_selected(self):
-        shown = set(self.others)
-        picked = {self.others[i] for i in self.lst_other.curselection()}
-        self.other_sel = (self.other_sel - shown) | picked
-        self.plot()
-
-    def selected(self):
-        keys = [k for k, v in self.sel.items() if v.get()]
-        keys += [k for k in self.all_others if k in self.other_sel]
-        return keys
-
-    def column(self, key):
-        return np.array([r.get(key, np.nan) for r in self.rows], float)
-
-    # ---------------------------------------------------------------- plot
-    def plot(self):
-        if getattr(self, "_hold_plot", False):
-            return
-        self.fig.clf()
-        keys = self.selected()
-        xk = self.xkey()
-        x = self.column(xk)
-        xe = self.column(xk + "_err") if self.var_xerr.get() else np.full_like(x, np.nan)
-        xe = np.where(np.isfinite(xe), xe, 0)
-        ok = np.array([r["ok"] for r in self.rows])
-        if not keys:
-            ax = self.fig.add_subplot(111)
-            ax.text(0.5, 0.5, "select quantities on the left", ha="center", va="center",
-                    transform=ax.transAxes, color="gray")
-            self.canvas.draw_idle()
-            return
-        layout = self.cb_layout.get()
-        groups = {}
-        for k in keys:
-            q = k.split("_", 1)[1] if peak_of(k) else k
-            groups.setdefault(q if layout == LAYOUTS[0] else "all", []).append(k)
-        n = len(groups)
-        axes = self.fig.subplots(n, 1, sharex=True, squeeze=False)[:, 0]
-        colors = matplotlib.rcParams["axes.prop_cycle"].by_key()["color"]
-        order = np.argsort(x, kind="stable")
-        self.pick_map = {}
-        for ax, (g, gkeys) in zip(axes, groups.items()):
-            for j, k in enumerate(gkeys):
-                pk = peak_of(k)
-                q = k.split("_", 1)[1] if pk else None
-                color = colors[(pk - 1) % len(colors)] if pk else colors[(j + 3) % len(colors)]
-                marker = MARKERS.get(q, "o") if layout != LAYOUTS[0] else "o"
-                y = self.column(k)
-                e = self.column(k + "_err")
-                if layout == LAYOUTS[2]:
-                    first = next((v for v, good_fit in zip(y[order], ok[order])
-                                  if good_fit and np.isfinite(v) and v != 0), 1.0)
-                    y, e = y / first, e / abs(first)
-                label = k
-                if pk and pk <= len(self.peaks):
-                    label = f"{k} ({self.peaks[pk - 1]})"
-                show = ok | self.var_failed.get()
-                xs, ys, es, xes = x[order], y[order], e[order], xe[order]
-                good = ok[order] & show[order]
-                if self.var_line.get():
-                    ax.plot(xs[show[order]], ys[show[order]], "-", color=color, lw=0.8,
-                            alpha=0.6)
-                ax.errorbar(xs[good], ys[good],
-                            np.where(np.isfinite(es[good]), es[good], 0)
-                            if self.var_err.get() else None,
-                            xerr=xes[good] if xes[good].any() else None,
-                            fmt=marker, ms=5, color=color, label=label, capsize=2,
-                            linestyle="none")
-                bad = ~ok[order] & show[order]
-                if bad.any():
-                    ax.plot(xs[bad], ys[bad], marker, ms=6, mfc="none", color=color)
-                pts = ax.plot(x, y, marker, ms=8, alpha=0, picker=6)[0]
-                self.pick_map[pts] = k
-            ylabel = {"hwhm": "width (hwhm)"}.get(g, g)
-            if layout == LAYOUTS[2]:
-                ylabel = "relative to first good fit"
-            elif layout == LAYOUTS[1]:
-                ylabel = "value"
-            ax.set_ylabel(ylabel)
-            if self.var_logy.get():
-                ax.set_yscale("log")
-            ax.legend(fontsize=8, loc="best", ncol=2 if len(gkeys) > 4 else 1)
-            ax.grid(alpha=0.3)
-        xlabel = xk.strip("<>")
-        if self.var_xmode.get() == "temp":
-            xlabel = f"temperature (K): {xlabel}"
-        axes[-1].set_xlabel(xlabel)
-        self.fig.tight_layout()
-        self.canvas.draw_idle()
-
-    def on_pick(self, ev):
-        if ev.artist not in self.pick_map or not len(ev.ind):
-            return
-        self.show_row(int(ev.ind[0]))  # plotted in row order: index = row
-
-    def show_row(self, i):
-        """Show batch row i in the main window with its fitted model.  A new fit of
-        that scan in the main window then replaces the row (replace_row)."""
-        row = self.raw_rows[i]
-        app = self.master_app
-        index = app.find_scan(row)
-        if index is None:
-            messagebox.showinfo("Batch results", f"Scan {row['scan']} is not in the loaded "
-                                f"data.\nOpen {row.get('_source') or 'its data file'}.",
-                                parent=self)
-            return
-        row["list_index"] = index  # position in the scan list as loaded now
-        self.select_list_row(i)
-        app.show_batch_result(row)
-        app.batch_link = (self, row) if row.get("_state") else None
-
-    def is_fit(self):
-        return self.assignments is not None
-
-    def row_index(self, row):
-        """Position of a row (the dict itself, rows move) in the list, or None."""
-        return next((i for i, r in enumerate(self.raw_rows) if r is row), None)
-
-    def row_intensity(self, i):
-        """Intensity shown in the scan list: sum of the peak integrals of a fit, or
-        the summation integral."""
-        r = self.rows[i]
-        vals = [v for k, v in r.items() if k.endswith("_integral") and peak_of(k)
-                and isinstance(v, float) and np.isfinite(v)]
-        if vals:
-            return float(sum(vals))
-        return r.get("su_integral", np.nan)
-
-    def replace_row(self, i, row):
-        """Batch results with row i replaced by a new fit (see set_rows)."""
-        raw = list(self.raw_rows)
-        raw[i] = row
-        return self.set_rows(raw, select=row)
-
-    def move_row(self, where):
-        """Move the selected scan: 'up', 'down', 'top' or 'bottom'.  The order is
-        then hand-made: new scans are added at the end."""
-        i = self.selected_row()
-        if i is None:
-            return
-        raw = list(self.raw_rows)
-        row = raw.pop(i)
-        j = {"up": max(i - 1, 0), "down": min(i + 1, len(raw)), "top": 0,
-             "bottom": len(raw)}[where]
-        raw.insert(j, row)
-        if j != i:
-            self.set_sort_state(None, self.sort_desc)
-            self.set_rows(raw, select=row)
-
-    def set_sort_state(self, key, desc):
-        """key: quantity the scans are sorted by, None for a hand-made order."""
-        self.sort_key, self.sort_desc = key, bool(desc)
-        self.show_sort_state()
-
-    def sort_by(self, key, desc):
-        """Sort choice in the window: re-sort the scans now."""
-        i = self.selected_row()
-        sel = self.raw_rows[i] if i is not None else None
-        self.set_sort_state(key, desc)
-        if key:
-            self.set_rows(self.raw_rows, select=sel)
-
-    def sort_choices(self):
-        """Quantities to sort by: scan number, temperatures, metadata and other
-        values, peak parameters."""
-        out = ["scan_number"] + list(self.temps) + list(self.all_others) + list(self.grid_keys)
-        return [k for i, k in enumerate(out) if k in self.keys and k not in out[:i]]
-
-    def remove_row(self):
-        """Remove the selected scan from the batch results."""
-        i = self.selected_row()
-        if i is None:
-            messagebox.showinfo("Remove scan", "Select the scan in the list first.", parent=self)
-            return
-        app = self.master_app
-        row = self.raw_rows[i]
-        if app.batch_link and app.batch_link[1] is row:
-            app.batch_link = None
-        raw = [r for r in self.raw_rows if r is not row]
-        if not raw:  # last scan: nothing left to show
-            if app.results_window is self:
-                app.results_window = None
-            self.close_window()
-            return
-        win = self.set_rows(raw, select=raw[min(i, len(raw) - 1)])
-        app.set_status(f"Removed {row['scan']} from the batch results")
-        return win
-
-    def clear_results(self):
-        if not messagebox.askyesno("Clear batch results",
-                                   f"Remove all {len(self.raw_rows)} scans from the batch "
-                                   "results?", parent=self):
-            return
-        app = self.master_app
-        if app.results_window is self:
-            app.results_window = None
-        if app.batch_link and app.batch_link[0] is self:
-            app.batch_link = None
-        self.close_window()
-
-    def grid_signature(self):
-        """What the widgets of the window are built from (peak grid, x choices,
-        Other list): if it stays the same, new rows need no rebuild."""
-        return (frozenset(self.keys), frozenset(self.grid_keys), tuple(self.peaks), self.npk,
-                frozenset(self.x_choices), tuple(self.temps), frozenset(self.all_others))
-
-    def set_rows(self, raw, select=None):
-        """Show new rows (a re-fit, an added scan, a new order).  Peaks are matched
-        again; if the peak grid and the choices stay the same the window is updated
-        in place, else it is rebuilt with the same view.  Returns the window that
-        holds the rows; select (a row dict) is selected in the scan list."""
-        app = self.master_app
-        was_results = app.results_window is self
-        if self.sort_key:
-            raw = sort_raw(raw, self.sort_key, self.sort_desc)
-        rows, types, assign = batch_rows(raw)
-        state = self.view_state()
-        old = self.grid_signature()
-        self.init_batch(app, rows, types, raw, assign)
-        if self.grid_signature() == old:
-            win = self
-            self.other_sel = state["other"] & set(self.all_others)
-            self.fill_scan_list()
-            self.update_info()
-            self.plot()
-        else:
-            win = BatchWindow(app, rows, types, raw_rows=raw, assignments=assign,
-                              title=self.window_title())
-            win.apply_view_state(state)
-            self.close_window()
-        if select is not None and win.row_index(select) is not None:
-            win.select_list_row(win.row_index(select))
-        link = getattr(app, "batch_link", None)
-        if link and link[0] is self:
-            app.batch_link = (win, link[1])
-        if was_results:
-            app.results_window = win
-        return win
-
-    def view_state(self):
-        """Plot choices and window geometry, to rebuild the window (replace_row)."""
-        return {"xmode": self.var_xmode.get(), "cx": self.cx.get(), "ct": self.ct.get(),
-                "sel": {k: v.get() for k, v in self.sel.items()},
-                "other": set(self.other_sel), "layout": self.cb_layout.get(),
-                "opts": {k: getattr(self, k).get() for k in self.VIEW_OPTS},
-                "sort": (self.sort_key, self.sort_desc), "geometry": self.window_geometry()}
-
-    VIEW_OPTS = ("var_err", "var_line", "var_logy", "var_failed", "var_xerr")
-
-    def apply_view_state(self, st):
-        self._hold_plot = True  # widget signals would replot after every change
-        try:
-            self._apply_view_state(st)
-        finally:
-            self._hold_plot = False
-        self.plot()
-
-    def _apply_view_state(self, st):
-        for k, on in st["sel"].items():
-            if k in self.sel:  # new peak tracks keep their defaults
-                self.sel[k].set(on)
-        self.other_sel = st["other"] & set(self.all_others)
-        self.fill_others()
-        self.other_sel = st["other"] & set(self.all_others)  # list signals may change it
-        if st["cx"] in self.x_choices:
-            self.cx.set(st["cx"])
-        if st["ct"] in self.temps:
-            self.ct.set(st["ct"])
-        if st["xmode"] != "temp" or self.temps:
-            self.var_xmode.set(st["xmode"])
-        self.cb_layout.set(st["layout"])
-        for k, on in st["opts"].items():
-            getattr(self, k).set(on)
-        self.set_sort_state(*st["sort"])
-        if st.get("geometry") is not None:
-            self.set_window_geometry(st["geometry"])
-
-    # ---------------------------------------------------------------- output
-    def send_to_main(self):
-        """The quantities plotted now (good fits only) against the current x, with
-        their errors, as a new scan in the main window, to fit them there."""
-        keys = self.selected()
-        if not keys:
-            messagebox.showinfo("Send to main window", "Select the quantities to send first.",
-                                parent=self)
-            return
-        xk = self.xkey()
-        good = [r for r in self.rows if r.get("ok", True)]
-        x = np.array([r.get(xk, np.nan) for r in good], float)
-        order = np.argsort(x, kind="stable")
-        cols = {xk: x[order]}
-        for k in keys:
-            cols[k] = np.array([r.get(k, np.nan) for r in good], float)[order]
-            err = np.array([r.get(k + "_err", np.nan) for r in good], float)[order]
-            if np.isfinite(err).any():
-                cols[k + "_err"] = err
-        # shown first: the quantity with the most values (other ones are columns too)
-        main = max(keys, key=lambda k: int(np.isfinite(cols[k]).sum()))
-        name = f"batch: {', '.join(keys)} vs {xk.strip('<>')}"
-        err_col = main + "_err" if main + "_err" in cols else None
-        scan = Scan(name, cols, default_x=xk, default_y=main,
-                    meta={"error_column": err_col} if err_col else {})
-        self.master_app.add_derived_scan(scan)
-
-    def save_results(self):
-        """All rows with their fitted models, to reopen with Load results."""
-        app = self.master_app
-        src = app.path
-        name = os.path.splitext(os.path.basename(src.rstrip("/")))[0] if src else "batch"
-        p = filedialog.asksaveasfilename(
-            title="Save batch results", defaultextension=".json", parent=self,
-            initialdir=app.data_dir(), initialfile=f"{name}_batch.json",
-            filetypes=[("pydiffit batch results", "*.json")])
-        if not p:
-            return
-        sources = {r.get("_source") for r in self.raw_rows}
-        st = {"pydiffit_batch": 1, "version": __version__, "title": self.window_title(),
-              "source": src, "folder_mode": bool(app.folder_mode), "sort": self.sort_key,
-              "sort_desc": self.sort_desc, "rows": self.raw_rows}
-        if src is None and len(sources) == 1:
-            st["source"] = sources.pop()
-        with open(p, "w") as f:
-            json.dump(st, f, indent=1, default=float)
-        app.set_status(f"Saved batch results to {p}")
-
-    def save(self):
-        p = filedialog.asksaveasfilename(defaultextension=".csv", parent=self)
-        if not p:
-            return
-        with open(p, "w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=self.keys, extrasaction="ignore")
-            w.writeheader()
-            w.writerows(self.rows)
-
-    def save_plot(self):
-        p = filedialog.asksaveasfilename(defaultextension=".png", parent=self,
-                                         filetypes=[("PNG", "*.png"), ("PDF", "*.pdf"),
-                                                    ("SVG", "*.svg")])
-        if p:
-            self.fig.savefig(p, dpi=200)
-
-
-

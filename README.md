@@ -64,13 +64,34 @@ continue as in 1. (without `git clone` and `git checkout`):
     conda activate pydiffit
     ./pydiffit.sh [file or folder]
 
+### Linux
+
+    pydiffit --install-desktop      # or: ./pydiffit.sh --install-desktop
+
+adds pydiffit with its icon to the application menu (GNOME, KDE, Xfce, ...): a
+`pydiffit.desktop` file in `~/.local/share/applications` that starts it with the
+same Python, e.g. the conda environment. `--uninstall-desktop` removes it again.
+
+If the window does not open, `pydiffit --info` checks the display. Usual reasons:
+
+* *Could not load the Qt platform plugin "xcb"*: Qt 6.5 or newer needs
+  `libxcb-cursor0` (`sudo apt install libxcb-cursor0`, or `sudo dnf install
+  xcb-util-cursor`, or `conda install -c conda-forge xcb-util-cursor` in the environment).
+* No display over ssh: log in with `ssh -X` (or `-Y`). Over slow connections a
+  remote desktop (NoMachine, VNC) is smoother.
+* Wayland problems: `QT_QPA_PLATFORM=xcb pydiffit` uses X11 (XWayland) instead.
+* High-resolution screens: `QT_SCALE_FACTOR=1.5 pydiffit`.
+
+Large scan folders (thousands of files, also on NFS) open at once: the file names
+are listed first and the files are read in the background while you work.
+
 ### Without conda, and checks
 
 `python -m pip install -r requirements.txt` in the unpacked or cloned directory
 installs the dependencies (including PySide6). `pydiffit --info` (or
 `./pydiffit.sh --info`) shows the version, Python and whether PySide6 loads.
-Requires Python 3.9 or newer (tested with 3.9, 3.12 and 3.15). Run the tests with `pytest tests`.
-Code layout: `core.py` holds the program logic, `gui_qt.py` the Qt interface;
+Requires Python 3.9 or newer (tested with 3.9, 3.12 and 3.15). Run the tests with `pytest tests`; GitHub Actions runs them on Linux (Ubuntu, Python 3.9, 3.12, 3.13) after every push.
+Code layout: `core.py` holds the main-window logic (with `session.py` and `follow.py`), `results.py` the batch results window, `common.py` shared helpers, `gui_qt.py` the Qt interface;
 `models.py`, `readers.py`, `estimate.py`, `dataops.py` and `batch.py` do the fitting and I/O.
 
 ## Data

@@ -824,3 +824,73 @@ def test_session_save_and_open(monkeypatch, tmp_path):
         assert w2.do_fit(quiet=True).redchi == pytest.approx(chi2, rel=1e-6)
     finally:
         w2.close()
+
+
+def test_lazy_folder_and_follow(monkeypatch, tmp_path):
+    """Opening a folder lists the files at once and reads them from the event loop;
+    files that are no scans disappear, a scan file without data stays as 'no data
+    yet'.  Follow new scans picks it up once written, and a new file too."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    for k in range(1, 6):
+        _bluesky_file(tmp_path / f"scan_{k:06d}_master.hdf", "huber_euler_mu", 31, 10.0 * k)
+    _bluesky_file(tmp_path / "scan_000006_master.hdf", "huber_euler_mu", 31, 60.0, with_data=False)
+    (tmp_path / "notes.h5").write_text("not an HDF5 file")
+    w = make_app()
+    try:
+        w.open_folder(str(tmp_path))
+        assert len(w.scans) == 7  # listed at once, read later
+        assert w.scans.index(w.scan) == 6 and w.x is None  # newest: no data yet
+        for _ in range(200):
+            w._qapp.processEvents()
+            if not w.pending_count():
+                break
+        w._qapp.processEvents()
+        names = [s.name for s in w.scans]
+        assert len(names) == 6 and not any("notes" in n for n in names)
+        assert names[-1] == "scan_000006  (no data yet)" and names[0].startswith("scan_000001")
+        w.show_scan_index(0)
+        w.estimate(quiet=True, n=1)
+        w.do_fit(quiet=True)
+        w.var_follow_fit.set(True)
+        w.var_follow.set(True)
+        w.follow_tick()  # nothing changed
+        assert w.scans.index(w.scan) == 0
+        time.sleep(0.01)
+        _bluesky_file(tmp_path / "scan_000006_master.hdf", "huber_euler_mu", 31, 60.0)
+        w.follow_tick()  # the file got its data
+        assert w.scans.index(w.scan) == 5 and w.x is not None
+        assert w.results_window is not None and len(w.results_window.raw_rows) == 1
+        _bluesky_file(tmp_path / "scan_000007_master.hdf", "huber_euler_mu", 31, 70.0)
+        w.follow_tick()  # a new file
+        assert len(w.scans) == 7 and w.scans.index(w.scan) == 6
+        assert len(w.results_window.raw_rows) == 2
+        w.var_follow.set(False)
+    finally:
+        w.close()
+
+
+def test_linux_desktop_entry_and_display_checks(tmp_path):
+    """--install-desktop writes a .desktop file and the icon (Linux only); the
+    display checks name the usual reasons why Qt does not start."""
+    import pydiffit.__main__ as m
+
+    assert m.install_desktop(str(tmp_path), platform="darwin") == 1
+    assert m.install_desktop(str(tmp_path), platform="linux") == 0
+    entry, icon = m.desktop_paths(str(tmp_path))
+    text = open(entry).read()
+    assert "Exec=env PYTHONPATH=" in text and "-m pydiffit %f" in text and "Icon=pydiffit" in text
+    assert os.path.getsize(icon) > 1000
+    assert m.install_desktop(str(tmp_path), platform="linux", uninstall=True) == 0
+    assert not os.path.exists(entry) and not os.path.exists(icon)
+    none = lambda name: None  # noqa: E731
+    assert "No display" in m.linux_display_problems({}, none)[0]
+    assert "libxcb-cursor" in m.linux_display_problems({"DISPLAY": ":0"}, none)[0]
+    assert m.linux_display_problems({"DISPLAY": ":0"}, lambda n: "libxcb-cursor.so.0") == []
+    assert m.linux_display_problems({"QT_QPA_PLATFORM": "offscreen"}, none) == []

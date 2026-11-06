@@ -1,0 +1,90 @@
+"""Follow new scans during an experiment (mixin of core.Core)."""
+
+import os
+
+from .common import END
+from .readers import EMPTY, PendingScan, list_scan_files
+
+
+def _key(scan):
+    return scan.name, getattr(scan, "path", None)
+
+
+class FollowMixin:
+    """The GUI calls follow_tick every few seconds while Follow new scans is on.
+
+    Scan folder: only the file names are compared (one directory listing, no file
+    opened; works on NFS, where file-system notifications miss writes from other
+    hosts); new files are read, and files that had no data yet are read again when
+    they changed.  Single file: its time and size are compared and it is reloaded
+    when they change."""
+
+    def file_signature(self):
+        try:
+            st = os.stat(self.path)
+            return st.st_mtime_ns, st.st_size
+        except OSError:
+            return None
+
+    def update_folder(self):
+        """New files of the scan folder into the list, files without data read again
+        if they changed.  Returns True if anything changed."""
+        try:
+            names = list_scan_files(self.path)
+        except OSError as exc:
+            self.set_status(f"Follow: cannot read {self.path}: {exc}")
+            return False
+        listed = getattr(self, "_listed_names", set())
+        added = [n for n in names if n not in listed]
+        self._listed_names = set(names)
+        changed = False
+        for fn in added:
+            self.scans.append(PendingScan(os.path.join(self.path, fn)))
+            self.lst.insert(END, self.scans[-1].name)
+            self.resolve_scan(len(self.scans) - 1)  # a file that is no scan is removed
+            changed = True
+        for i in range(len(self.scans) - 1, -1, -1):
+            sc = self.scans[i]
+            if getattr(sc, "empty", False) and self.cached_scans(sc.path) != EMPTY:
+                changed |= self.resolve_scan(i, retry=True)  # written since: read again
+        return changed
+
+    def follow_tick(self):
+        """Show the newest new scan and, with 'fit + add', fit it with the current
+        model (estimated if there is none) and add it to the batch results."""
+        if not self.path:
+            return
+        before = {_key(s) for s in self.scans if not getattr(s, "pending", False)}
+        if self.folder_mode:
+            if not self.update_folder():
+                return
+        else:
+            sig = self.file_signature()
+            if sig is None or sig == getattr(self, "_follow_sig", None):
+                return
+            first = getattr(self, "_follow_sig", None) is None
+            self._follow_sig = sig
+            if first:  # just switched on: the current state is the reference
+                return
+            self.reload(quiet=True)
+        new = [i for i, s in enumerate(self.scans)
+               if not getattr(s, "pending", False) and _key(s) not in before]
+        if not new:
+            return
+        self.show_scan_index(new[-1])
+        msg = f"New scan {self.scan.name}"
+        if self.var_follow_fit.get() and self.x is not None:
+            if not self.model.peaks:
+                self.estimate(quiet=True)
+            res = self.do_fit(quiet=True) if self.model.peaks else None
+            if res is not None and res.success:
+                self.add_to_results()
+                msg += f": fitted (chi2_red = {res.redchi:.3g}) and added to the batch results"
+            else:
+                msg += ": fit failed, not added"
+        self.set_status(msg)
+
+    def follow_changed(self, on):
+        """Follow switched on or off: the current state is the reference."""
+        self._follow_sig = self.file_signature() if on and self.path and not self.folder_mode \
+            else None
