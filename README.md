@@ -8,14 +8,14 @@ with the version history.
 
 ## Installation
 
-pydiffit is on GitHub: <https://github.com/strempfer/pydiffit>. While the repository
+pydiffit is on GitHub: <https://github.com/APS-4ID-POLAR/pydiffit>. While the repository
 is private, installing needs read access to it and an SSH key (or a personal
 access token for https) set up on GitHub. Released versions are tagged, e.g. `v0.6.0`.
 Leave out `@v0.6.0` below to get the newest version on `main`.
 
 ### 1. Clone with git and use conda (recommended)
 
-    git clone git@github.com:strempfer/pydiffit.git
+    git clone git@github.com:APS-4ID-POLAR/pydiffit.git
     cd pydiffit
     git checkout v0.6.0                           # optional: a released version
     conda env create -f environment.yml           # macOS and Linux, once
@@ -33,10 +33,10 @@ the examples and tests.
 
 ### 2. pip install directly from GitHub
 
-    python -m pip install "git+ssh://git@github.com/strempfer/pydiffit.git@v0.6.0"
+    python -m pip install "git+ssh://git@github.com/APS-4ID-POLAR/pydiffit.git@v0.6.0"
     pydiffit [file or folder]
 
-Once the repository is public: `git+https://github.com/strempfer/pydiffit.git@v0.6.0`.
+Once the repository is public: `git+https://github.com/APS-4ID-POLAR/pydiffit.git@v0.6.0`.
 pip also installs PySide6 and the other dependencies. In a conda environment,
 install those with conda first (`conda env create -f environment.yml`, see 1.) and then
 run pip. Update with `python -m pip install --upgrade` and the same URL.
@@ -55,7 +55,7 @@ that single file and run:
 ### 4. Download a ZIP (no git)
 
 On the GitHub page use *Code > Download ZIP* for the newest version, or for a
-release <https://github.com/strempfer/pydiffit/archive/refs/tags/v0.6.0.zip>
+release <https://github.com/APS-4ID-POLAR/pydiffit/archive/refs/tags/v0.6.0.zip>
 (needs to be logged in to GitHub while the repository is private). Unpack it and
 continue as in 1. (without `git clone` and `git checkout`):
 
