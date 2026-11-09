@@ -1994,23 +1994,29 @@ class Core(SessionMixin, FollowMixin):
         nfix = 0: use the peaks actually found.  If their number equals the number
         of independent peaks of the starting model (peaks whose center is not tied
         to another peak), keep that model and refresh its start values; otherwise
-        make a fresh estimate with the found peaks.
+        make a fresh estimate with the found peaks.  Edge models (or type edge with
+        no model yet) count and estimate steps instead (estimate.edge_guesses).
         """
         m = self.mask()
         if m.sum() < 3:
             return
         self.params = copy.deepcopy(start)
         self.model.peaks = list(start_peaks)
-        if start_peaks and set(start_peaks) == {"edge"}:  # knife-edge series: the steps
-            lo, guesses = edge_guesses(self.x[m], self.y[m], len(start_peaks), err=self.e[m])
-            if len(guesses) == len(start_peaks):
-                vals = {"bg0": lo, "bg1": 0.0, "bg2": 0.0}
-                for k, (h, c, w) in enumerate(guesses, start=1):
-                    vals.update({f"p{k}_height": h, f"p{k}_center": c, f"p{k}_hwhm": w})
-                for name, v in vals.items():
-                    par = self.params[name]
-                    if par.vary and not par.expr:
-                        par.value = v
+        edges = set(start_peaks) == {"edge"} if start_peaks else self.cb_type.get() == "edge"
+        if edges:  # knife-edge series: count and estimate steps, not peaks
+            lo, guesses = edge_guesses(self.x[m], self.y[m], nfix, err=self.e[m])
+            if not guesses:
+                return
+            if len(guesses) != len(start_peaks):  # other number: fresh model of edges
+                self.model.peaks = ["edge"] * min(len(guesses), 10)
+                self.params = self.model.make_params()
+            vals = {"bg0": lo, "bg1": 0.0, "bg2": 0.0}
+            for k, (h, c, w) in enumerate(guesses[:10], start=1):
+                vals.update({f"p{k}_height": h, f"p{k}_center": c, f"p{k}_hwhm": w})
+            for name, v in vals.items():
+                par = self.params[name]
+                if par.vary and not par.expr:
+                    par.value = v
             return
         n_free = sum(1 for k in range(1, len(start_peaks) + 1)
                      if not start[f"p{k}_center"].expr)

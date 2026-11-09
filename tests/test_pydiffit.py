@@ -894,3 +894,67 @@ def test_linux_desktop_entry_and_display_checks(tmp_path):
     assert "libxcb-cursor" in m.linux_display_problems({"DISPLAY": ":0"}, none)[0]
     assert m.linux_display_problems({"DISPLAY": ":0"}, lambda n: "libxcb-cursor.so.0") == []
     assert m.linux_display_problems({"QT_QPA_PLATFORM": "offscreen"}, none) == []
+
+
+def _edge_scan_file(path, x0, x1, n):
+    """Bluesky-like scan file of a slit through the beam: falling edge at -0.3,
+    rising edge at 0.2 (only those inside x0..x1 are seen)."""
+    from scipy.special import erf
+
+    x = np.linspace(x0, x1, n)
+    s = 0.02 / 2.3548
+    y = 1000 - 950 * 0.5 * (1 + erf((x + 0.3) / (s * np.sqrt(2)))) \
+        + 950 * 0.5 * (1 + erf((x - 0.2) / (s * np.sqrt(2))))
+    with h5py.File(path, "w") as f:
+        f.attrs["default"] = "entry"
+        e = f.create_group("entry")
+        e.attrs["default"] = "data"
+        d = e.create_group("data")
+        d.attrs["signal"] = "det"
+        d["sy"] = x
+        d["det"] = np.random.default_rng(int(1000 * x0) % 7).poisson(y).astype(float)
+        md = e.create_group("instrument/bluesky/metadata")
+        md["hints"] = "detectors:\n- det\ndimensions:\n- !!python/tuple\n  - - sy\n  - primary\n"
+        md["plan_name"] = "scan"
+        md["num_points"] = n
+
+
+def test_batch_estimate_each_scan_counts_edges(monkeypatch, tmp_path):
+    """Batch 'estimate before each fit' with type edge counts steps per scan like
+    Estimate by hand: two edges in the wide scan, one in the narrow ones (with
+    no model and with a one-edge model to start from)."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    monkeypatch.setattr(QtBackend, "showinfo", lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    _edge_scan_file(tmp_path / "scan_000001_master.hdf", -0.6, 0.5, 111)
+    _edge_scan_file(tmp_path / "scan_000002_master.hdf", 0.05, 0.35, 61)
+    _edge_scan_file(tmp_path / "scan_000003_master.hdf", 0.05, 0.35, 61)
+    w = make_app()
+    try:
+        w.open_folder(str(tmp_path))
+        w.cb_type.set("edge")
+        w.var_nest.set(0)
+        monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
+            [w.BATCH_RUN[0], w.BATCH_START[2], "as found in each scan", "5, 5"]))
+        for prepare in ("none", "one edge"):
+            w.show_scan_index(0)
+            w.clear_model(data_too=False)
+            if prepare == "one edge":
+                w.var_nest.set(1)
+                w.estimate(quiet=True)
+                w.var_nest.set(0)
+            w.lst.selection_clear(0, core.END)
+            for i in range(3):
+                w.lst.selection_set(i)
+            w.batch_fit()
+            rows = w.results_window.raw_rows
+            assert [len(r["peaks"].split()) for r in rows] == [2, 1, 1], prepare
+            assert all(r["ok"] for r in rows)
+            w.results_window.close_window()
+            w.results_window = None
+    finally:
+        w.close()
