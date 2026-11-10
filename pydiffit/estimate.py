@@ -110,7 +110,47 @@ def edge_guesses(x, y, nedges=0, err=None):
         x25, x75 = _crossings(seg_x, f, 0.25, steep), _crossings(seg_x, f, 0.75, steep)
         w = abs(x75 - x25) / 1.1456 if x25 is not None and x75 is not None else dx
         out.append((h, c, max(w, 0.5 * abs(dx))))
+    # nedges larger than the edges found: split the largest edge into components
+    while 0 < len(out) < nedges:
+        k = max(range(len(out)), key=lambda i: abs(out[i][0]))
+        out[k:k + 1] = split_edge(x, y, *out[k], dx=dx)
     return lo, out
+
+
+def split_edge(x, y, h, c, w, dx=None):
+    """Split one edge (height h, center c, hwhm w) into a narrow and a broad
+    component by fitting two Gaussians to the derivative around the edge (the
+    derivative of an error-function edge is a Gaussian with the same hwhm).
+    Heights from the Gaussian areas.  If that fit fails or is degenerate: two
+    edges at c with half the height each, hwhm w/2 and 2w."""
+    from scipy.optimize import curve_fit
+    dx = abs(dx) if dx else w / 10
+    fallback = [(h / 2, c, max(w / 2, 0.5 * dx)), (h / 2, c, 2 * w)]
+    near = np.abs(x - c) < 8 * w
+    xs, ys = x[near], y[near]
+    if len(xs) < 8:
+        return fallback
+    xm, d = (xs[1:] + xs[:-1]) / 2, np.diff(ys) / np.diff(xs)
+    a = h / (w * np.sqrt(np.pi / np.log(2)))  # Gaussian peak height for area h
+
+    def two(x, a1, c1, w1, a2, c2, w2):
+        return _gauss(x, a1, c1, w1) + _gauss(x, a2, c2, w2)
+
+    lo, hi = (min(0, 4 * a), -1.5 * w, 0.2 * dx), (max(0, 4 * a), 1.5 * w, 10 * w)
+    try:
+        p, _ = curve_fit(lambda x, a1, s1, w1, a2, s2, w2: two(x, a1, c + s1, w1, a2, c + s2, w2),
+                         xm, d, p0=[1.2 * a, 0, w / 2, 0.4 * a, 0, 2 * w],
+                         bounds=(lo[:3] * 2, hi[:3] * 2), maxfev=5000)
+    except (RuntimeError, ValueError):
+        return fallback
+    area = [p[0] * p[2], p[3] * p[5]]
+    tot = sum(area)
+    if tot == 0 or min(abs(v / tot) for v in area) < 0.05 or \
+            max(p[2], p[5]) < 1.3 * min(p[2], p[5]):
+        return fallback  # one component carries everything, or both the same
+    comps = [(float(h * area[0] / tot), float(c + p[1]), float(p[2])),
+             (float(h * area[1] / tot), float(c + p[4]), float(p[5]))]
+    return sorted(comps, key=lambda q: q[2])  # narrow first
 
 
 def power_guess(x, y, below=True, center=None, err=None):

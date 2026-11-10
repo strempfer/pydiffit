@@ -958,3 +958,25 @@ def test_batch_estimate_each_scan_counts_edges(monkeypatch, tmp_path):
             w.results_window = None
     finally:
         w.close()
+
+
+def test_edge_guesses_split_one_step_into_narrow_and_broad():
+    """One step made of a narrow and a broad component (a beam with tails): with
+    nedges=2 the single edge is split via the derivative into both components;
+    a single clean edge gives the fallback (same center, w/2 and 2w)."""
+    from scipy.special import erf
+    from pydiffit.estimate import edge_guesses
+
+    def edge(x, h, c, w):
+        return 0.5 * h * (1 + erf(np.sqrt(np.log(2)) * (x - c) / w))
+
+    x = np.linspace(-0.1, 0.1, 81)
+    y = 0.1 + edge(x, 0.6, 0.004, 0.005) + edge(x, 0.8, -0.003, 0.015)
+    lo, g = edge_guesses(x, y, 2)
+    assert len(g) == 2
+    (h1, c1, w1), (h2, c2, w2) = g
+    assert h1 == pytest.approx(0.6, rel=0.1) and h2 == pytest.approx(0.8, rel=0.1)
+    assert c1 == pytest.approx(0.004, abs=0.002) and c2 == pytest.approx(-0.003, abs=0.002)
+    assert w1 == pytest.approx(0.005, rel=0.2) and w2 == pytest.approx(0.015, rel=0.2)
+    lo, g = edge_guesses(x, edge(x, 1.0, 0.0, 0.01), 2)
+    assert [round(q[0], 6) for q in g] == [0.5, 0.5] and g[0][1] == g[1][1] == 0.0

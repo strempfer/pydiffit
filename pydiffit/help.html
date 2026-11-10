@@ -211,7 +211,7 @@ report; it can be fixed, bounded and plotted in the batch window like the others
 edge. <i>Estimate</i> finds every step in the scan, for example the two edges of a slit, wire or gap
 (<i>N</i> = 0), or the <i>N</i> largest. For each edge the height and its sign come from the size of the step,
 the center from the half-height crossing and the width from the 25 %–75 % rise. The background starts flat
-at the level left of the first edge. <i>Add (click plot)</i> puts one edge at the click. Batch runs with an
+at the level left of the first edge. If <i>N</i> is larger than the number of steps found, the largest step is split into a narrow and a broad component (two Gaussians fitted to the derivative, heights from their areas), e.g. a beam with tails; for a single clean step both start at the same center with widths w/2 and 2w. <i>Add (click plot)</i> puts one edge at the click. Batch runs with an
 edge model estimate each scan the same way.
 After the fit, <i>center</i> is the beam position and the <i>full width</i> in the report (2w) is the beam
 FWHM, assuming a Gaussian beam profile (σ = FWHM / 2.355).</p>
