@@ -71,7 +71,11 @@ class FollowMixin:
                if not getattr(s, "pending", False) and _key(s) not in before]
         if not new:
             return
-        self.show_scan_index(new[-1])
+        self._no_auto = bool(self.var_follow_fit.get())  # fitted below instead
+        try:
+            self.show_scan_index(new[-1])
+        finally:
+            self._no_auto = False
         msg = f"New scan {self.scan.name}"
         if self.var_follow_fit.get() and self.x is not None:
             if not self.model.peaks:

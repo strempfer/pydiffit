@@ -534,10 +534,24 @@ class Core(SessionMixin, FollowMixin):
             if k == "x" and keep and (new_motor or np.ptp(scan.columns[keep]) == 0):
                 keep = None  # different scanned motor, or the kept column does not move
             c.set(keep or defaults[k])
-        if scan is not self.scan:
+        new_scan = scan is not self.scan
+        if new_scan:
             self.removed = set()
         self.scan = scan
         self.load_xy(keep_range=not reset_columns)
+        if new_scan and len(sel) == 1 and not getattr(self, "_no_auto", False):
+            self.auto_estimate_fit()
+
+    def auto_estimate_fit(self):
+        """'auto estimate' / 'auto fit' on a newly shown scan."""
+        if self.x is None or not (self.var_auto_est.get() or self.var_auto_fit.get()):
+            return
+        if self.var_auto_est.get() or not self.model.peaks:
+            self.estimate(quiet=True)
+        if self.var_auto_fit.get() and self.model.peaks:
+            res = self.do_fit(quiet=True)
+            self.set_status(f"{self.scan.name}: " + (f"fitted (chi2_red = {res.redchi:.3g})"
+                            if res is not None and res.success else "auto fit failed"))
 
     def column_chosen(self, key):
         """Column picked by hand in a dropdown: keep it for the following scans."""

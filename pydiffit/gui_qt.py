@@ -717,6 +717,12 @@ class App(Core, W.QMainWindow):
         keep = W.QCheckBox("keep current peaks")
         self.var_keep = CheckVar(keep)
         P.addWidget(hbox(button("Estimate", self.estimate, is_bold=True), "N", ns, keep))
+        aest = W.QCheckBox("auto estimate")
+        aest.setToolTip("estimate the peaks whenever a new scan is shown")
+        afit = W.QCheckBox("auto fit")
+        afit.setToolTip("fit whenever a new scan is shown (estimates first if there is no model)")
+        self.var_auto_est, self.var_auto_fit = CheckVar(aest), CheckVar(afit)
+        P.addWidget(hbox("On a new scan:", aest, afit))
         R.addWidget(g)
 
         g = W.QGroupBox("Fit range")

@@ -10,6 +10,7 @@ from .common import END, NONE, filedialog, messagebox
 class SessionMixin:
     # ---------------------------------------------------------------- sessions
     SESSION_FIELDS = ("var_norm", "var_wa", "var_wb", "var_nest", "var_keep", "var_link",
+                      "var_auto_est", "var_auto_fit",
                       "cb_type", "cb_method", "var_maxfev", "var_su_left", "var_su_right",
                       "var_step", "var_logy", "var_logx", "var_deriv", "var_peaks", "var_resid")
 
