@@ -490,7 +490,8 @@ class Core(SessionMixin, FollowMixin):
         if found:
             self.lst.see(found[0])
             self.lst.activate(found[0])
-        msg = f"Selected {len(found)} scans ({a} to {b}, step {step})"
+            self.select_scan()  # programmatic selection sends no signal: show them
+        msg =f"Selected {len(found)} scans ({a} to {b}, step {step})"
         if missing:
             msg += f"; not in file: {', '.join(map(str, missing[:10]))}" + \
                    (" ..." if len(missing) > 10 else "")
