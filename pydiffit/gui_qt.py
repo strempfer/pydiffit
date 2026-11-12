@@ -935,14 +935,20 @@ class App(Core, W.QMainWindow):
             return
         txt = item.text().strip()
         try:
+            if col in (4, 5):
+                new = float(txt) if txt else (-np.inf if col == 4 else np.inf)
+                lo, hi = (new, p.max) if col == 4 else (p.min, new)
+                if lo == hi:
+                    # lmfit cannot rebuild a parameter with min == max (undo copy fails)
+                    raise ValueError("min and max must differ.")
             self.push_undo()
             if col == 1:
                 p.value = float(txt)
                 self.params.update_constraints()
             elif col == 4:
-                p.min = float(txt) if txt else -np.inf
+                p.min = new
             elif col == 5:
-                p.max = float(txt) if txt else np.inf
+                p.max = new
         except Exception as exc:
             W.QMessageBox.critical(self, "Invalid entry", str(exc))
         QtCore.QTimer.singleShot(0, self.refresh_tree)
