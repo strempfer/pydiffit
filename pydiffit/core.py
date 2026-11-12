@@ -30,6 +30,7 @@ import re
 import time
 
 import lmfit
+import matplotlib
 import numpy as np
 
 from . import __version__
@@ -612,12 +613,35 @@ class Core(SessionMixin, FollowMixin):
             self.set_status("no valid points")
             return
         self.update_ops_label()
+        self._overlay = self.selection_overlay()
         xmin, xmax = self.get_range()
         inside = xmin is not None and np.sum((self.x >= xmin) & (self.x <= xmax)) >= 5
         if not keep_range or not inside or not self.range_user:
             self.full_range(draw=False)
         self.result = None
         self.redraw(autoscale=True)
+
+    def selection_overlay(self):
+        """(name, x, y) of the other selected scans, with the same columns and data
+        operations as the shown scan, drawn behind it to check them before a batch run."""
+        sel = self.lst.curselection()
+        if len(sel) < 2:
+            return []
+        for i in sorted(sel, reverse=True):  # may insert/remove list entries
+            if i < len(self.scans):
+                self.resolve_scan(i)
+        out = []
+        for i in self.lst.curselection():
+            sc = self.scans[i] if i < len(self.scans) else None
+            if sc is None or sc is self.scan or getattr(sc, "pending", False):
+                continue
+            try:
+                x, y, _, _ = self.scan_data(sc)
+            except Exception:
+                continue
+            if len(x):
+                out.append((sc.name, np.asarray(x, float), np.asarray(y, float)))
+        return out
 
     def update_ops_label(self):
         o = self.ops
@@ -1494,6 +1518,18 @@ class Core(SessionMixin, FollowMixin):
             return
         m = self.mask()
         deriv = self.derivative_view()
+        overlay = getattr(self, "_overlay", [])
+        cmap = matplotlib.colormaps["viridis"]
+        for k, (_, xo, yo) in enumerate(overlay):
+            if deriv:
+                o = np.argsort(xo, kind="stable")
+                xo, yo = xo[o], yo[o]
+                ok = np.diff(xo) != 0
+                yo = np.diff(yo)[ok] / np.diff(xo)[ok]
+                xo = (xo[:-1] + xo[1:])[ok] / 2
+            ax.plot(xo, yo, "-", lw=0.8, alpha=0.6, zorder=1,
+                    color=cmap(k / max(1, len(overlay) - 1)),
+                    label=f"{len(overlay)} other selected" if k == 0 else None)
         if deriv:  # knife edges: dy/dx shows the beam profile
             xd, yd, ed = self.derivative_data(m)
             ax.errorbar(xd, yd, ed, fmt="o", ms=3, color="tab:blue", ecolor="tab:blue",
@@ -1547,7 +1583,9 @@ class Core(SessionMixin, FollowMixin):
             a.relim()
             a.autoscale_view()
         if autoscale and len(self.x):
-            lo, hi = float(np.min(self.x)), float(np.max(self.x))
+            allx = [self.x] + [o[1] for o in overlay]
+            lo = float(min(np.nanmin(a) for a in allx))
+            hi = float(max(np.nanmax(a) for a in allx))
             pad = 0.025 * (hi - lo) if hi > lo else (abs(hi) * 0.05 or 1.0)
             if self.var_logx.get() and lo > 0:
                 ax.set_xlim(lo / 1.05, hi * 1.05)
@@ -1601,6 +1639,8 @@ class Core(SessionMixin, FollowMixin):
         if not vis.any():
             vis = np.ones_like(self.x, bool)
         vals = [self.y[vis] - self.e[vis], self.y[vis] + self.e[vis]]
+        for _, xo, yo in getattr(self, "_overlay", []):
+            vals.append(yo[(xo >= min(lo_x, hi_x)) & (xo <= max(lo_x, hi_x))])
         if self.result is not None and self.show_model:
             xs = self.x[vis]
             try:
