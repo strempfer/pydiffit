@@ -1253,6 +1253,15 @@ class Core(SessionMixin, FollowMixin):
         win = self.results_window
         return win if win is not None and win.is_open() else None
 
+    def show_results_window(self):
+        """Fit > Batch results window: the one results window, empty if there are no
+        results yet, e.g. to place it on the screen before the first batch run."""
+        win = self.fit_results_window()
+        if win is None:
+            win = self.results_window = BatchWindow(self, [], [], raw_rows=[])
+        win.raise_window()
+        return win
+
     def merge_rows(self, new_rows, sort=None, select=None):
         """Put fit results into the one batch results window: a row of a scan that is
         there already is replaced, other rows are added; their place follows the

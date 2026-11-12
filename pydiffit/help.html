@@ -83,14 +83,10 @@ by Thomas Brückel and Mary Vrtis, extended for SPEC and Bluesky HDF5 data by J�
 Argonne National Laboratory. Version 0.6.0.</p>
 
 <h2 id="overview">Overview</h2>
-<p>pydiffit fits up to ten peaks at a time on a polynomial background, using the peak shapes
-and conventions of DIFFIT. It reads SPEC files, folders of Bluesky HDF5 scans from APS POLAR,
+<p>pydiffit fits up to ten peaks at a time on a polynomial background. It reads SPEC files, folders of Bluesky HDF5 scans from APS POLAR,
 folders of SPECTRA FIO files, NeXus files and plain ASCII columns. It can fit one scan, or a whole series in a batch, and plot the
 fitted parameters against scan number, temperature or any recorded metadata.</p>
-<p>DIFFIT was driven by two-letter commands at a <code>FIT&gt;</code> prompt. pydiffit offers the same
-operations in a window: you pick data on the left, see the plot in the middle, and build and
-fit the model on the right. The table in <a href="#commands">diffit commands in pydiffit</a>
-shows where each old command lives now.</p>
+<p>You pick data on the left, see the plot in the middle, and build and fit the model on the right.</p>
 <p>Start the program from a terminal:</p>
 <pre>~/Programs/diffit/pydiffit/pydiffit.sh [file or folder]</pre>
 
@@ -144,8 +140,7 @@ moves is shown and used as X, even though SPEC always writes H first.</p>
   <li><b>NeXus or HDF5 files with several entries:</b> each top-level group is one scan. The NeXus attributes <code>@default</code>, <code>@signal</code> and <code>@axes</code> pick X and Y.</li>
   <li><b>ASCII columns:</b> whitespace, comma or semicolon separated, <code>#</code> comments, an optional header line with column names. A third column is offered as the error column.</li>
 </ul>
-<p><i>File &gt; HDF5 tree</i> shows the structure of the current HDF5 file. <i>Prev</i> and <i>Next</i> step through the list,
-like diffit's <code>GD -</code> and <code>GD +</code>, by the number of scans set in <i>step</i> (default 1).</p>
+<p><i>File &gt; HDF5 tree</i> shows the structure of the current HDF5 file. <i>Prev</i> and <i>Next</i> step through the list, by the number of scans set in <i>step</i> (default 1).</p>
 <div class="note">Opening a new file or folder clears the model, the fit range and the exclusions, because a
 model from other data is usually far off scale. <kbd>Cmd</kbd>+<kbd>Z</kbd> brings the old model back. Moving
 between scans of the same file keeps the model.</div>
@@ -156,19 +151,18 @@ between scans of the same file keeps the model.</div>
   <li><b>Your choice wins.</b> A column picked by hand in a dropdown is kept for the following scans, as long as they have it. X still follows the scan when the scanned motor changes, or when the chosen column does not move in the new scan. Opening a new file or folder goes back to the defaults.</li>
   <li><b>Monitor normalization.</b> Y is divided by the monitor and multiplied by <i>Mon. norm</i>. Points with a zero monitor are dropped.</li>
   <li><b>Errors.</b> Without an error column, errors are the square root of the counts, propagated through the normalization.</li>
-  <li><b>Weights.</b> <i>Weight A</i> and <i>Weight B</i> give diffit's weighting scheme w = A/(σ² + B). DIFFIT used A = 1, B = 10. pydiffit starts with B = 0, so that the reduced chi-squared keeps its statistical meaning.</li>
+  <li><b>Weights.</b> <i>Weight A</i> and <i>Weight B</i> give the weighting w = A/(σ² + B). B starts at 0, so that the reduced chi-squared keeps its statistical meaning.</li>
 </ul>
 
 <h2 id="dataops">Data manipulation</h2>
-<p><i>Data &gt; Transform / combine data</i> replaces the data dialogue of diffit's <code>GD</code> command.
-The operations are applied every time a scan is loaded, also in batch fits, in this order:</p>
+<p><i>Data &gt; Transform / combine data</i> changes the data. The operations are applied every time a scan is loaded, also in batch fits, in this order:</p>
 <table>
-  <tr><th>Operation</th><th>diffit</th><th>What it does</th></tr>
-  <tr><td>Combine with scan</td><td><code>AS</code>, <code>AP</code></td><td>Add, average, subtract or append another scan. If its points differ, it is interpolated onto the current scan.</td></tr>
-  <tr><td>New x =</td><td><code>XA</code>, <code>TA</code></td><td>Any numpy expression of x and y, for example <code>(x-0.1)*2</code> or <code>4*pi*sin(radians(x/2))/1.54</code>.</td></tr>
-  <tr><td>New y =</td><td><code>MU</code>, <code>TA</code></td><td>Expression for y, for example <code>y*10</code> or <code>y/x</code>. Errors are propagated.</td></tr>
-  <tr><td>Average to N points</td><td><code>AV</code></td><td>Averages neighbouring points down to N points.</td></tr>
-  <tr><td>Corrections to data</td><td><code>BO D</code></td><td>Applies the Bose and form factor corrections to the data instead of the fit.</td></tr>
+  <tr><th>Operation</th><th>What it does</th></tr>
+  <tr><td>Combine with scan</td><td>Add, average, subtract or append another scan. If its points differ, it is interpolated onto the current scan.</td></tr>
+  <tr><td>New x =</td><td>Any numpy expression of x and y, for example <code>(x-0.1)*2</code> or <code>4*pi*sin(radians(x/2))/1.54</code>.</td></tr>
+  <tr><td>New y =</td><td>Expression for y, for example <code>y*10</code> or <code>y/x</code>. Errors are propagated.</td></tr>
+  <tr><td>Average to N points</td><td>Averages neighbouring points down to N points.</td></tr>
+  <tr><td>Corrections to data</td><td>Applies the Bose and form factor corrections to the data instead of the fit.</td></tr>
 </table>
 <p>A red note under the column selectors shows when the data are modified.</p>
 
@@ -176,9 +170,9 @@ The operations are applied every time a scan is loaded, also in batch fits, in t
 <ul>
   <li><b>Range.</b> Type <i>min</i> and <i>max</i>, or press <i>Drag</i> and drag across the plot. <i>Full</i> goes back to the whole scan.</li>
   <li><b>Range and new scans.</b> Without a range of your own, the range follows each scan's full extent. A range you typed, dragged or loaded is kept for the following scans.</li>
-  <li><b>Exclude.</b> Drag across the plot to exclude a region inside the range, as with <code>XR x1,x2,xe1,xe2</code>.</li>
+  <li><b>Exclude.</b> Drag across the plot to exclude a region inside the range.</li>
   <li><b>Remove pts.</b> Click single points to remove or restore them. Press <kbd>Esc</kbd> or click outside the plot to stop.</li>
-  <li><b>Clear excl.</b> restores all points, like <code>XR RES</code>.</li>
+  <li><b>Clear excl.</b> restores all points.</li>
 </ul>
 <p>Points not used in the fit are drawn as grey crosses, excluded regions as grey bands.</p>
 
@@ -186,24 +180,24 @@ The operations are applied every time a scan is loaded, also in batch fits, in t
 <p>The model is a background polynomial plus up to ten peaks. Every peak has three parameters, called
 height <i>h</i>, center <i>c</i> and width <i>w</i>, the half width at half maximum. The background is</p>
 <pre>bg0 + bg1·(x − xl) + bg2·(x − xl)²</pre>
-<p>where xl is the left edge of the fit range, as in DIFFIT. Choose constant, linear or quadratic.</p>
+<p>where xl is the left edge of the fit range. Choose constant, linear or quadratic.</p>
 <table>
-  <tr><th>Type</th><th>diffit</th><th>Shape</th><th>Integral</th></tr>
-  <tr><td><code>gauss</code></td><td><code>GA</code>, <code>GI</code></td><td>h·exp(−ln2·(x−c)²/w²)</td><td>h·w·√(π/ln2)</td></tr>
-  <tr><td><code>lorentz</code></td><td><code>LO</code></td><td>h·w²/((x−c)² + w²)</td><td>π·h·w</td></tr>
-  <tr><td><code>lorsq</code></td><td><code>SL</code></td><td>h·w⁴/((x−c)² + w²)²</td><td>π·h·w/2</td></tr>
-  <tr><td><code>lorc</code></td><td><code>LC</code></td><td>Lorentzian convolved with the Gaussian resolution</td><td>π·h·w</td></tr>
-  <tr><td><code>harm</code></td><td><code>HO</code></td><td>damped harmonic oscillator h·(w·c)²/((x²−c²)² + (w·x)²); c is the frequency, w the damping</td><td>none</td></tr>
-  <tr><td><code>harmc</code></td><td><code>HO</code></td><td>harmonic oscillator convolved with the resolution</td><td>none</td></tr>
-  <tr><td><code>power</code></td><td><code>PO</code></td><td>h·(x−c)^w above c, zero below; w is the exponent</td><td>none</td></tr>
-  <tr><td><code>powerbelow</code></td><td>new</td><td>h·(c−x)^w below c, zero above, e.g. an order-parameter intensity vanishing at c = T<sub>c</sub> with w = 2β. <i>Estimate</i> (and <i>Add</i> at the clicked c) finds start values from the straight line in log y against log(c − x); a constant background is usually the better choice</td><td>none</td></tr>
-  <tr><td><code>ba</code></td><td><code>BA</code></td><td>Blech-Averbach h·sin(Qr)/(Qr) + w·[sin(Qr)/(Qr)³ − cos(Qr)/(Qr)²], with x = Q and c = r</td><td>none</td></tr>
-  <tr><td><code>uf</code></td><td><code>UF</code></td><td>your own expression, see <a href="#corr">user function</a></td><td>none</td></tr>
-  <tr><td><code>pvoigt</code></td><td>new</td><td>pseudo-Voigt, half Gaussian, half Lorentzian</td><td>mean of both</td></tr>
-  <tr><td><code>pvoigtf</code></td><td>new</td><td>pseudo-Voigt η·Lorentzian + (1 − η)·Gaussian with free η = <code>shape</code> (0 … 1)</td><td>mean weighted by η</td></tr>
-  <tr><td><code>pearson7</code></td><td>new</td><td>Pearson VII h/[1 + ((x−c)/w)²·(2^(1/m) − 1)]^m with m = <code>shape</code>; m = 1 Lorentzian, large m Gaussian</td><td>closed form</td></tr>
-  <tr><td><code>splitgauss</code></td><td>new</td><td>asymmetric Gaussian, half width w·(1 − a) left and w·(1 + a) right of c, a = <code>shape</code> (−0.9 … 0.9); w is the mean half width</td><td>as Gaussian</td></tr>
-  <tr><td><code>edge</code></td><td>new</td><td>knife-edge scan: error-function step h/2·[1 + erf(√ln2·(x−c)/w)], the integral of a Gaussian beam of half width w; h &lt; 0 for a falling edge</td><td>|h|, the step</td></tr>
+  <tr><th>Type</th><th>Shape</th><th>Integral</th></tr>
+  <tr><td><code>gauss</code></td><td>h·exp(−ln2·(x−c)²/w²)</td><td>h·w·√(π/ln2)</td></tr>
+  <tr><td><code>lorentz</code></td><td>h·w²/((x−c)² + w²)</td><td>π·h·w</td></tr>
+  <tr><td><code>lorsq</code></td><td>h·w⁴/((x−c)² + w²)²</td><td>π·h·w/2</td></tr>
+  <tr><td><code>lorc</code></td><td>Lorentzian convolved with the Gaussian resolution</td><td>π·h·w</td></tr>
+  <tr><td><code>harm</code></td><td>damped harmonic oscillator h·(w·c)²/((x²−c²)² + (w·x)²); c is the frequency, w the damping</td><td>none</td></tr>
+  <tr><td><code>harmc</code></td><td>harmonic oscillator convolved with the resolution</td><td>none</td></tr>
+  <tr><td><code>power</code></td><td>h·(x−c)^w above c, zero below; w is the exponent</td><td>none</td></tr>
+  <tr><td><code>powerbelow</code></td><td>h·(c−x)^w below c, zero above, e.g. an order-parameter intensity vanishing at c = T<sub>c</sub> with w = 2β. <i>Estimate</i> (and <i>Add</i> at the clicked c) finds start values from the straight line in log y against log(c − x); a constant background is usually the better choice</td><td>none</td></tr>
+  <tr><td><code>ba</code></td><td>Blech-Averbach h·sin(Qr)/(Qr) + w·[sin(Qr)/(Qr)³ − cos(Qr)/(Qr)²], with x = Q and c = r</td><td>none</td></tr>
+  <tr><td><code>uf</code></td><td>your own expression, see <a href="#corr">user function</a></td><td>none</td></tr>
+  <tr><td><code>pvoigt</code></td><td>pseudo-Voigt, half Gaussian, half Lorentzian</td><td>mean of both</td></tr>
+  <tr><td><code>pvoigtf</code></td><td>pseudo-Voigt η·Lorentzian + (1 − η)·Gaussian with free η = <code>shape</code> (0 … 1)</td><td>mean weighted by η</td></tr>
+  <tr><td><code>pearson7</code></td><td>Pearson VII h/[1 + ((x−c)/w)²·(2^(1/m) − 1)]^m with m = <code>shape</code>; m = 1 Lorentzian, large m Gaussian</td><td>closed form</td></tr>
+  <tr><td><code>splitgauss</code></td><td>asymmetric Gaussian, half width w·(1 − a) left and w·(1 + a) right of c, a = <code>shape</code> (−0.9 … 0.9); w is the mean half width</td><td>as Gaussian</td></tr>
+  <tr><td><code>edge</code></td><td>knife-edge scan: error-function step h/2·[1 + erf(√ln2·(x−c)/w)], the integral of a Gaussian beam of half width w; h &lt; 0 for a falling edge</td><td>|h|, the step</td></tr>
 </table>
 <p>The last three types have a fourth parameter <code>p<i>k</i>_shape</code> in the parameter table and the
 report; it can be fixed, bounded and plotted in the batch window like the others.</p>
@@ -224,7 +218,7 @@ for every type that has an integral.</p>
   <li><b>Add (click plot).</b> Adds a peak of the selected type where you click.</li>
   <li><b>Change a type.</b> Double-click the type in the peak list, or select the peak, choose a type and press <i>Set type</i>. Values are kept, so you can fit straight away.</li>
   <li><b>Add component.</b> Adds a second peak at the position of the selected one, five times broader and ten times lower. With <i>component shares center</i> ticked, its center is tied to the first peak.</li>
-  <li><b>Remove</b>, <b>Up</b>, <b>Down</b> delete or reorder peaks. <i>Model &gt; Reorder peaks</i> takes a full new order, like <code>OR</code>. Constraints are renumbered along.</li>
+  <li><b>Remove</b>, <b>Up</b>, <b>Down</b> delete or reorder peaks. <i>Model &gt; Reorder peaks</i> takes a full new order. Constraints are renumbered along.</li>
   <li><b>Clear model</b> removes all peaks and values but keeps range and exclusions.</li>
 </ul>
 <div class="card"><b>Narrow and broad component on one peak.</b>
@@ -236,24 +230,25 @@ for every type that has an integral.</p>
 If the resolution is known, enter it as <i>Resolution HWHM</i> and use <code>lorc</code> for the broad part to get its intrinsic width.</div>
 
 <h2 id="estimate">Estimate</h2>
-<p><i>Estimate</i> finds starting values in the fit range, like <code>ES</code>.</p>
+<p><i>Estimate</i> finds starting values in the fit range.</p>
 <ul>
   <li><b>N = 0.</b> The program decides. A peak counts when it stands more than five error bars above the noise and is at least 1 % of the tallest peak. Weak peaks next to strong ones are found, noise is not.</li>
   <li><b>N &gt; 0.</b> Returns the N most prominent peaks above three error bars. If fewer are found, the rest are placed at the largest maxima left after subtracting the peaks found.</li>
-  <li><b>Keep current peaks.</b> Keeps the existing peaks and values and only adds or drops peaks to reach N, like <code>ES -N</code>. New peaks are found in the residual.</li>
+  <li><b>Keep current peaks.</b> Keeps the existing peaks and values and only adds or drops peaks to reach N. New peaks are found in the residual.</li>
   <li><b>Types.</b> Existing peaks keep their types. New peaks get the type selected in the Peaks box.</li>
 </ul>
 <p>A broad component directly under a narrow peak has no maximum of its own and is not found. Use <i>Add component</i>.</p>
+<p><b>Auto estimate</b> estimates the peaks whenever a new scan is shown. <b>Auto fit</b> fits whenever a new scan is shown, and estimates first if there is no model yet. Both act only when a single scan is selected, so scrolling through a series with <i>Prev</i>/<i>Next</i> shows each scan fitted.</p>
 
 <h2 id="params">Parameters, fixing, constraints</h2>
 <table>
   <tr><th>Action</th><th>How</th></tr>
-  <tr><td>Change a value or bound</td><td>Double-click the value, min or max cell, like <code>CP</code>.</td></tr>
+  <tr><td>Change a value or bound</td><td>Double-click the value, min or max cell. The minimum must be smaller than the maximum; to hold a parameter at one value, fix it instead.</td></tr>
   <tr><td>Fix or free</td><td>Tick the vary checkbox: ticked is free, unticked fixed, = constrained.</td></tr>
-  <tr><td>Constrain</td><td>Double-click the expr cell, or right-click &gt; <i>Constrain with expression</i>, for example <code>p1_center</code>, <code>2*p1_hwhm</code> or <code>p1_height*0.5 + 3</code>. This replaces <code>LC</code>, and allows any expression, not only linear ones.</td></tr>
+  <tr><td>Constrain</td><td>Double-click the expr cell, or right-click &gt; <i>Constrain with expression</i>, for example <code>p1_center</code>, <code>2*p1_hwhm</code> or <code>p1_height*0.5 + 3</code>.</td></tr>
   <tr><td>Set equal</td><td>Right-click &gt; <i>Set equal to</i> a parameter of the same kind, optionally times a factor.</td></tr>
   <tr><td>Groups</td><td>Right-click: fix or free all heights, centers, widths, the background, or everything.</td></tr>
-  <tr><td>Cancel all constraints</td><td><i>Model &gt; Cancel all constraints</i>, like <code>LC CAN</code>.</td></tr>
+  <tr><td>Cancel all constraints</td><td><i>Model &gt; Cancel all constraints</i>.</td></tr>
   <tr><td>Undo</td><td><kbd>Cmd</kbd>+<kbd>Z</kbd> or <i>Undo</i> reverses the last 30 changes, including fits.</td></tr>
   <tr><td>Add to results</td><td>Puts the fit of the current scan into the batch results, as a batch run does. If the scan is there already, its row is replaced. Otherwise the scan is inserted according to the sort order of the results window, by scan number unless chosen otherwise, or at the end after the scans were arranged by hand. Without a results window a new one is opened.</td></tr>
 </table>
@@ -261,41 +256,39 @@ If the resolution is known, enter it as <i>Resolution HWHM</i> and use <code>lor
 
 <h2 id="fit">Fitting and results</h2>
 <ul>
-  <li><b>FIT</b> runs a Levenberg-Marquardt least-squares fit, like <code>LS</code>. <i>max evals</i> limits the number of model evaluations.</li>
-  <li><b>Max. likelihood (Poisson)</b> fits raw counts with Poisson statistics, like <code>LS ...,1</code>. As in DIFFIT it needs unmodified counts, so it is refused after combining, transforming or averaging data.</li>
-  <li><b>Report</b> (<code>LR SS</code>). Reduced chi-squared, the weighted R-factor and the number of points and free parameters, then one line per peak with type, center, height, half and full width and integrated intensity, each with its error. Fixed values are marked <code>*</code>, constrained ones <code>=</code>. Background, range, correlations above 0.7 and the constraints follow. The panel scrolls.</li>
+  <li><b>FIT</b> runs a Levenberg-Marquardt least-squares fit. <i>max evals</i> limits the number of model evaluations.</li>
+  <li><b>Max. likelihood (Poisson)</b> fits raw counts with Poisson statistics. It needs unmodified counts, so it is refused after combining, transforming or averaging data.</li>
+  <li><b>Report</b>. Reduced chi-squared, the weighted R-factor and the number of points and free parameters, then one line per peak with type, center, height, half and full width and integrated intensity, each with its error. Fixed values are marked <code>*</code>, constrained ones <code>=</code>. Background, range, correlations above 0.7 and the constraints follow. The panel scrolls.</li>
   <li><b>Warnings.</b> Lines starting with <code>!</code> below chi-squared point out fits not to be trusted: no convergence, errors that could not be estimated, parameters at a limit, widths below half the point spacing (not determined by the data), errors larger than the value, and parameters correlated by more than 0.99. The status bar counts them after each fit.</li>
-  <li><b>Long listing</b> (<code>LR SL</code>). <i>Fit &gt; Long listing with data</i> opens the full report with the data table: x, y, error, fit, background, residual and every peak. It can be copied or saved.</li>
+  <li><b>Long listing</b>. <i>Fit &gt; Long listing with data</i> opens the full report with the data table: x, y, error, fit, background, residual and every peak. It can be copied or saved.</li>
   <li><b>Residuals</b> (y − fit)/error are shown below the plot.</li>
-  <li><b>Summation.</b> The <i>SU</i> row below the fit buttons integrates the data over the fit range above a straight background through the mean of the outer points, like <code>SU</code>. Enter the numbers of background points on the left and right and press <i>SUM</i>, or Return in one of the fields. <i>Fit &gt; Summation</i> does the same through a dialog. The same numbers are the default for summation batch runs. The short listing (<code>SU SS</code>) adds the result to the report; the long listing, <i>Calc output</i> (<code>SU SL</code>), also shows each point with its background and whether it counted as background or peak.</li>
+  <li><b>Summation.</b> The <i>SU</i> row below the fit buttons integrates the data over the fit range above a straight background through the mean of the outer points. Enter the numbers of background points on the left and right and press <i>SUM</i>, or Return in one of the fields. <i>Fit &gt; Summation</i> does the same through a dialog. The same numbers are the default for summation batch runs. The short listing adds the result to the report; the long listing, <i>Calc output</i>, also shows each point with its background and whether it counted as background or peak.</li>
 </ul>
 
 <h2 id="corr">Resolution and corrections</h2>
 <h3>Resolution HWHM</h3>
-<p>Used only by <code>lorc</code> and <code>harmc</code>, like <code>HW</code>. It is the half width at half maximum of a
+<p>Used only by <code>lorc</code> and <code>harmc</code>. It is the half width at half maximum of a
 unit-area Gaussian resolution function, in x units. The convolution is computed over ±3 resolution
-widths in steps of a tenth, as in DIFFIT. With 0 these types behave like <code>lorentz</code> and <code>harm</code>.</p>
+widths in steps of a tenth. With 0 these types behave like <code>lorentz</code> and <code>harm</code>.</p>
 <h3>User function</h3>
 <p><i>Model &gt; User function</i> defines peak type <code>uf</code> as any numpy expression of x, h, c, w and the
-ten constants u1 to u10, for example <code>h*exp(-(x-c)/w)</code>, the DIFFIT default. Besides the
-usual numpy functions, <code>erf</code> and <code>erfc</code> are available. This replaces the
-Fortran <code>USER_FUNCTION</code> that had to be compiled into DIFFIT.</p>
+ten constants u1 to u10, for example <code>h*exp(-(x-c)/w)</code>. Besides the
+usual numpy functions, <code>erf</code> and <code>erfc</code> are available.</p>
 <h3>Bose and form factor</h3>
 <p><i>Model &gt; Bose / form factor corrections</i> multiplies the peaks, not the background:</p>
 <ul>
-  <li><b>Bose factor</b> arg/(1 − exp(−arg)) with arg = E/kT, for x in THz or meV, like <code>BO A</code>.</li>
-  <li><b>Magnetic form factor</b> squared, with ⟨j0⟩ = A·e^(−a s²) + B·e^(−b s²) + C·e^(−c s²) + D and s = sin θ/λ. Give the seven coefficients from the International Tables and say whether x is Q, s or 2θ. Like <code>FF A</code>.</li>
+  <li><b>Bose factor</b> arg/(1 − exp(−arg)) with arg = E/kT, for x in THz or meV.</li>
+  <li><b>Magnetic form factor</b> squared, with ⟨j0⟩ = A·e^(−a s²) + B·e^(−b s²) + C·e^(−c s²) + D and s = sin θ/λ. Give the seven coefficients from the International Tables and say whether x is Q, s or 2θ.</li>
 </ul>
 
 <h2 id="batch">Batch fitting</h2>
-<p>Batch fitting replaces DIFFIT's <code>AF</code> command files and the <code>AUTO_FIT</code> program.</p>
 <ol>
   <li><b>Select scans.</b> Shift- or Cmd-click in the list, or fill in <i>select from ... to ... step</i> and press <i>Select</i>, for example 863 to 905 step 6. Scan numbers not in the file are reported.</li>
   <li><b>Press Batch run</b> and choose the kind of run: <i>fit</i> or <i>summation (SU)</i>.</li>
 </ol>
 <h3>Summation run</h3>
 <p>No fit is made. Every scan is integrated over its fit range above a straight background through
-the given numbers of outer points, for example <code>5, 5</code>, as with <code>SU</code>. The results window
+the given numbers of outer points, for example <code>5, 5</code>. The results window
 shows <code>su_integral</code> with its error, ready to plot against scan number, temperature or metadata.
 The model in the main window is not touched. Clicking a point shows the scan and its integral.</p>
 <h3>Fit run</h3>
@@ -315,6 +308,7 @@ pick the detector by hand before starting, so that all scans are fitted with the
 
 <h2 id="batchwin">Batch results window</h2>
 <ul>
+  <li><b>Opening and placing.</b> The window opens with the first batch run or <i>Add to results</i>. <i>Fit &gt; Batch results window</i> opens it also before that, empty, so it can be placed on the screen. <i>Clear</i> and removing the last scan empty it but keep it open, and pydiffit remembers its position for the next start.</li>
   <li><b>Peak matching.</b> Peaks are matched between scans by position and width and numbered left to right. A peak keeps its number while it drifts, and a narrow and a broad component at the same center never swap. Peaks present in only some scans leave gaps.</li>
   <li><b>What to plot.</b> Tick height, center, width and integral per peak in the grid. <i>all</i> toggles a row, a click on a peak's header toggles its column. The <i>Other</i> list adds background, chi-squared, data-column averages, temperatures and metadata, with a filter field.</li>
   <li><b>X axis.</b> Scan number; temperature, with the sensor chosen from the columns, the SPEC <code>#X</code> header or the Bluesky baseline; or any other quantity or metadata. Only values that change between the scans are listed, and a filter narrows the list. X error bars show the spread during each scan where known.</li>
@@ -335,22 +329,22 @@ they are the numeric <code>%p</code> parameters and comments.</p>
 
 <h2 id="files">Saving and exporting</h2>
 <table>
-  <tr><th>Menu item</th><th>diffit</th><th>Result</th></tr>
-  <tr><td>File &gt; Save session</td><td>new</td><td>JSON file with everything needed to continue later: the data file or folder and the current scan, columns, data operations and weights, the model with range, exclusions, removed points and corrections, the settings and plot options, the last report and the batch results window with its order. <kbd>Cmd</kbd>+<kbd>S</kbd>.</td></tr>
-  <tr><td>File &gt; Open session</td><td>new</td><td>Restores such a file, also from <i>Open recent</i>. The data are opened again; if they are gone, model, settings and batch results are restored anyway. The saved report is shown; press FIT for a new fit result.</td></tr>
-  <tr><td>File &gt; Save parameters</td><td><code>WP</code></td><td>JSON file with peaks, types, values, bounds, constraints, range and exclusions.</td></tr>
-  <tr><td>File &gt; Load parameters</td><td><code>GP</code></td><td>Restores such a file. Its range is kept for the following scans.</td></tr>
-  <tr><td>File &gt; Write data + fit</td><td><code>WD</code></td><td>Text file with x, y, error, fit, background and every peak, headed by the report.</td></tr>
-  <tr><td>File &gt; Append report to file</td><td><code>LR FS</code></td><td>Adds the report to a text file.</td></tr>
-  <tr><td>File &gt; Append to results table</td><td><code>LR RE</code></td><td>Adds one line per fit to a CSV table, for later plotting like <code>FITRES</code>.</td></tr>
-  <tr><td>Batch window &gt; Save CSV</td><td><code>AF</code>, <code>FITRES</code></td><td>All batch results with matched peak numbers.</td></tr>
+  <tr><th>Menu item</th><th>Result</th></tr>
+  <tr><td>File &gt; Save session</td><td>JSON file with everything needed to continue later: the data file or folder and the current scan, columns, data operations and weights, the model with range, exclusions, removed points and corrections, the settings and plot options, the last report and the batch results window with its order. <kbd>Cmd</kbd>+<kbd>S</kbd>.</td></tr>
+  <tr><td>File &gt; Open session</td><td>Restores such a file, also from <i>Open recent</i>. The data are opened again; if they are gone, model, settings and batch results are restored anyway. The saved report is shown; press FIT for a new fit result.</td></tr>
+  <tr><td>File &gt; Save parameters</td><td>JSON file with peaks, types, values, bounds, constraints, range and exclusions.</td></tr>
+  <tr><td>File &gt; Load parameters</td><td>Restores such a file. Its range is kept for the following scans.</td></tr>
+  <tr><td>File &gt; Write data + fit</td><td>Text file with x, y, error, fit, background and every peak, headed by the report.</td></tr>
+  <tr><td>File &gt; Append report to file</td><td>Adds the report to a text file.</td></tr>
+  <tr><td>File &gt; Append to results table</td><td>Adds one line per fit to a CSV table, for later plotting.</td></tr>
+  <tr><td>Batch window &gt; Save CSV</td><td>All batch results with matched peak numbers.</td></tr>
 </table>
 
 <h2 id="plot">Plot</h2>
 <ul>
   <li>The plot updates with every change. The toolbar zooms, pans and saves the figure.</li>
   <li>A new scan scales the axes to its data. After a fit, y rescales to the data and fit and a zoom in x is kept. A model left over from another scan never sets the scale.</li>
-  <li><i>Plot</i> menu: log y and log x (<code>AX</code>), individual peaks (<code>PL ALL</code>), residuals, labels and title (<code>NX</code>, <code>NY</code>, <code>TI</code>), autoscale (<code>SC CAL</code>).</li>
+  <li><i>Plot</i> menu: log y and log x, individual peaks, residuals, labels and title, autoscale.</li>
   <li><i>Derivative (beam profile of knife edges)</i> shows dy/dx of the data, with errors, and the derivative of the fit; with individual peaks, every edge as its Gaussian beam profile. Individual edges in the normal plot are drawn as steps through the fitted curve at their centers.</li>
 </ul>
 
@@ -365,6 +359,7 @@ they are the numeric <code>%p</code> parameters and comments.</p>
   <tr><td><kbd>Esc</kbd></td><td>Stop removing points</td></tr>
   <tr><td>Right-click</td><td>Parameter menu in the parameter table (on macOS also Ctrl-click)</td></tr>
 </table>
+<p><i>Help</i> opens this page in a pydiffit window, with the contents on the left and a search field; the entries below <i>pydiffit Help</i> jump to their sections. <i>Open in browser</i> shows it in the web browser.</p>
 <h3>Interface and Linux</h3>
 <p>pydiffit uses a Qt interface (PySide6) on macOS and Linux, with native fonts, file dialogs and
 high-resolution support. PySide6 is required; <code>pydiffit --info</code> shows whether it loads.</p>
@@ -422,8 +417,7 @@ of <code>FF L</code>, <code>FF P</code> and <code>FF D</code>.</p>
 <h3>FIO</h3>
 <ul>
   <li><code>%c</code> comments as <code>Key: value</code> (Filename, Start_time, Scan_type), <code>%p</code> parameters as <code>key = value</code>, <code>%d</code> with <code>Col n name type</code> lines and the data.</li>
-  <li>Default X is the first column, default Y the second, as in DIFFIT's FIO default. No monitor is preset.</li>
-  <li>This replaces DIFFIT's <code>DF</code> command for defining the FIO format.</li>
+  <li>Default X is the first column, default Y the second. No monitor is preset.</li>
 </ul>
 <h3>SPEC</h3>
 <ul>

@@ -359,6 +359,89 @@ class TextWindowQt(W.QWidget):
                 f.write(self.text + "\n")
 
 
+class HelpWindowQt(W.QWidget):
+    """help.html in a QTextBrowser, with contents and search.  A browser opened on a
+    file:// URL drops the #section on macOS; here the menu entries jump reliably."""
+
+    STYLE = ("h1, h2 { color: #8a2b2b; } h2 { margin-top: 18px; } "
+             "code, kbd { background-color: rgba(128, 128, 128, 0.18); } "
+             "th, td { padding: 3px 6px; } p.sub { color: gray; }")
+
+    def __init__(self, parent, page):
+        super().__init__(parent, Qt.Window)
+        self.setWindowTitle("pydiffit Help")
+        self.resize(1100, 750)
+        self.page = page
+        self.search = W.QLineEdit(placeholderText="Search (Return: next)")
+        self.search.returnPressed.connect(self.find_next)
+        top = hbox(self.search, button("Find next", self.find_next),
+                   button("Open in browser", self.open_browser))
+        self.toc = W.QTreeWidget()
+        self.toc.setHeaderHidden(True)
+        self.toc.itemClicked.connect(lambda it, _c: self.goto(it.data(0, Qt.UserRole)))
+        self.browser = W.QTextBrowser()
+        self.browser.setOpenExternalLinks(True)
+        self.browser.setSearchPaths([os.path.dirname(page)])
+        self.browser.document().setDefaultStyleSheet(self.STYLE)
+        split = W.QSplitter()
+        split.addWidget(self.toc)
+        split.addWidget(self.browser)
+        split.setSizes([250, 850])
+        lay = W.QVBoxLayout(self)
+        lay.addWidget(top)
+        lay.addWidget(split, 1)
+        self.load()
+
+    def load(self):
+        import re
+
+        with open(self.page, encoding="utf-8") as f:
+            html = f.read()
+        html = re.sub(r"<nav\b.*?</nav>", "", html, flags=re.S)  # the tree replaces it
+        html = re.sub(r"<style\b.*?</style>", "", html, flags=re.S)  # grid layout: not for Qt
+        # Qt rich text jumps to <a name>, not to id attributes
+        html = html.replace("<table", '<table border="1" cellspacing="0" cellpadding="3"')
+        html = re.sub(r'(<(\w+)[^>]*\bid="([^"]+)"[^>]*>)', r'<a name="\3"></a>\1', html)
+        self.browser.setHtml(html)
+        self.toc.clear()
+        h2 = None
+        for level, anchor, title in re.findall(r'<h([23])[^>]*\bid="([^"]+)"[^>]*>(.*?)</h\1>',
+                                               html, flags=re.S):
+            title = re.sub(r"<[^>]+>", "", title).strip()
+            it = W.QTreeWidgetItem([title])
+            it.setData(0, Qt.UserRole, anchor)
+            if level == "3" and h2 is not None:
+                h2.addChild(it)
+            else:
+                self.toc.addTopLevelItem(it)
+                h2 = it
+
+    def goto(self, anchor):
+        if anchor:
+            self.browser.scrollToAnchor(anchor)
+
+    def show_anchor(self, anchor=""):
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if anchor:  # after the layout, or the position is not known yet
+            QtCore.QTimer.singleShot(0, lambda: self.goto(anchor))
+        else:
+            QtCore.QTimer.singleShot(0, lambda: self.browser.verticalScrollBar().setValue(0))
+
+    def find_next(self):
+        text = self.search.text()
+        if text and not self.browser.find(text):
+            self.browser.moveCursor(QtGui.QTextCursor.Start)  # wrap around
+            self.browser.find(text)
+
+    def open_browser(self):
+        import pathlib
+        import webbrowser
+
+        webbrowser.open(pathlib.Path(self.page).resolve().as_uri())
+
+
 def _filters(filetypes):
     """Tk filetypes [("HDF5", "*.h5 *.nxs"), ...] -> Qt filter string."""
     if not filetypes:
@@ -505,6 +588,7 @@ class App(Core, W.QMainWindow):
         self._action(m, "Fit", self.do_fit, "Ctrl+F")
         self._action(m, "Undo", self.undo, QtGui.QKeySequence.Undo)
         self._action(m, "Batch run on selected scans: fit or summation", self.batch_fit)
+        self._action(m, "Batch results window", self.show_results_window)
         self._action(m, "Load batch results...", self.load_batch_results)
         self._action(m, "Summation integral...", self.summation_dialog)
         self._action(m, "Long listing with data...", self.long_listing)
@@ -545,6 +629,11 @@ class App(Core, W.QMainWindow):
         if not self.settings.get("recent"):
             a = m.addAction("(empty)")
             a.setEnabled(False)
+
+    def open_help(self, anchor=""):
+        if getattr(self, "_help_win", None) is None:
+            self._help_win = HelpWindowQt(self, os.path.join(os.path.dirname(__file__), "help.html"))
+        self._help_win.show_anchor(anchor)
 
     def show_about(self):
         rows = "".join(f"<tr><td valign='top'><b>{w}</b>&nbsp;&nbsp;</td><td>{t}</td></tr>"
@@ -1022,6 +1111,9 @@ class BatchWindowQt(BatchCore, W.QWidget):
         W.QWidget.__init__(self, master, Qt.Window)
         self.setWindowTitle(title)
         self.resize(1600, 780)
+        g = master.settings.get("results_geometry") if title == "Batch fit results" else None
+        if g and len(g) == 4:  # where it was placed last time
+            self.setGeometry(*g)
         self.init_batch(master, rows, peaks, raw_rows, assignments)
         split = W.QSplitter(Qt.Horizontal)
         top = W.QHBoxLayout(self)
@@ -1089,7 +1181,8 @@ class BatchWindowQt(BatchCore, W.QWidget):
         self.ct = Combo(ct)
         cx = W.QComboBox()
         cx.addItems(self.x_choices)
-        cx.setCurrentText("scan_number" if "scan_number" in self.numeric else self.numeric[0])
+        cx.setCurrentText("scan_number" if "scan_number" in self.numeric
+                          else (self.numeric or [""])[0])
         cx.activated.connect(lambda _i: (self.var_xmode.set("other"), self.plot()))
         self.cx = Combo(cx)
         xf = W.QLineEdit()
@@ -1278,6 +1371,21 @@ class BatchWindowQt(BatchCore, W.QWidget):
             self.show_row(i)
 
     # window helpers for BatchCore.replace_row
+    def closeEvent(self, ev):
+        if self.windowTitle() == "Batch fit results":
+            app = self.master_app
+            g = self.geometry()
+            app.settings["results_geometry"] = [g.x(), g.y(), g.width(), g.height()]
+            from . import core  # through core, so tests can keep ~/.pydiffit.json
+
+            core.save_settings(app.settings)
+        ev.accept()
+
+    def raise_window(self):
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
     def is_open(self):
         try:
             return self.isVisible()

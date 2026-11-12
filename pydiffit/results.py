@@ -186,9 +186,11 @@ class BatchCore:
         xe = self.column(xk + "_err") if self.var_xerr.get() else np.full_like(x, np.nan)
         xe = np.where(np.isfinite(xe), xe, 0)
         ok = np.array([r["ok"] for r in self.rows])
-        if not keys:
+        if not keys or not self.rows:
             ax = self.fig.add_subplot(111)
-            ax.text(0.5, 0.5, "select quantities on the left", ha="center", va="center",
+            hint = ("select quantities on the left" if self.rows else
+                    "no results yet: Batch run, or Add to results in the main window")
+            ax.text(0.5, 0.5, hint, ha="center", va="center",
                     transform=ax.transAxes, color="gray")
             self.canvas.draw_idle()
             return
@@ -340,12 +342,7 @@ class BatchCore:
         if app.batch_link and app.batch_link[1] is row:
             app.batch_link = None
         raw = [r for r in self.raw_rows if r is not row]
-        if not raw:  # last scan: nothing left to show
-            if app.results_window is self:
-                app.results_window = None
-            self.close_window()
-            return
-        win = self.set_rows(raw, select=raw[min(i, len(raw) - 1)])
+        win = self.set_rows(raw, select=raw[min(i, len(raw) - 1)] if raw else None)
         app.set_status(f"Removed {row['scan']} from the batch results")
         return win
 
@@ -355,11 +352,10 @@ class BatchCore:
                                    "results?", parent=self):
             return
         app = self.master_app
-        if app.results_window is self:
-            app.results_window = None
         if app.batch_link and app.batch_link[0] is self:
             app.batch_link = None
-        self.close_window()
+        self.set_rows([])  # the window stays where it was placed
+        app.set_status("Batch results cleared")
 
     def grid_signature(self):
         """What the widgets of the window are built from (peak grid, x choices,

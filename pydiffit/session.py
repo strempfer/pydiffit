@@ -36,7 +36,7 @@ class SessionMixin:
               "model": self.state_dict(),
               "report": self.report_text() if self.result is not None else None}
         win = self.fit_results_window()
-        if win is not None:
+        if win is not None and win.raw_rows:
             view = win.view_state()
             view.pop("geometry", None)
             view["other"] = sorted(view["other"])
