@@ -50,6 +50,25 @@ def same_scan(a, b):
     return not (sa and sb) or os.path.abspath(sa) == os.path.abspath(sb)
 
 
+SUM_KEY = "su_integral"  # the summation quantity that is plotted and sent
+SU_KEYS = ("su_integral", "su_integral_err", "su_bg_left", "su_bg_right",
+           "su_points_left_right")
+
+
+def merge_row(old, new, kind):
+    """The row of a scan after `new` results arrive for it.  kind "sum": the
+    summation columns of `new` are added to the old row (a fit stays); kind "fit":
+    `new` replaces the old row but keeps its summation columns."""
+    if kind == "sum":
+        out = dict(old)
+        out.update({k: new[k] for k in SU_KEYS if k in new})
+        if "_state" not in old:  # summation-only row: ok means a finite integral
+            out["ok"] = new.get("ok", True)
+        return out
+    new.update({k: old[k] for k in SU_KEYS if k in old and k not in new})
+    return new
+
+
 class BatchCore:
     """Logic of the batch results window.  Widgets used: self.sel {key: var},
     self.cx / self.ct (combos), self.var_xmode/var_xfilter/var_ofilter/var_err/
@@ -81,7 +100,7 @@ class BatchCore:
         self.x_choices = [k for k in self.numeric if k in ("scan_number", "list_index")
                           or (not peak_of(k) and self.varies(k))]
         self.all_others = [k for k in self.numeric if not peak_of(k)
-                           and k not in ("scan_number", "list_index", "list_position")
+                           and k not in ("scan_number", "list_index", "list_position", SUM_KEY)
                            and (self.varies(k) or not k.startswith(("md:", "<", "T_")))]
         self.other_sel = set()
         self.others = []
@@ -93,8 +112,8 @@ class BatchCore:
                 key = f"p{k}_{q}"
                 if key in keys and any(np.isfinite(r.get(key, np.nan)) for r in rows):
                     self.grid_keys[key] = (q == "integral") if has_int else (q == "height")
-        if not self.grid_keys and "su_integral" in self.all_others:  # summation run
-            self.other_sel = {"su_integral"}
+        self.has_fit = bool(self.grid_keys)
+        self.has_sum = SUM_KEY in keys and bool(np.isfinite(self.column(SUM_KEY)).any())
 
     PREFERRED_T = ("samp", "sample", "temp", "t_sample")
 
@@ -168,9 +187,20 @@ class BatchCore:
         self.plot()
 
     def selected(self):
-        keys = [k for k, v in self.sel.items() if v.get()]
+        """Quantities plotted and sent: peak parameters (Fit), the summation
+        integral (Sum) and the chosen other columns."""
+        keys = [k for k, v in self.sel.items() if v.get()] if self.var_show_fit.get() else []
         keys += [k for k in self.all_others if k in self.other_sel]
+        if self.has_sum and self.var_show_sum.get():
+            keys.append(SUM_KEY)
         return keys
+
+    def usable(self, key):
+        """Rows whose value of `key` counts: good fits for fit quantities, a finite
+        integral for the summation (also where the fit of that scan failed)."""
+        if key == SUM_KEY:
+            return np.isfinite(self.column(key))
+        return np.array([bool(r["ok"]) for r in self.rows], bool)
 
     def column(self, key):
         return np.array([r.get(key, np.nan) for r in self.rows], float)
@@ -185,7 +215,6 @@ class BatchCore:
         x = self.column(xk)
         xe = self.column(xk + "_err") if self.var_xerr.get() else np.full_like(x, np.nan)
         xe = np.where(np.isfinite(xe), xe, 0)
-        ok = np.array([r["ok"] for r in self.rows])
         if not keys or not self.rows:
             ax = self.fig.add_subplot(111)
             hint = ("select quantities on the left" if self.rows else
@@ -212,6 +241,7 @@ class BatchCore:
                 marker = MARKERS.get(q, "o") if layout != LAYOUTS[0] else "o"
                 y = self.column(k)
                 e = self.column(k + "_err")
+                ok = self.usable(k)
                 if layout == LAYOUTS[2]:
                     first = next((v for v, good_fit in zip(y[order], ok[order])
                                   if good_fit and np.isfinite(v) and v != 0), 1.0)
@@ -361,7 +391,8 @@ class BatchCore:
         """What the widgets of the window are built from (peak grid, x choices,
         Other list): if it stays the same, new rows need no rebuild."""
         return (frozenset(self.keys), frozenset(self.grid_keys), tuple(self.peaks), self.npk,
-                frozenset(self.x_choices), tuple(self.temps), frozenset(self.all_others))
+                frozenset(self.x_choices), tuple(self.temps), frozenset(self.all_others),
+                self.has_fit, self.has_sum)
 
     def set_rows(self, raw, select=None):
         """Show new rows (a re-fit, an added scan, a new order).  Peaks are matched
@@ -400,6 +431,8 @@ class BatchCore:
         """Plot choices and window geometry, to rebuild the window (replace_row)."""
         return {"xmode": self.var_xmode.get(), "cx": self.cx.get(), "ct": self.ct.get(),
                 "sel": {k: v.get() for k, v in self.sel.items()},
+                "show": ((self.var_show_fit.get(), self.var_show_sum.get())
+                         if self.has_fit and self.has_sum else None),
                 "other": set(self.other_sel), "layout": self.cb_layout.get(),
                 "opts": {k: getattr(self, k).get() for k in self.VIEW_OPTS},
                 "sort": (self.sort_key, self.sort_desc), "geometry": self.window_geometry()}
@@ -418,6 +451,9 @@ class BatchCore:
         for k, on in st["sel"].items():
             if k in self.sel:  # new peak tracks keep their defaults
                 self.sel[k].set(on)
+        if st.get("show") and self.has_fit and self.has_sum:
+            self.var_show_fit.set(st["show"][0])
+            self.var_show_sum.set(st["show"][1])
         self.other_sel = st["other"] & set(self.all_others)
         self.fill_others()
         self.other_sel = st["other"] & set(self.all_others)  # list signals may change it
@@ -444,13 +480,16 @@ class BatchCore:
                                 parent=self)
             return
         xk = self.xkey()
-        good = [r for r in self.rows if r.get("ok", True)]
-        x = np.array([r.get(xk, np.nan) for r in good], float)
+        x_all = self.column(xk)
+        used = {k: self.usable(k) for k in keys}
+        keep = np.any([used[k] & np.isfinite(self.column(k)) for k in keys], axis=0)
+        x = x_all[keep]
         order = np.argsort(x, kind="stable")
         cols = {xk: x[order]}
         for k in keys:
-            cols[k] = np.array([r.get(k, np.nan) for r in good], float)[order]
-            err = np.array([r.get(k + "_err", np.nan) for r in good], float)[order]
+            m = used[k][keep]
+            cols[k] = np.where(m, self.column(k)[keep], np.nan)[order]
+            err = np.where(m, self.column(k + "_err")[keep], np.nan)[order]
             if np.isfinite(err).any():
                 cols[k + "_err"] = err
         # shown first: the quantity with the most values (other ones are columns too)

@@ -52,7 +52,7 @@ from .common import (
     simpledialog,
 )
 from .follow import FollowMixin
-from .results import BatchCore, batch_rows, same_scan, sort_raw  # noqa: F401  (tests)
+from .results import BatchCore, batch_rows, merge_row, same_scan, sort_raw  # noqa: F401  (tests)
 from .session import SessionMixin
 from .dataops import COMBINE_OPS, average, combine, transform
 from .estimate import edge_guess, edge_guesses, find_peak_guesses, power_guess
@@ -1273,11 +1273,12 @@ class Core(SessionMixin, FollowMixin):
         win.raise_window()
         return win
 
-    def merge_rows(self, new_rows, sort=None, select=None):
+    def merge_rows(self, new_rows, sort=None, select=None, kind="fit"):
         """Put fit results into the one batch results window: a row of a scan that is
         there already is replaced, other rows are added; their place follows the
         window's sorting (scan number by default), or the end in a hand-made order.
-        Without a window a new one is opened, sorted by `sort` (key, descending)."""
+        Without a window a new one is opened, sorted by `sort` (key, descending).
+        kind "sum": summation columns are added to the row of the scan (merge_row)."""
         win = self.fit_results_window()
         if win is None:
             key, desc = sort or ("scan_number", False)
@@ -1294,7 +1295,10 @@ class Core(SessionMixin, FollowMixin):
                 if j is None:
                     raw.append(r)
                 else:
-                    raw[j] = r
+                    merged = merge_row(raw[j], r, kind)
+                    if select is r:
+                        select = merged
+                    raw[j] = merged
             win = win.set_rows(raw, select=select)
         self.results_window = win
         return win
@@ -1314,6 +1318,30 @@ class Core(SessionMixin, FollowMixin):
         self.batch_link = (win, row)
         self.set_status(f"{'Replaced' if replaced else 'Added'} {self.scan.name} in the batch "
                         f"results (row {win.row_index(row) + 1} of {len(win.raw_rows)})")
+
+    def add_sum_to_results(self):
+        """Put the summation of the current scan (background points of the SUM row)
+        into the batch results: added to the scan's row if it is there."""
+        if self.scan is None or self.x is None:
+            return
+        pts = self.su_points()
+        if pts is None:
+            return
+        if self.mask().sum() < sum(pts) + 2:
+            messagebox.showerror("Summation", f"Only {int(self.mask().sum())} points in the fit "
+                                 f"range, not enough for {pts[0]}+{pts[1]} background points.")
+            return
+        row = self.meta_row(self.scan, self.scans.index(self.scan))
+        row.update(self.summation_values(*pts))
+        row["ok"] = bool(np.isfinite(row["su_integral"]))
+        row["su_points_left_right"] = f"{pts[0]}+{pts[1]}"
+        old = self.fit_results_window()
+        replaced = old is not None and any(same_scan(r, row) for r in old.raw_rows)
+        win = self.merge_rows([row], select=row, kind="sum")
+        self.batch_link = None
+        i = next((k for k, r in enumerate(win.raw_rows) if same_scan(r, row)), 0)
+        self.set_status(f"{'Updated' if replaced else 'Added'} summation of {self.scan.name} "
+                        f"in the batch results (row {i + 1} of {len(win.raw_rows)})")
 
     def add_derived_scan(self, scan):
         """Put a scan made from results (batch window: Send to main window) at the end
@@ -1366,13 +1394,8 @@ class Core(SessionMixin, FollowMixin):
             else:
                 self.open_file(src)
             self.process_events()
-        if any(r.get("_state") for r in rows):  # fit results: into the one window
-            win = self.merge_rows(rows, sort=(st.get("sort", "scan_number"),
-                                              st.get("sort_desc", False)))
-        else:
-            matched, _, _ = batch_rows(rows)
-            win = BatchWindow(self, matched, [], raw_rows=rows,
-                              title=st.get("title") or "Batch summation results")
+        win = self.merge_rows(rows, sort=(st.get("sort", "scan_number"),
+                                          st.get("sort_desc", False)))
         found = sum(self.find_scan(r) is not None for r in rows)
         self.set_status(f"Loaded batch results from {p}: {found} of {len(rows)} scans "
                         "found in the loaded data")
@@ -2204,5 +2227,4 @@ class Core(SessionMixin, FollowMixin):
         for i in sel:
             self.lst.selection_set(i)
         self.set_status(f"Summation of {len(rows)} scans ({su[0]}+{su[1]} background points)")
-        matched, _, _ = batch_rows(rows)
-        BatchWindow(self, matched, [], raw_rows=rows, title="Batch summation results")
+        self.merge_rows(rows, kind="sum")

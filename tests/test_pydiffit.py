@@ -524,6 +524,63 @@ def test_batch_list_reorder_and_add_to_results(monkeypatch):
         w.close()
 
 
+def test_sum_into_results_window(monkeypatch):
+    """SUM goes into the one results window: a new row, or added to the fit row of
+    the scan (kept by a re-fit), replaced when done again; batch SUM merges too."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(4, 5, 6))
+    try:
+        rows = lambda: w.results_window.raw_rows  # noqa: E731
+        n0 = len(rows())
+        w.show_scan_index(2)  # no row yet: summation-only row
+        w.add_sum_to_results()
+        r2 = next(r for r in rows() if r["scan"] == "scan003")
+        assert len(rows()) == n0 + 1 and "_state" not in r2
+        assert np.isfinite(r2["su_integral"])
+        w.add_sum_to_results()  # again: replaced, not appended
+        assert len(rows()) == n0 + 1
+        w.show_scan_index(4)  # fitted scan: su_* added, fit kept
+        w.estimate(quiet=True, n=1)
+        w.add_sum_to_results()
+        r0 = next(r for r in rows() if r["scan"] == w.scan.name)
+        assert len(rows()) == n0 + 1 and "_state" in r0 and "su_integral" in r0
+        w.do_fit(quiet=True)  # re-fit keeps the stored sum
+        w.add_to_results()
+        r0 = next(r for r in rows() if r["scan"] == w.scan.name)
+        assert "su_integral" in r0 and "_state" in r0
+        w.batch_summation([0, 1], (5, 5))
+        assert sum(isinstance(x, core.BatchCore) and x.is_open() for x in w._windows) == 1
+        assert all("su_integral" in r for r in rows() if r["scan"] in ("scan001", "scan002"))
+        assert len(rows()) == n0 + 3
+    finally:
+        w.close()
+
+
+def test_show_fit_or_sum_and_send(monkeypatch):
+    """Fit/Sum tick boxes choose what the results window plots and sends."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(4, 5, 6))
+    try:
+        w.show_scan_index(4)
+        w.add_sum_to_results()
+        win = w.results_window
+        assert win.has_fit and win.has_sum and "su_integral" not in win.all_others
+        assert not win.var_show_sum.get()
+        keys = win.selected()
+        assert keys and all(k.startswith("p") for k in keys)
+        win.var_show_sum.set(True)
+        assert "su_integral" in win.selected()
+        win.var_show_fit.set(False)
+        assert win.selected() == ["su_integral"]
+        win.send_to_main()
+        sc = w.scan
+        assert "su_integral" in sc.columns and len(sc.columns["su_integral"]) == 1
+        w.show_scan_index(0)
+        win.var_show_fit.set(True)
+        win.send_to_main()
+        assert "su_integral" in w.scan.columns and any(k.startswith("p1_") for k in w.scan.columns)
+    finally:
+        w.close()
+
+
 def test_single_results_window_merge_and_sort(monkeypatch):
     """Batch runs and Add to results go into one window in scan-number order;
     sorting by temperature; after a hand-made move new scans go to the end."""

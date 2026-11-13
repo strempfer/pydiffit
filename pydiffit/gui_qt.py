@@ -873,6 +873,9 @@ class App(Core, W.QMainWindow):
         self.var_su_left, self.var_su_right = LineVar(sl), LineVar(sr)
         R.addWidget(hbox(button("SUM", lambda: self.run_summation(long=False), is_bold=True),
                          "background points: left", sl, "right", sr,
+                         button("Add to results", self.add_sum_to_results,
+                                tip="put this summation into the batch results (added to "
+                                    "the scan's row if it is there)"),
                          button("Calc output", lambda: self.run_summation(long=True),
                                 tip="summation with every point, its background and its role "
                                     "(diffit SU SL)")))
@@ -1212,6 +1215,22 @@ class BatchWindowQt(BatchCore, W.QWidget):
         XL.addWidget(xe, 4, 0, 1, 2)
         L.addWidget(xg)
 
+        # fit and/or summation quantities (plotted and sent to the main window)
+        cf, cs = W.QCheckBox("Fit (peak parameters)"), W.QCheckBox("Sum (integral)")
+        cf.setChecked(True)
+        cs.setChecked(not self.has_fit)
+        for c in (cf, cs):
+            c.toggled.connect(lambda _c: self.plot())
+        self.var_show_fit, self.var_show_sum = CheckVar(cf), CheckVar(cs)
+        if self.has_fit and self.has_sum:
+            sg = W.QGroupBox("Show (plot and Send to main window)")
+            SL = W.QHBoxLayout(sg)
+            SL.addWidget(cf)
+            SL.addWidget(cs)
+            L.addWidget(sg)
+        elif self.has_sum:
+            cs.setChecked(True)
+
         # peak grid
         self.sel = {}
         if self.grid_keys:
@@ -1279,8 +1298,9 @@ class BatchWindowQt(BatchCore, W.QWidget):
         L.addWidget(hbox(button("Save results", self.save_results),
                          button("Load results", self.master_app.load_batch_results),
                          button("Send to main window", self.send_to_main,
-                                tip="the plotted quantities against x as a new scan in the "
-                                    "main window, to fit them (e.g. a power law)")))
+                                tip="the plotted quantities (fit and/or sum, as ticked under Show) "
+                                    "against x as a new scan in the main window, to fit "
+                                    "them (e.g. a power law)")))
         self.lbl_info = W.QLabel()
         self.lbl_info.setWordWrap(True)
         L.addWidget(self.lbl_info)
