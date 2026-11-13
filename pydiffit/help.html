@@ -98,7 +98,7 @@ fitted parameters against scan number, temperature or any recorded metadata.</p>
   <li><b>Estimate.</b> Choose the peak type, leave N at 0 to let the program find the peaks, and press <i>Estimate</i>.</li>
   <li><b>Fit.</b> Press <i>FIT</i> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd>. The parameter table and the report below it show the results.</li>
   <li><b>Adjust.</b> Change a peak's type by double-clicking it in the peak list, fix a parameter by clicking its vary box, or add a component and fit again.</li>
-  <li><b>Batch.</b> Select several scans, for example with <i>select from ... to ... step</i>, check them in the plot (the first is shown as data points, the others as thin coloured lines behind it, with the same columns and data operations), press <i>Batch run</i>, and study the results in the batch window.</li>
+  <li><b>Batch.</b> Select several scans, for example with <i>select</i> (ranges like 863,905,6,950,960,1), check them in the plot (the first is shown as data points, the others as thin coloured lines behind it, with the same columns and data operations), press <i>Batch run</i>, and study the results in the batch window.</li>
 </ol>
 
 <h2 id="data">Reading data</h2>
@@ -283,7 +283,7 @@ usual numpy functions, <code>erf</code> and <code>erfc</code> are available.</p>
 
 <h2 id="batch">Batch fitting</h2>
 <ol>
-  <li><b>Select scans.</b> Shift- or Cmd-click in the list, or fill in <i>select from ... to ... step</i> and press <i>Select</i>, for example 863 to 905 step 6. Scan numbers not in the file are reported.</li>
+  <li><b>Select scans.</b> Shift- or Cmd-click in the list, or type ranges as <i>start,end,step</i> into the <i>select</i> field, several in a row, and press <i>Select</i>, for example 863,905,6,950,960,1 (scans 863 to 905 step 6, then 950 to 960). End and step of the last range may be left out. Scan numbers not in the file are reported.</li>
   <li><b>Press Batch run</b> and choose the kind of run: <i>fit</i> or <i>summation (SU)</i>.</li>
 </ol>
 <h3>Summation run</h3>

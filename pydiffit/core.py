@@ -429,6 +429,7 @@ class Core(SessionMixin, FollowMixin):
             self.clear_model()
         self.path = path
         self.scans = scans
+        self.show_directory(path if self.folder_mode else os.path.dirname(os.path.abspath(path)))
         self.lbl_file.configure(text=label)
         self.lst.delete(0, END)
         for s in scans:
@@ -469,18 +470,27 @@ class Core(SessionMixin, FollowMixin):
         self.select_scan()
 
     def select_range(self):
-        """Select scans start..stop (inclusive) every step, by scan number, e.g. for a
-        batch fit of 863 to 905 step 6."""
+        """Select scans by scan number from several ranges given as
+        start1,end1,step1,start2,end2,step2,... (end and step of the last range
+        may be left out), e.g. 863,905,6,950,960,1 for a batch fit."""
+        txt = self.var_rsel.get().replace(";", ",").replace(" ", ",")
         try:
-            a = int(self.var_rsel[0].get())
-            b = int(self.var_rsel[1].get() or a)
-            step = abs(int(self.var_rsel[2].get() or 1)) or 1
+            vals = [int(v) for v in txt.split(",") if v]
+            if not vals:
+                raise ValueError
         except ValueError:
-            messagebox.showinfo("Select scans", "Give scan numbers: from, to and step.")
+            messagebox.showinfo("Select scans", "Give scan numbers as "
+                                "start1,end1,step1,start2,end2,step2,...")
             return
-        if b < a:
-            a, b = b, a
-        wanted = list(range(a, b + 1, step))
+        wanted, spans = [], []
+        for k in range(0, len(vals), 3):
+            a, b, step = (vals[k:k + 3] + [None, None])[:3]
+            b = a if b is None else b
+            step = abs(step or 1)
+            if b < a:
+                a, b = b, a
+            wanted += [n for n in range(a, b + 1, step) if n not in wanted]
+            spans.append(f"{a}" if a == b else f"{a} to {b} step {step}")
         index = {scan_number(sc, i): i for i, sc in enumerate(self.scans)}
         found = [index[n] for n in wanted if n in index]
         missing = [n for n in wanted if n not in index]
@@ -491,7 +501,7 @@ class Core(SessionMixin, FollowMixin):
             self.lst.see(found[0])
             self.lst.activate(found[0])
             self.select_scan()  # programmatic selection sends no signal: show them
-        msg =f"Selected {len(found)} scans ({a} to {b}, step {step})"
+        msg = f"Selected {len(found)} scans ({'; '.join(spans)})"
         if missing:
             msg += f"; not in file: {', '.join(map(str, missing[:10]))}" + \
                    (" ..." if len(missing) > 10 else "")
@@ -2101,7 +2111,7 @@ class Core(SessionMixin, FollowMixin):
         sel = list(self.lst.curselection())
         if len(sel) < 2:
             messagebox.showinfo("Batch run", "Select two or more scans in the list "
-                                "(shift/cmd-click, or 'select from ... to ... step').")
+                                "(shift/cmd-click, or 'select start,end,step,...').")
             return
         count_choices = ["as found in each scan"] + [f"always {k}" for k in range(1, 11)]
         d = FormDialog(self, "Batch run", [

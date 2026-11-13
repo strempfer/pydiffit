@@ -694,11 +694,11 @@ class App(Core, W.QMainWindow):
         self.var_step = LineVar(step)
         L.addWidget(hbox(button("< Prev", lambda: self.step_scan(-1)),
                          button("Next >", lambda: self.step_scan(1)), "step", step))
-        r1, r2, r3 = (line(width=70, on_return=self.select_range),
-                      line(width=70, on_return=self.select_range),
-                      line("1", width=40, on_return=self.select_range))
-        self.var_rsel = [LineVar(r1), LineVar(r2), LineVar(r3)]
-        L.addWidget(hbox("select", r1, "to", r2, "step", r3, button("Select", self.select_range)))
+        rsel = line(on_return=self.select_range)
+        rsel.setPlaceholderText("start1,end1,step1,start2,end2,step2,...")
+        rsel.setToolTip("scan numbers: start,end,step for each range, several ranges in a row")
+        self.var_rsel = LineVar(rsel)
+        L.addWidget(hbox("select", rsel, button("Select", self.select_range), stretch=False))
         grid = W.QGridLayout()
         self.cb = {}
         for i, (key, lab) in enumerate([("x", "X"), ("y", "Y"), ("mon", "Monitor"),
@@ -890,6 +890,8 @@ class App(Core, W.QMainWindow):
         for panel in (left, right):
             compact_mac(panel)
         self.statusBar().showMessage("Open a data file to start.")
+        self.lbl_dir = W.QLabel("")  # permanent: messages do not overwrite it
+        self.statusBar().addPermanentWidget(self.lbl_dir)
 
     def set_default_panes(self):
         """Scan list at its natural width; plot and fit panel share the rest equally,
@@ -903,6 +905,10 @@ class App(Core, W.QMainWindow):
     # ---------------------------------------------------------------- core hooks
     def set_status(self, msg):
         self.statusBar().showMessage(msg)
+
+    def show_directory(self, d):
+        self.lbl_dir.setText(d)
+        self.lbl_dir.setToolTip(d)
 
     def status_text(self):
         return self.statusBar().currentMessage()
