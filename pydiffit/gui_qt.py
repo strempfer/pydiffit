@@ -573,6 +573,7 @@ class App(Core, W.QMainWindow):
 
         m = mb.addMenu("&Data")
         self._action(m, "Transform / combine data...", self.data_dialog)
+        self._action(m, "Average marked scans", self.average_marked)
         self._action(m, "Exclude region (drag on plot)", lambda: self.start_span("exclude"))
         self._action(m, "Remove points (click on plot)", self.start_remove)
         self._action(m, "Clear exclusions and removed points", self.clear_exclusions)
@@ -684,7 +685,7 @@ class App(Core, W.QMainWindow):
         lw.setSelectionMode(W.QAbstractItemView.ExtendedSelection)
         lw.setUniformItemSizes(True)  # cheap layout for folders with thousands of scans
         lw.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        lw.itemSelectionChanged.connect(lambda: self.select_scan())
+        lw.itemSelectionChanged.connect(lambda: self.scan_list_changed())
         self.lst = ListAdapter(lw)
         L.addWidget(lw, 1)
         step = W.QSpinBox()
@@ -699,6 +700,10 @@ class App(Core, W.QMainWindow):
         rsel.setToolTip("scan numbers: start,end,step for each range, several ranges in a row")
         self.var_rsel = LineVar(rsel)
         L.addWidget(hbox("select", rsel, button("Select", self.select_range), stretch=False))
+        L.addWidget(hbox(button("Average marked", self.average_marked,
+                                tip="show and fit the average of the marked scans; with "
+                                    "fewer than two marked: back to single scans"),
+                         stretch=False))
         grid = W.QGridLayout()
         self.cb = {}
         for i, (key, lab) in enumerate([("x", "X"), ("y", "Y"), ("mon", "Monitor"),

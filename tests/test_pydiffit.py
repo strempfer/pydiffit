@@ -129,7 +129,7 @@ def test_hdf5_plain(tmp_path, xy):
 
 
 # ---------------------------------------------------------------- v0.2 features
-from pydiffit.dataops import average, combine, transform  # noqa: E402
+from pydiffit.dataops import average, average_scans, combine, transform  # noqa: E402
 from pydiffit.models import Corrections, bose_factor, form_factor_sq, summation  # noqa: E402
 
 
@@ -414,7 +414,7 @@ def test_fio_online_prefixed_columns(tmp_path):
 EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "examples", "temperature_series.h5")
 
 
-def _qt_batch(monkeypatch, path=EXAMPLE, scans=(0, 1, 2)):
+def _qt_batch(monkeypatch, path=EXAMPLE, scans=(0, 1, 2), groups=""):
     """Qt main window (offscreen, dialogs fail the test) with a 1-peak batch fit of
     `scans`; returns (core module, main window, batch window)."""
     pytest.importorskip("PySide6")
@@ -436,7 +436,7 @@ def _qt_batch(monkeypatch, path=EXAMPLE, scans=(0, 1, 2)):
     w.show_scan_index(scans[0])
     w.estimate(quiet=True, n=1)
     monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
-        [w.BATCH_RUN[0], w.BATCH_START[1], "as found in each scan", "5, 5"]))
+        [w.BATCH_RUN[0], w.BATCH_START[1], "as found in each scan", "5, 5", "", groups]))
     w.lst.selection_clear(0, core.END)
     for i in scans:
         w.lst.selection_set(i)
@@ -547,7 +547,7 @@ def test_sum_into_results_window(monkeypatch):
         w.add_to_results()
         r0 = next(r for r in rows() if r["scan"] == w.scan.name)
         assert "su_integral" in r0 and "_state" in r0
-        w.batch_summation([0, 1], (5, 5))
+        w.batch_summation([(0, []), (1, [])], (5, 5))
         assert sum(isinstance(x, core.BatchCore) and x.is_open() for x in w._windows) == 1
         assert all("su_integral" in r for r in rows() if r["scan"] in ("scan001", "scan002"))
         assert len(rows()) == n0 + 3
@@ -996,7 +996,7 @@ def test_batch_estimate_each_scan_counts_edges(monkeypatch, tmp_path):
         w.cb_type.set("edge")
         w.var_nest.set(0)
         monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
-            [w.BATCH_RUN[0], w.BATCH_START[2], "as found in each scan", "5, 5"]))
+            [w.BATCH_RUN[0], w.BATCH_START[2], "as found in each scan", "5, 5", "", ""]))
         for prepare in ("none", "one edge"):
             w.show_scan_index(0)
             w.clear_model(data_too=False)
@@ -1037,3 +1037,95 @@ def test_edge_guesses_split_one_step_into_narrow_and_broad():
     assert w1 == pytest.approx(0.005, rel=0.2) and w2 == pytest.approx(0.015, rel=0.2)
     lo, g = edge_guesses(x, edge(x, 1.0, 0.0, 0.01), 2)
     assert [round(q[0], 6) for q in g] == [0.5, 0.5] and g[0][1] == g[1][1] == 0.0
+
+
+def test_average_scans():
+    x = np.linspace(0, 10, 11)
+    a = (x, 2 * x, np.ones(11))
+    b = (x + 0.5, 2 * (x + 0.5), np.ones(11))  # shifted grid: interpolated
+    nx, ny, ne = average_scans([a, b, a])
+    assert nx[0] == 1 and nx[-1] == 10  # overlapping range only
+    assert np.allclose(ny, 2 * nx)
+    assert np.allclose(ne, np.sqrt(3) / 3)
+
+
+def test_batch_average_groups(monkeypatch):
+    """Batch fit of groups of averaged scans: one row per group, labelled apart
+    from single scans; showing the row brings the average back."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(0, 1, 2, 3), groups="2")
+    try:
+        rows = bw.raw_rows
+        assert len(rows) == 2
+        assert rows[0]["scan"].startswith("avg ") and len(rows[0]["_avg_scans"]) == 2
+        assert rows[1]["_avg_scans"] == [w.scans[2].name, w.scans[3].name]
+        assert all(r["ok"] for r in rows)
+        bw.show_row(1)
+        assert w.avg_indices() == [2, 3]
+    finally:
+        w.close()
+
+
+def test_average_marked_keeps_marking_and_switches_off(monkeypatch):
+    """Average marked keeps the marked scans; picking another scan by hand shows
+    that scan and switches the average off."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(0, 1))
+    try:
+        w.lst.selection_clear(0, core.END)
+        for i in (0, 1, 2):
+            w.lst.selection_set(i)
+        w.average_marked()
+        assert w.lst.curselection() == (0, 1, 2)
+        assert w.avg_indices() == [0, 1, 2]
+        from PySide6.QtCore import QItemSelectionModel
+        # a plain click: replaces the selection and sends the signal
+        w.lst.w.setCurrentRow(3, QItemSelectionModel.ClearAndSelect)
+        assert w.avg_indices() == []
+        assert w.scan is w.scans[3]
+        w.lst.selection_clear(0, core.END)
+        for i in (0, 1):
+            w.lst.selection_set(i)
+        w.average_marked()
+        w.step_scan(1)
+        assert w.avg_indices() == [] and w.scan is w.scans[1]
+    finally:
+        w.close()
+
+
+def test_batch_single_scan_and_range_groups(monkeypatch):
+    """Batch run with one scan marked: that scan is fitted; with average groups
+    given as ranges the marking does not matter."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(1,))
+    try:
+        assert len(bw.raw_rows) == 1 and bw.raw_rows[0]["scan"] == w.scans[1].name
+        n = [core.scan_number(w.scans[i], i) for i in range(4)]
+        monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
+            [w.BATCH_RUN[0], w.BATCH_START[1], "as found in each scan", "5, 5", "",
+             f"{n[0]},{n[3]},1"]))
+        w.batch_fit()
+        rows = w._windows[-1].raw_rows
+        avg = [r for r in rows if r.get("_avg_scans")]
+        assert len(avg) == 1 and len(avg[0]["_avg_scans"]) == 4
+    finally:
+        w.close()
+
+
+def test_batch_scans_field(monkeypatch):
+    """Scans given in the batch dialog replace the marking in the list."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(0,))
+    try:
+        n = [core.scan_number(w.scans[i], i) for i in range(4)]
+        monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
+            [w.BATCH_RUN[0], w.BATCH_START[1], "as found in each scan", "5, 5",
+             f"{n[1]},{n[3]},2", ""]))
+        w.batch_fit()
+        names = {r["scan"] for r in w._windows[-1].raw_rows}
+        assert {w.scans[1].name, w.scans[3].name} <= names and w.scans[2].name not in names
+    finally:
+        w.close()
+
+
+def test_format_ranges_roundtrip():
+    from pydiffit.core import format_ranges, parse_ranges
+    nums = [3, 5, 7, 8, 20, 30, 40, 41]
+    txt = format_ranges(nums)
+    assert [m for r, _ in parse_ranges(txt) for m in r] == nums

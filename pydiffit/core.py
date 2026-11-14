@@ -54,7 +54,7 @@ from .common import (
 from .follow import FollowMixin
 from .results import BatchCore, batch_rows, merge_row, same_scan, sort_raw  # noqa: F401  (tests)
 from .session import SessionMixin
-from .dataops import COMBINE_OPS, average, combine, transform
+from .dataops import COMBINE_OPS, average, average_scans, combine, transform
 from .estimate import edge_guess, edge_guesses, find_peak_guesses, power_guess
 from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, FitModel, compile_user_function, edge_derivative,
                      peak_suffixes, summation)
@@ -70,6 +70,43 @@ from .readers import (
     read_file,
     temperature_columns,
 )
+
+def parse_ranges(txt):
+    """Scan number ranges start1,end1,step1,start2,end2,step2,... (end and step
+    of the last range may be left out) -> [(numbers, description), ...]."""
+    vals = [int(v) for v in txt.replace(";", ",").replace(" ", ",").split(",") if v]
+    if not vals:
+        raise ValueError("no scan numbers")
+    out = []
+    for k in range(0, len(vals), 3):
+        a, b, step = (vals[k:k + 3] + [None, None])[:3]
+        b = a if b is None else b
+        step = abs(step or 1)
+        if b < a:
+            a, b = b, a
+        out.append((list(range(a, b + 1, step)),
+                    f"{a}" if a == b else f"{a} to {b} step {step}"))
+    return out
+
+
+def format_ranges(numbers):
+    """Scan numbers -> 'start1,end1,step1,start2,...' as read by parse_ranges."""
+    nums = list(numbers)
+    out, k = [], 0
+    while k < len(nums):
+        a = nums[k]
+        if k + 1 < len(nums) and nums[k + 1] > a:
+            step = nums[k + 1] - a
+            j = k + 1
+            while j + 1 < len(nums) and nums[j + 1] - nums[j] == step:
+                j += 1
+            out.append(f"{a},{nums[j]},{step}")
+            k = j + 1
+        else:
+            out.append(f"{a},{a},1")
+            k += 1
+    return ",".join(out)
+
 
 class Core(SessionMixin, FollowMixin):
     """State and logic of the main window (see module docstring)."""
@@ -90,6 +127,8 @@ class Core(SessionMixin, FollowMixin):
         self.excluded = []  # list of (x0, x1)
         self.removed = set()  # x values of removed points
         self.ops = {"xexpr": "x", "yexpr": "y", "avg": 0, "op": "none", "other": None}
+        self.batch_scans = ""
+        self.batch_groups = ""
         self.corr_to_data = False
         self.labels = {"x": "", "y": "", "title": ""}
         self.results_path = None
@@ -461,6 +500,28 @@ class Core(SessionMixin, FollowMixin):
             step = 1
         sel = self.lst.curselection()
         self.show_scan_index((sel[0] if sel else 0) + d * step)
+        self.avg_off_if_changed()
+
+    def avg_off_if_changed(self):
+        """Switch 'Average marked' off when the marking no longer matches the
+        averaged scans (selection changed by hand); True if it was switched off."""
+        avg = self.avg_indices()
+        if avg and set(avg) != set(self.lst.curselection()):
+            self.ops["avg_scans"] = []
+            self.load_xy()
+            self.set_status("average of scans switched off")
+            return True
+        return False
+
+    def scan_list_changed(self):
+        """The user changed the selection in the scan list."""
+        avg = self.avg_indices()
+        if avg and set(avg) != set(self.lst.curselection()):
+            self.ops["avg_scans"] = []
+            self.select_scan()
+            self.set_status("average of scans switched off")
+            return
+        self.select_scan()
 
     def show_scan_index(self, i):
         i = min(max(i, 0), len(self.scans) - 1)
@@ -473,24 +534,16 @@ class Core(SessionMixin, FollowMixin):
         """Select scans by scan number from several ranges given as
         start1,end1,step1,start2,end2,step2,... (end and step of the last range
         may be left out), e.g. 863,905,6,950,960,1 for a batch fit."""
-        txt = self.var_rsel.get().replace(";", ",").replace(" ", ",")
         try:
-            vals = [int(v) for v in txt.split(",") if v]
-            if not vals:
-                raise ValueError
+            ranges = parse_ranges(self.var_rsel.get())
         except ValueError:
             messagebox.showinfo("Select scans", "Give scan numbers as "
                                 "start1,end1,step1,start2,end2,step2,...")
             return
         wanted, spans = [], []
-        for k in range(0, len(vals), 3):
-            a, b, step = (vals[k:k + 3] + [None, None])[:3]
-            b = a if b is None else b
-            step = abs(step or 1)
-            if b < a:
-                a, b = b, a
-            wanted += [n for n in range(a, b + 1, step) if n not in wanted]
-            spans.append(f"{a}" if a == b else f"{a} to {b} step {step}")
+        for nums, span in ranges:
+            wanted += [n for n in nums if n not in wanted]
+            spans.append(span)
         index = {scan_number(sc, i): i for i, sc in enumerate(self.scans)}
         found = [index[n] for n in wanted if n in index]
         missing = [n for n in wanted if n not in index]
@@ -501,6 +554,7 @@ class Core(SessionMixin, FollowMixin):
             self.lst.see(found[0])
             self.lst.activate(found[0])
             self.select_scan()  # programmatic selection sends no signal: show them
+            self.avg_off_if_changed()
         msg = f"Selected {len(found)} scans ({'; '.join(spans)})"
         if missing:
             msg += f"; not in file: {', '.join(map(str, missing[:10]))}" + \
@@ -583,15 +637,33 @@ class Core(SessionMixin, FollowMixin):
             var.set(str(default))
             return default
 
-    def scan_data(self, scan):
+    def avg_indices(self):
+        """List indices of the scans averaged by 'Average marked' (empty: off)."""
+        names = self.ops.get("avg_scans") or []
+        idx = {s.name: j for j, s in enumerate(self.scans)}
+        return [idx[n] for n in names if n in idx]
+
+    def scan_data(self, scan, use_avg=False):
         """x, y, err, counts for a scan with the current columns, weighting,
-        data operations and data corrections applied."""
+        data operations and data corrections applied.  use_avg: the shown data
+        is the average of the marked scans (if set) instead of the scan alone."""
         xc, yc, mc, ec = self.current_columns()
         x, y, e, counts = get_xy(scan, xc, yc, mc, ec, self._float(self.var_norm, 1.0),
                                  self._float(self.var_wa, 1.0), self._float(self.var_wb, 0.0),
                                  return_counts=True)
         ops = self.ops
         modified = False
+        avg_idx = self.avg_indices() if use_avg else []
+        if len(avg_idx) > 1:
+            sets = []
+            for j in avg_idx:
+                if self.resolve_scan(j):
+                    sets.append(get_xy(self.scans[j], xc, yc, mc, ec,
+                                       self._float(self.var_norm, 1.0),
+                                       self._float(self.var_wa, 1.0),
+                                       self._float(self.var_wb, 0.0)))
+            x, y, e = average_scans(sets)
+            modified = True
         if ops["op"] != "none" and ops["other"] is not None and ops["other"] < len(self.scans):
             b = get_xy(self.scans[ops["other"]], xc, yc, mc, ec,
                        self._float(self.var_norm, 1.0), self._float(self.var_wa, 1.0),
@@ -616,7 +688,7 @@ class Core(SessionMixin, FollowMixin):
         if self.scan is None:
             return
         try:
-            self.x, self.y, self.e, self.counts = self.scan_data(self.scan)
+            self.x, self.y, self.e, self.counts = self.scan_data(self.scan, use_avg=True)
         except Exception as exc:
             messagebox.showerror("Data error", str(exc))
             return
@@ -661,6 +733,9 @@ class Core(SessionMixin, FollowMixin):
             parts.append(f"x -> {o['xexpr']}")
         if o["yexpr"].strip() not in ("", "y"):
             parts.append(f"y -> {o['yexpr']}")
+        n = len(self.avg_indices())
+        if n > 1:
+            parts.append(f"average of {n} marked scans")
         if o["avg"]:
             parts.append(f"averaged to {o['avg']} pts")
         if o["op"] != "none" and o["other"] is not None:
@@ -1358,13 +1433,16 @@ class Core(SessionMixin, FollowMixin):
     def find_scan(self, row):
         """Index in the scan list of the scan a batch row belongs to, or None.  The
         scan is recognized by its name (and its file in folder mode), so saved
-        results find their scans again when the same data are loaded."""
+        results find their scans again when the same data are loaded.  A row of
+        averaged scans belongs to the first of them."""
+        name = (row.get("_avg_scans") or [row.get("scan")])[0]
+
         def same(scan):
             src, rsrc = getattr(scan, "path", None), row.get("_source")
             if src and rsrc:  # folder files: by file (labels appear only once read)
                 return os.path.abspath(src) == os.path.abspath(rsrc) and \
-                    (getattr(scan, "pending", False) or scan.name == row.get("scan"))
-            return scan.name == row.get("scan")
+                    (getattr(scan, "pending", False) or scan.name == name)
+            return scan.name == name
 
         i = row.get("list_index")
         if isinstance(i, int) and 0 <= i < len(self.scans) and same(self.scans[i]):
@@ -1722,19 +1800,24 @@ class Core(SessionMixin, FollowMixin):
             ("average to N points (AV, 0 = off)", str(o["avg"])),
             ("combine with scan (AS, AP)", (other, names)),
             ("operation", (o["op"], list(COMBINE_OPS))),
+            ("average of scans (names, comma separated; empty = off)",
+             ", ".join(o.get("avg_scans") or [])),
             ("apply corrections to data instead of fit",
              (str(self.corr_to_data), ["False", "True"])),
-        ], note="Operations are applied in the order combine, transform, average, every "
-                "time a scan is loaded (also in batch fits).")
+        ], note="Operations are applied in the order average of scans, combine, transform, "
+                "average to N points, every time a scan is loaded (also in batch fits; "
+                "the average of scans is not used in batch runs). 'Average marked' "
+                "below the scan list fills the scans from the list selection.")
         if not d.result:
             return
-        xe, ye, avg, oth, op, ctd = d.result
+        xe, ye, avg, oth, op, avs, ctd = d.result
         try:
             avg = int(avg or 0)
         except ValueError:
             avg = 0
         self.ops = {"xexpr": xe or "x", "yexpr": ye or "y", "avg": avg, "op": op,
-                    "other": names.index(oth) - 1 if oth != NONE else None}
+                    "other": names.index(oth) - 1 if oth != NONE else None,
+                    "avg_scans": [n.strip() for n in avs.split(",") if n.strip()]}
         self.corr_to_data = ctd == "True"
         self.load_xy(keep_range=False)
 
@@ -1956,6 +2039,11 @@ class Core(SessionMixin, FollowMixin):
         """Scan identification, column averages, temperatures and metadata."""
         row = {"scan": scan.name, "scan_number": scan_number(scan, index), "list_index": index,
                "_source": getattr(scan, "path", None) or self.path}
+        avg = [self.scans[j].name for j in self.avg_indices()]
+        if len(avg) > 1 and scan is self.scan:
+            # its own row in the results, apart from the single scan
+            row["scan"] = f"avg {avg[0]}..{avg[-1]} ({len(avg)})"
+            row["_avg_scans"] = avg
         temps = set(temperature_columns(scan))
         for col, arr in scan.columns.items():
             row[f"<{col}>"] = float(np.nanmean(arr))
@@ -1988,6 +2076,7 @@ class Core(SessionMixin, FollowMixin):
         """Show one scan of a batch with the model it was fitted with (its own
         peaks, types, values, range and columns)."""
         st = row.get("_state")
+        self.ops["avg_scans"] = list(row.get("_avg_scans") or [])
         self.show_scan_index(row["list_index"])
         if st:
             self.push_undo()
@@ -2126,23 +2215,57 @@ class Core(SessionMixin, FollowMixin):
                             if not start[f"p{k}_center"].expr]
         self.estimate(quiet=True, n=len(guesses), keep=False)
 
+    def average_marked(self):
+        """Show (and fit) the point-by-point average of the marked scans; with
+        fewer than two scans marked, switch the average off."""
+        sel = list(self.lst.curselection())
+        if len(sel) < 2:
+            if self.ops.get("avg_scans"):
+                self.ops["avg_scans"] = []
+                self.load_xy()
+                self.set_status("average of scans switched off")
+            else:
+                messagebox.showinfo("Average marked", "Select two or more scans in the "
+                                    "list (shift/cmd-click, or 'select start,end,step').")
+            return
+        for i in sorted(sel, reverse=True):
+            if i < len(self.scans):
+                self.resolve_scan(i)
+        sel = [i for i in self.lst.curselection() if i < len(self.scans)]
+        self.ops["avg_scans"] = [self.scans[i].name for i in sel]
+        self.select_scan()
+        self.set_status(f"showing the average of {len(sel)} scans; mark fewer than two "
+                        "and press 'Average marked' again to switch it off")
+
     BATCH_RUN = ("fit", "summation")
 
     def batch_fit(self):
-        """Batch run over the selected scans: either fitting or summation (SU)."""
+        """Batch run over the selected scans (one is enough, e.g. with average
+        groups given as scan ranges): either fitting or summation (SU).
+        Every scan is used alone, also while 'Average marked' is on."""
+        avg = self.ops.get("avg_scans")
+        self.ops["avg_scans"] = []
+        try:
+            self._batch_fit()
+        finally:
+            self.ops["avg_scans"] = avg
+
+    def _batch_fit(self):
         self.batch_link = None  # fits of this run must not change an older window
         sel = list(self.lst.curselection())
-        if len(sel) < 2:
-            messagebox.showinfo("Batch run", "Select two or more scans in the list "
-                                "(shift/cmd-click, or 'select start,end,step,...').")
-            return
+        if len(sel) > 1:  # marked scans pre-fill the scans field
+            self.batch_scans = format_ranges(scan_number(self.scans[i], i) for i in sel)
         count_choices = ["as found in each scan"] + [f"always {k}" for k in range(1, 11)]
         d = FormDialog(self, "Batch run", [
             ("run", (self.BATCH_RUN[0], list(self.BATCH_RUN))),
             ("fit: start each fit from", (self.BATCH_START[2], list(self.BATCH_START))),
             ("fit: number of peaks (estimates)", (count_choices[0], count_choices)),
             ("summation: background points left, right",
-             f"{self.var_su_left.get()}, {self.var_su_right.get()}")],
+             f"{self.var_su_left.get()}, {self.var_su_right.get()}"),
+            ("scans: start1,end1,step1,start2,... (empty = the marked scans)",
+             self.batch_scans),
+            ("average groups: N, or start1,end1,step1,start2,... (empty = single scans)",
+             self.batch_groups)],
             note="fit: the current model is fitted to every scan.\n"
                  "  previous result: each fit starts where the last one ended (slowly "
                  "changing series).\n  same starting parameters: every scan starts from the "
@@ -2155,8 +2278,34 @@ class Core(SessionMixin, FollowMixin):
                  "here); the following scans start from the previous result or from that "
                  "estimate.\n"
                  "summation: no fit; the data in the fit range are integrated above a "
-                 "straight background through the given numbers of outer points.")
+                 "straight background through the given numbers of outer points.\n"
+                 "scans: scan numbers as in the select field; replaces the marking "
+                 "in the list.\n"
+                 "average groups: each group of scans is averaged (as 'Average marked') "
+                 "and run as one. A single number N: groups of N consecutive marked "
+                 "scans (a shorter last group is kept). Ranges as in the select field: "
+                 "every start,end,step range is one group, independent of the marking.")
         if not d.result:
+            return
+        self.batch_scans = d.result[4].strip()
+        self.batch_groups = d.result[5].strip()
+        if self.batch_scans:
+            try:
+                ranges = parse_ranges(self.batch_scans)
+            except ValueError:
+                messagebox.showerror("Batch run", "Scans: give scan numbers as "
+                                     "start1,end1,step1,start2,end2,step2,...")
+                return
+            index = {scan_number(sc, i): i for i, sc in enumerate(self.scans)}
+            sel = []
+            for nums, _ in ranges:
+                sel += [index[m] for m in nums if m in index and index[m] not in sel]
+        if not sel and not (self.batch_groups and re.search(r"[,;\s]", self.batch_groups)):
+            messagebox.showinfo("Batch run", "No scans: mark scans in the list, or give "
+                                "scan numbers in the 'scans' field.")
+            return
+        units = self.batch_units(sel, self.batch_groups)
+        if units is None:
             return
         if d.result[0] == self.BATCH_RUN[1]:
             try:
@@ -2166,7 +2315,7 @@ class Core(SessionMixin, FollowMixin):
                 messagebox.showerror("Batch run", "Summation: give the background points, "
                                      "e.g. '5, 5'.")
                 return
-            self.batch_summation(sel, su)
+            self.batch_summation(units, su)
             return
         mode = d.result[1]
         nfix = 0 if d.result[2] == count_choices[0] else int(d.result[2].split()[1])
@@ -2179,7 +2328,8 @@ class Core(SessionMixin, FollowMixin):
         start = copy.deepcopy(self.params)
         start_peaks = list(self.model.peaks)
         rows = []
-        for i in sel:
+        for i, group in units:
+            self.ops["avg_scans"] = group
             self.lst.selection_clear(0, END)
             self.lst.selection_set(i)
             self.select_scan()
@@ -2205,11 +2355,46 @@ class Core(SessionMixin, FollowMixin):
             self.lst.selection_set(i)
         self.merge_rows(rows)
 
-    def batch_summation(self, sel, su):
-        """Batch run of SU: integral above a straight background for every scan,
-        using each scan's fit range (or its full range)."""
+    def batch_units(self, sel, groups):
+        """[(list index shown, names averaged or []), ...] for a batch run over the
+        marked scans `sel`, with optional average groups (see batch dialog)."""
+        if not groups:
+            return [(i, []) for i in sel]
+        try:
+            vals = [int(v) for v in re.split(r"[,;\s]+", groups) if v]
+            ranges = parse_ranges(groups) if len(vals) > 1 else None
+        except ValueError:
+            vals, ranges = [], None
+        if not vals or (ranges is None and vals[0] < 1):
+            messagebox.showerror("Batch run", "Average groups: give a group size N, or "
+                                 "scan number ranges start1,end1,step1,start2,...")
+            return None
+        if ranges is None:
+            n = vals[0]
+            idx_groups = [sel[k:k + n] for k in range(0, len(sel), n)]
+        else:
+            index = {scan_number(sc, i): i for i, sc in enumerate(self.scans)}
+            idx_groups = [[index[m] for m in nums if m in index] for nums, _ in ranges]
+            idx_groups = [g for g in idx_groups if g]
+        units = []
+        for g in idx_groups:
+            for i in sorted(g, reverse=True):
+                self.resolve_scan(i)
+            g = [i for i in g if i < len(self.scans)]
+            if g:
+                units.append((g[0], [self.scans[i].name for i in g] if len(g) > 1 else []))
+        if not units:
+            messagebox.showerror("Batch run", "Average groups: none of the scans found.")
+            return None
+        return units
+
+    def batch_summation(self, units, su):
+        """Batch run of SU: integral above a straight background for every scan
+        (or group of averaged scans), using the fit range (or the full range)."""
         rows = []
-        for i in sel:
+        sel = [i for i, _ in units]
+        for i, group in units:
+            self.ops["avg_scans"] = group
             self.lst.selection_clear(0, END)
             self.lst.selection_set(i)
             self.select_scan()
@@ -2226,5 +2411,5 @@ class Core(SessionMixin, FollowMixin):
         self.lst.selection_clear(0, END)
         for i in sel:
             self.lst.selection_set(i)
-        self.set_status(f"Summation of {len(rows)} scans ({su[0]}+{su[1]} background points)")
+        self.set_status(f"Summation of {len(rows)} scans or groups ({su[0]}+{su[1]} background points)")
         self.merge_rows(rows, kind="sum")

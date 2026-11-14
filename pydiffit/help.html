@@ -158,6 +158,7 @@ between scans of the same file keeps the model.</div>
 <p><i>Data &gt; Transform / combine data</i> changes the data. The operations are applied every time a scan is loaded, also in batch fits, in this order:</p>
 <table>
   <tr><th>Operation</th><th>What it does</th></tr>
+  <tr><td>Average of scans</td><td>Point-by-point average of several scans, shown and fitted like a single scan. Mark the scans in the list and press <i>Average marked</i> (or <i>Data &gt; Average marked scans</i>); press it with fewer than two marked to switch back. Only the x range covered by all scans is kept; scans with other points are interpolated onto the first. Errors: sqrt(&Sigma;e&sup2;)/N. Not used in batch runs.</td></tr>
   <tr><td>Combine with scan</td><td>Add, average, subtract or append another scan. If its points differ, it is interpolated onto the current scan.</td></tr>
   <tr><td>New x =</td><td>Any numpy expression of x and y, for example <code>(x-0.1)*2</code> or <code>4*pi*sin(radians(x/2))/1.54</code>.</td></tr>
   <tr><td>New y =</td><td>Expression for y, for example <code>y*10</code> or <code>y/x</code>. Errors are propagated.</td></tr>
@@ -283,9 +284,19 @@ usual numpy functions, <code>erf</code> and <code>erfc</code> are available.</p>
 
 <h2 id="batch">Batch fitting</h2>
 <ol>
-  <li><b>Select scans.</b> Shift- or Cmd-click in the list, or type ranges as <i>start,end,step</i> into the <i>select</i> field, several in a row, and press <i>Select</i>, for example 863,905,6,950,960,1 (scans 863 to 905 step 6, then 950 to 960). End and step of the last range may be left out. Scan numbers not in the file are reported.</li>
+  <li><b>Select scans.</b> Shift- or Cmd-click in the list, or type ranges as <i>start,end,step</i> into the <i>select</i> field, several in a row, and press <i>Select</i>, for example 863,905,6,950,960,1 (scans 863 to 905 step 6, then 950 to 960). End and step of the last range may be left out. Scan numbers not in the file are reported. Alternatively, give the scan numbers in the <i>scans</i> field of the batch dialog (same syntax); they replace the marking. Two or more marked scans pre-fill this field, so it can be edited there. One marked scan is enough: it is fitted alone, or, with scan ranges in the <i>average groups</i> field, the scans are chosen there.</li>
   <li><b>Press Batch run</b> and choose the kind of run: <i>fit</i> or <i>summation (SU)</i>.</li>
 </ol>
+<h3>Groups of averaged scans</h3>
+<p>The <i>average groups</i> field of the batch dialog averages groups of scans (as <i>Average marked</i>) and runs
+each average as one data set, for fits and summations. Leave it empty for single scans.</p>
+<ul>
+  <li>A single number <i>N</i>: groups of N consecutive marked scans, e.g. 3 for scans 1&ndash;3, 4&ndash;6, ... A shorter last group is kept.</li>
+  <li>Ranges as in the <i>select</i> field, <i>start1,end1,step1,start2,end2,step2,...</i>: every range is one group, for example
+  10,14,1,20,24,1 averages 10&ndash;14 and 20&ndash;24. The marking in the list is not used then.</li>
+</ul>
+<p>A group's row is called <code>avg first..last (N)</code>, so it does not replace the rows of the single scans.
+Clicking it shows the average again, ready to fit by hand.</p>
 <h3>Summation run</h3>
 <p>No fit is made. Every scan is integrated over its fit range above a straight background through
 the given numbers of outer points, for example <code>5, 5</code>. The results window

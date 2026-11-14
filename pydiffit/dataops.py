@@ -61,3 +61,34 @@ def combine(a, b, op):
     if op == "subtract":
         return xa, ya - yb, np.hypot(ea, eb)
     return a
+
+
+def average_scans(sets):
+    """Point-by-point average of several data sets (x, y, e) on the x grid of
+    the first one, restricted to the x range all sets cover; the others are
+    interpolated where their points differ.  Errors: sqrt(sum e^2) / N."""
+    srt = []
+    for sx, sy, se in sets:
+        sx, sy, se = (np.asarray(v, float) for v in (sx, sy, se))
+        if len(sx):
+            order = np.argsort(sx, kind="stable")
+            srt.append((sx[order], sy[order], se[order]))
+    if not srt:
+        raise ValueError("no data to average")
+    lo = max(s[0][0] for s in srt)
+    hi = min(s[0][-1] for s in srt)
+    x0 = srt[0][0]
+    keep = (x0 >= lo) & (x0 <= hi)
+    if keep.sum() < 2:
+        raise ValueError("the marked scans do not overlap in x")
+    x = x0[keep]
+    tol = 1e-9 * (np.ptp(x) + 1)
+    ys, es = [], []
+    for sx, sy, se in srt:
+        if len(sx) == len(x0) and np.allclose(sx[keep], x, rtol=0, atol=tol):
+            ys.append(sy[keep])
+            es.append(se[keep])
+        else:
+            ys.append(np.interp(x, sx, sy))
+            es.append(np.interp(x, sx, se))
+    return x, np.mean(ys, axis=0), np.sqrt(np.sum(np.square(es), axis=0)) / len(srt)
