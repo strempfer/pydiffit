@@ -42,6 +42,19 @@ def average(x, y, e, npoints):
     return np.array(nx), np.array(ny), np.array(ne)
 
 
+def interp_err(x, xp, yp, ep):
+    """Linear interpolation of yp onto x with its error propagated:
+    y = (1-t) y1 + t y2  ->  e = sqrt((1-t)^2 e1^2 + t^2 e2^2).  Outside xp the
+    end values are used, as np.interp does."""
+    y = np.interp(x, xp, yp)
+    if len(xp) < 2:
+        return y, np.full(len(x), float(ep[0]))
+    k = np.clip(np.searchsorted(xp, x, side="right") - 1, 0, len(xp) - 2)
+    dx = xp[k + 1] - xp[k]
+    t = np.clip(np.where(dx > 0, (x - xp[k]) / np.where(dx > 0, dx, 1), 0), 0, 1)
+    return y, np.hypot((1 - t) * ep[k], t * ep[k + 1])
+
+
 def combine(a, b, op):
     """Combine data sets a=(x,y,e) and b=(x,y,e).  b is interpolated onto
     a's x values when the points differ."""
@@ -52,8 +65,8 @@ def combine(a, b, op):
         order = np.argsort(x, kind="stable")
         return x[order], np.concatenate([ya, yb])[order], np.concatenate([ea, eb])[order]
     if len(xa) != len(xb) or not np.allclose(xa, xb, rtol=0, atol=1e-9 * (np.ptp(xa) + 1)):
-        yb = np.interp(xa, xb, yb)
-        eb = np.interp(xa, xb, eb)
+        order = np.argsort(xb, kind="stable")
+        yb, eb = interp_err(xa, xb[order], yb[order], eb[order])
     if op == "add (sum)":
         return xa, ya + yb, np.hypot(ea, eb)
     if op == "average":
@@ -66,7 +79,8 @@ def combine(a, b, op):
 def average_scans(sets):
     """Point-by-point average of several data sets (x, y, e) on the x grid of
     the first one, restricted to the x range all sets cover; the others are
-    interpolated where their points differ.  Errors: sqrt(sum e^2) / N."""
+    interpolated where their points differ (errors propagated through the
+    interpolation).  Errors: sqrt(sum e^2) / N."""
     srt = []
     for sx, sy, se in sets:
         sx, sy, se = (np.asarray(v, float) for v in (sx, sy, se))
@@ -89,6 +103,7 @@ def average_scans(sets):
             ys.append(sy[keep])
             es.append(se[keep])
         else:
-            ys.append(np.interp(x, sx, sy))
-            es.append(np.interp(x, sx, se))
+            iy, ie = interp_err(x, sx, sy, se)
+            ys.append(iy)
+            es.append(ie)
     return x, np.mean(ys, axis=0), np.sqrt(np.sum(np.square(es), axis=0)) / len(srt)
