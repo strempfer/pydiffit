@@ -700,10 +700,16 @@ class App(Core, W.QMainWindow):
         rsel.setToolTip("scan numbers: start,end,step for each range, several ranges in a row")
         self.var_rsel = LineVar(rsel)
         L.addWidget(hbox("select", rsel, button("Select", self.select_range), stretch=False))
+        shm = W.QCheckBox("show marked scans")
+        shm.setChecked(True)
+        shm.setToolTip("draw the other marked scans behind the shown data "
+                       "(off: only the shown data / average)")
+        shm.toggled.connect(lambda on: self.redraw(rescale_y=True))
+        self.var_show_marked = CheckVar(shm)
         L.addWidget(hbox(button("Average marked", self.average_marked,
                                 tip="show and fit the average of the marked scans; with "
                                     "fewer than two marked: back to single scans"),
-                         stretch=False))
+                         shm, stretch=False))
         grid = W.QGridLayout()
         self.cb = {}
         for i, (key, lab) in enumerate([("x", "X"), ("y", "Y"), ("mon", "Monitor"),

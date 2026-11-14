@@ -12,7 +12,8 @@ class SessionMixin:
     SESSION_FIELDS = ("var_norm", "var_wa", "var_wb", "var_nest", "var_keep", "var_link",
                       "var_auto_est", "var_auto_fit",
                       "cb_type", "cb_method", "var_maxfev", "var_su_left", "var_su_right",
-                      "var_step", "var_logy", "var_logx", "var_deriv", "var_peaks", "var_resid")
+                      "var_step", "var_logy", "var_logx", "var_deriv", "var_peaks", "var_resid",
+                      "var_show_marked")
 
     def session_dict(self):
         """Everything needed to continue later: data, scan and columns, data

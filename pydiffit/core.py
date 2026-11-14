@@ -726,6 +726,10 @@ class Core(SessionMixin, FollowMixin):
                 out.append((sc.name, np.asarray(x, float), np.asarray(y, float)))
         return out
 
+    def shown_overlay(self):
+        """The other marked scans as drawn: none with 'show marked scans' off."""
+        return getattr(self, "_overlay", []) if self.var_show_marked.get() else []
+
     def update_ops_label(self):
         o = self.ops
         parts = []
@@ -1639,7 +1643,7 @@ class Core(SessionMixin, FollowMixin):
             return
         m = self.mask()
         deriv = self.derivative_view()
-        overlay = getattr(self, "_overlay", [])
+        overlay = self.shown_overlay()
         cmap = matplotlib.colormaps["viridis"]
         for k, (_, xo, yo) in enumerate(overlay):
             if deriv:
@@ -1760,7 +1764,7 @@ class Core(SessionMixin, FollowMixin):
         if not vis.any():
             vis = np.ones_like(self.x, bool)
         vals = [self.y[vis] - self.e[vis], self.y[vis] + self.e[vis]]
-        for _, xo, yo in getattr(self, "_overlay", []):
+        for _, xo, yo in self.shown_overlay():
             vals.append(yo[(xo >= min(lo_x, hi_x)) & (xo <= max(lo_x, hi_x))])
         if self.result is not None and self.show_model:
             xs = self.x[vis]

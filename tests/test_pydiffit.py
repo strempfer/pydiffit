@@ -1046,7 +1046,7 @@ def test_average_scans():
     nx, ny, ne = average_scans([a, b, a])
     assert nx[0] == 1 and nx[-1] == 10  # overlapping range only
     assert np.allclose(ny, 2 * nx)
-    assert np.allclose(ne, np.sqrt(3) / 3)
+    assert np.allclose(ne, np.sqrt(2.5) / 3)  # midpoints of b: e = sqrt(0.5)
 
 
 def test_batch_average_groups(monkeypatch):
@@ -1129,3 +1129,22 @@ def test_format_ranges_roundtrip():
     nums = [3, 5, 7, 8, 20, 30, 40, 41]
     txt = format_ranges(nums)
     assert [m for r, _ in parse_ranges(txt) for m in r] == nums
+
+
+def test_show_marked_scans_toggle(monkeypatch):
+    """'show marked scans' off hides the marked scans behind the average only."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(0,))
+    try:
+        w.lst.selection_clear(0, core.END)
+        for i in (0, 1, 2):
+            w.lst.selection_set(i)
+        w.average_marked()
+        y = w.y.copy()
+        n_on = len(w.ax.lines)
+        w.var_show_marked.set(False)
+        assert len(w.ax.lines) == n_on - 2
+        assert np.array_equal(w.y, y) and w.avg_indices() == [0, 1, 2]
+        w.var_show_marked.set(True)
+        assert len(w.ax.lines) == n_on
+    finally:
+        w.close()
