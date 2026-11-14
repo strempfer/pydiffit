@@ -1076,11 +1076,14 @@ def test_average_marked_keeps_marking_and_switches_off(monkeypatch):
         w.average_marked()
         assert w.lst.curselection() == (0, 1, 2)
         assert w.avg_indices() == [0, 1, 2]
+        assert w.ax.get_title().startswith("average of 3 scans")
+        assert w.btn_avg.text() == "Average ON (3)"
         from PySide6.QtCore import QItemSelectionModel
         # a plain click: replaces the selection and sends the signal
         w.lst.w.setCurrentRow(3, QItemSelectionModel.ClearAndSelect)
         assert w.avg_indices() == []
         assert w.scan is w.scans[3]
+        assert w.ax.get_title() == w.scans[3].name and w.btn_avg.text() == "Average marked"
         w.lst.selection_clear(0, core.END)
         for i in (0, 1):
             w.lst.selection_set(i)

@@ -145,6 +145,9 @@ class Core(SessionMixin, FollowMixin):
     def set_busy(self, busy):
         pass
 
+    def update_avg_button(self, n):
+        pass
+
     def bind_escape(self, func):
         pass
 
@@ -726,6 +729,11 @@ class Core(SessionMixin, FollowMixin):
                 out.append((sc.name, np.asarray(x, float), np.asarray(y, float)))
         return out
 
+    def avg_label(self):
+        """'N scans: first … last' while 'Average marked' is on, else None."""
+        names = [self.scans[j].name for j in self.avg_indices()]
+        return f"{len(names)} scans: {names[0]} … {names[-1]}" if len(names) > 1 else None
+
     def shown_overlay(self):
         """The other marked scans as drawn: none with 'show marked scans' off."""
         return getattr(self, "_overlay", []) if self.var_show_marked.get() else []
@@ -738,6 +746,7 @@ class Core(SessionMixin, FollowMixin):
         if o["yexpr"].strip() not in ("", "y"):
             parts.append(f"y -> {o['yexpr']}")
         n = len(self.avg_indices())
+        self.update_avg_button(n if n > 1 else 0)
         if n > 1:
             parts.append(f"average of {n} marked scans")
         if o["avg"]:
@@ -1655,13 +1664,15 @@ class Core(SessionMixin, FollowMixin):
             ax.plot(xo, yo, "-", lw=0.8, alpha=0.6, zorder=1,
                     color=cmap(k / max(1, len(overlay) - 1)),
                     label=f"{len(overlay)} other selected" if k == 0 else None)
+        avg = self.avg_label()
+        data_label = f"average ({len(self.avg_indices())} scans)" if avg else "data"
         if deriv:  # knife edges: dy/dx shows the beam profile
             xd, yd, ed = self.derivative_data(m)
             ax.errorbar(xd, yd, ed, fmt="o", ms=3, color="tab:blue", ecolor="tab:blue",
-                        elinewidth=0.6, label="data dy/dx", zorder=2)
+                        elinewidth=0.6, label=f"{data_label} dy/dx", zorder=2)
         else:
             ax.errorbar(self.x[m], self.y[m], self.e[m], fmt="o", ms=3, color="tab:blue",
-                        ecolor="tab:blue", elinewidth=0.6, label="data", zorder=2)
+                        ecolor="tab:blue", elinewidth=0.6, label=data_label, zorder=2)
             if (~m).any():
                 ax.plot(self.x[~m], self.y[~m], "x", ms=4, color="gray", zorder=1,
                         label="not fitted")
@@ -1696,7 +1707,8 @@ class Core(SessionMixin, FollowMixin):
         (axr if self.var_resid.get() else ax).set_xlabel(xl)
         ax.set_ylabel(f"d({self.labels['y'] or yc})/dx" if deriv else (self.labels["y"] or yc))
         ax.tick_params(labelbottom=not self.var_resid.get())
-        ax.set_title(self.labels["title"] or (self.scan.name if self.scan else ""), fontsize=10)
+        ax.set_title(self.labels["title"] or (f"average of {avg}" if avg else
+                                              self.scan.name if self.scan else ""), fontsize=10)
         if self.var_logy.get():
             ax.set_yscale("log")
         if self.var_logx.get():

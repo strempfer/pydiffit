@@ -706,10 +706,10 @@ class App(Core, W.QMainWindow):
                        "(off: only the shown data / average)")
         shm.toggled.connect(lambda on: self.redraw(rescale_y=True))
         self.var_show_marked = CheckVar(shm)
-        L.addWidget(hbox(button("Average marked", self.average_marked,
-                                tip="show and fit the average of the marked scans; with "
-                                    "fewer than two marked: back to single scans"),
-                         shm, stretch=False))
+        self.btn_avg = button("Average marked", self.average_marked,
+                              tip="show and fit the average of the marked scans; with "
+                                  "fewer than two marked: back to single scans")
+        L.addWidget(hbox(self.btn_avg, shm, stretch=False))
         grid = W.QGridLayout()
         self.cb = {}
         for i, (key, lab) in enumerate([("x", "X"), ("y", "Y"), ("mon", "Monitor"),
@@ -932,6 +932,12 @@ class App(Core, W.QMainWindow):
 
     def schedule(self, fn):
         QtCore.QTimer.singleShot(0, fn)  # next round of the event loop
+
+    def update_avg_button(self, n):
+        """'Average ON (n)' in bold red while the average of n scans is shown."""
+        b = self.btn_avg
+        b.setText(f"Average ON ({n})" if n else "Average marked")
+        b.setStyleSheet("font-weight: bold; color: firebrick;" if n else "")
 
     def set_busy(self, busy):
         if busy:
