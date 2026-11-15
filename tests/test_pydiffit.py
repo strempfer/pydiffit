@@ -1203,3 +1203,17 @@ def test_fit_range_beyond_data_widens_view(monkeypatch):
         assert np.allclose(w.ax.get_xlim(), (lo0, hi0))
     finally:
         w.close()
+
+
+def test_combine_with_scan_of_other_columns():
+    """Combining with a scan sent from the batch results for another peak uses that
+    scan's own quantity (p2_integral) when it has no p1_integral."""
+    from pydiffit import core
+    from pydiffit.readers import Scan
+    x = np.arange(5.0)
+    other = Scan("b", {"T": x, "p2_integral": 2 * x, "p2_integral_err": x},
+                 default_x="T", default_y="p2_integral")
+    assert core.Core.other_columns(other, "T", "p1_integral", None, "p1_integral_err") \
+        == ("T", "p2_integral", None, "p2_integral_err")
+    assert core.Core.other_columns(other, "T", "p2_integral", "mon", None) \
+        == ("T", "p2_integral", None, None)

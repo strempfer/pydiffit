@@ -658,6 +658,24 @@ class Core(SessionMixin, FollowMixin):
         idx = {s.name: j for j, s in enumerate(self.scans)}
         return [idx[n] for n in names if n in idx]
 
+    @staticmethod
+    def other_columns(scan, xc, yc, mc, ec):
+        """Columns of the scan to combine with: the current ones where it has them,
+        else its own defaults, e.g. p2_integral (with p2_integral_err) when
+        p1_integral is shown and both were sent from the batch results."""
+        cols = scan.columns
+        x = xc if xc in cols else scan.default_x
+        y = yc if yc in cols else scan.default_y
+        m = mc if mc in cols else None
+        if ec in cols and y == yc:
+            e = ec
+        elif ec and y + "_err" in cols:
+            e = y + "_err"
+        else:
+            e = scan.meta.get("error_column") if ec else None
+            e = e if e in cols else None
+        return x, y, m, e
+
     def scan_data(self, scan, use_avg=False):
         """x, y, err, counts for a scan with the current columns, weighting,
         data operations and data corrections applied.  use_avg: the shown data
@@ -680,7 +698,8 @@ class Core(SessionMixin, FollowMixin):
             x, y, e = average_scans(sets)
             modified = True
         if ops["op"] != "none" and ops["other"] is not None and ops["other"] < len(self.scans):
-            b = get_xy(self.scans[ops["other"]], xc, yc, mc, ec,
+            other = self.scans[ops["other"]]
+            b = get_xy(other, *self.other_columns(other, xc, yc, mc, ec),
                        self._float(self.var_norm, 1.0), self._float(self.var_wa, 1.0),
                        self._float(self.var_wb, 0.0))
             x, y, e = combine((x, y, e), b, ops["op"])
