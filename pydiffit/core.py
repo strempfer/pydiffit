@@ -793,7 +793,19 @@ class Core(SessionMixin, FollowMixin):
             xmin, xmax = xmax, xmin
         self.model.xl = xmin
         if draw:
-            self.redraw()
+            # a fit range beyond the data widens the view to show how the fit
+            # continues; Full (range_user off) returns to the default view
+            beyond = self.range_beyond_data()
+            self.redraw(autoscale=not self.range_user or beyond
+                        or getattr(self, "_view_widened", False))
+            self._view_widened = beyond
+
+    def range_beyond_data(self):
+        """The user's fit range reaches past the data on either side."""
+        xmin, xmax = self.get_range()
+        if not self.range_user or xmin is None or self.x is None or not len(self.x):
+            return False
+        return xmin < np.nanmin(self.x) or xmax > np.nanmax(self.x)
 
     def user_range(self):
         self.range_user = True
@@ -1735,6 +1747,9 @@ class Core(SessionMixin, FollowMixin):
             allx = [self.x] + [o[1] for o in overlay]
             lo = float(min(np.nanmin(a) for a in allx))
             hi = float(max(np.nanmax(a) for a in allx))
+            if self.range_beyond_data():
+                xmin, xmax = self.get_range()
+                lo, hi = min(lo, xmin), max(hi, xmax)
             pad = 0.025 * (hi - lo) if hi > lo else (abs(hi) * 0.05 or 1.0)
             if self.var_logx.get() and lo > 0:
                 ax.set_xlim(lo / 1.05, hi * 1.05)

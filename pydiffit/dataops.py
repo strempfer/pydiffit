@@ -4,7 +4,7 @@ import numpy as np
 
 from .models import eval_expression
 
-COMBINE_OPS = ("none", "add (sum)", "average", "subtract", "append")
+COMBINE_OPS = ("none", "add (sum)", "average", "subtract", "multiply", "divide", "append")
 
 
 def transform(x, y, e, xexpr="x", yexpr="y"):
@@ -73,6 +73,11 @@ def combine(a, b, op):
         return xa, (ya + yb) / 2, np.hypot(ea, eb) / 2
     if op == "subtract":
         return xa, ya - yb, np.hypot(ea, eb)
+    if op == "multiply":
+        return xa, ya * yb, np.hypot(ea * yb, ya * eb)
+    if op == "divide":  # points where b is 0 give inf/nan
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return xa, ya / yb, np.hypot(ea / yb, ya * eb / yb ** 2)
     return a
 
 

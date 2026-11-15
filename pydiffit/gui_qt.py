@@ -309,6 +309,11 @@ class FormDialogQt(W.QDialog):
                 w = W.QComboBox()
                 w.addItems([str(v) for v in default[1]])
                 w.setCurrentText(str(default[0]))
+                # long lists (e.g. all scans): a scrolling popup of ~80 % of the screen
+                # height instead of the native one over the whole screen and menu bar
+                w.setStyleSheet("QComboBox { combobox-popup: 0; }")
+                scr = self.screen().availableGeometry().height() if self.screen() else 800
+                w.setMaxVisibleItems(max(5, int(0.8 * scr / (w.fontMetrics().height() + 6))))
             else:
                 w = W.QLineEdit(str(default))
                 w.setMinimumWidth(320)

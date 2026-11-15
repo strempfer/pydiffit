@@ -194,6 +194,10 @@ def test_summation_and_dataops():
     assert len(ax) == 21 and ax[0] == -1 and ax[-1] == 1
     sx, sy, se = combine((x, y, e), (x, y, e), "subtract")
     assert np.allclose(sy, 0) and np.allclose(se, np.sqrt(2))
+    mx, my, me = combine((x, y, e), (x, 2 * y, e), "multiply")
+    assert np.allclose(my, 2 * y ** 2) and np.allclose(me, np.hypot(2 * y * e, y * e))
+    dx, dy, de = combine((x, y, e), (x, 2 * y, e), "divide")
+    assert np.allclose(dy, 0.5) and np.allclose(de, np.hypot(e / (2 * y), e / (4 * y)))
     px, py, pe = combine((x[:50], y[:50], e[:50]), (x[50:], y[50:], e[50:]), "append")
     assert np.allclose(px, x)
 
@@ -1180,5 +1184,22 @@ def test_select_field_history(monkeypatch):
         w.cb_rsel.setCurrentIndex(1)
         w.cb_rsel.activated.emit(1)
         assert w.lst.curselection() == (2, 3)
+    finally:
+        w.close()
+
+
+def test_fit_range_beyond_data_widens_view(monkeypatch):
+    """A fit range past the data widens the x view; Full restores the default."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(0,))
+    try:
+        w.full_range()
+        lo0, hi0 = w.ax.get_xlim()
+        span = w.x.max() - w.x.min()
+        w.var_xmin.set(f"{w.x.min():.12g}")
+        w.var_xmax.set(f"{w.x.max() + span:.12g}")
+        w.user_range()
+        assert w.ax.get_xlim()[1] >= w.x.max() + span
+        w.full_range()
+        assert np.allclose(w.ax.get_xlim(), (lo0, hi0))
     finally:
         w.close()
