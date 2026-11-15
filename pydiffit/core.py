@@ -533,6 +533,16 @@ class Core(SessionMixin, FollowMixin):
         self.lst.see(i)
         self.select_scan()
 
+    SELECT_HISTORY = 20
+
+    def remember_selection(self, text):
+        """Put a selection at the top of the select field's history (kept in the
+        settings, so it is there again at the next start)."""
+        hist = [h for h in self.settings.get("select_history", []) if h != text]
+        self.settings["select_history"] = ([text] + hist)[:self.SELECT_HISTORY]
+        save_settings(self.settings)
+        self.show_select_history()
+
     def select_range(self):
         """Select scans by scan number from several ranges given as
         start1,end1,step1,start2,end2,step2,... (end and step of the last range
@@ -558,6 +568,8 @@ class Core(SessionMixin, FollowMixin):
             self.lst.activate(found[0])
             self.select_scan()  # programmatic selection sends no signal: show them
             self.avg_off_if_changed()
+        if found:
+            self.remember_selection(self.var_rsel.get().strip())
         msg = f"Selected {len(found)} scans ({'; '.join(spans)})"
         if missing:
             msg += f"; not in file: {', '.join(map(str, missing[:10]))}" + \

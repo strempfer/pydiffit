@@ -1164,3 +1164,21 @@ def test_show_marked_scans_toggle(monkeypatch):
         assert len(w.ax.lines) == n_on
     finally:
         w.close()
+
+
+def test_select_field_history(monkeypatch):
+    """Selections that found scans go to the top of the select field's drop-down."""
+    core, w, bw = _qt_batch(monkeypatch, scans=(0,))
+    try:
+        w.settings["select_history"] = []
+        n = [core.scan_number(w.scans[i], i) for i in range(4)]
+        for text in (f"{n[0]},{n[1]},1", f"{n[2]},{n[3]},1", f"{n[0]},{n[1]},1"):
+            w.var_rsel.set(text)
+            w.select_range()
+        assert w.settings["select_history"] == [f"{n[0]},{n[1]},1", f"{n[2]},{n[3]},1"]
+        assert w.cb_rsel.count() == 2 and w.var_rsel.get() == f"{n[0]},{n[1]},1"
+        w.cb_rsel.setCurrentIndex(1)
+        w.cb_rsel.activated.emit(1)
+        assert w.lst.curselection() == (2, 3)
+    finally:
+        w.close()

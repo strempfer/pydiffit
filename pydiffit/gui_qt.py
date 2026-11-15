@@ -695,10 +695,18 @@ class App(Core, W.QMainWindow):
         self.var_step = LineVar(step)
         L.addWidget(hbox(button("< Prev", lambda: self.step_scan(-1)),
                          button("Next >", lambda: self.step_scan(1)), "step", step))
-        rsel = line(on_return=self.select_range)
-        rsel.setPlaceholderText("start1,end1,step1,start2,end2,step2,...")
-        rsel.setToolTip("scan numbers: start,end,step for each range, several ranges in a row")
-        self.var_rsel = LineVar(rsel)
+        rsel = W.QComboBox()  # editable, with the recent selections in the drop-down
+        rsel.setEditable(True)
+        rsel.setInsertPolicy(W.QComboBox.NoInsert)
+        rsel.setSizePolicy(W.QSizePolicy.Expanding, W.QSizePolicy.Fixed)
+        rsel.lineEdit().setPlaceholderText("start1,end1,step1,start2,end2,step2,...")
+        rsel.lineEdit().returnPressed.connect(self.select_range)
+        rsel.activated.connect(lambda _: self.select_range())
+        rsel.setToolTip("scan numbers: start,end,step for each range, several ranges in a row; "
+                        "the drop-down lists recent selections")
+        self.cb_rsel = rsel
+        self.var_rsel = LineVar(rsel.lineEdit())
+        self.show_select_history()
         L.addWidget(hbox("select", rsel, button("Select", self.select_range), stretch=False))
         shm = W.QCheckBox("show marked scans")
         shm.setChecked(True)
@@ -954,6 +962,15 @@ class App(Core, W.QMainWindow):
         except (RuntimeError, TypeError):
             pass
         self._esc.activated.connect(func)
+
+    def show_select_history(self):
+        """Fill the drop-down of the select field with the recent selections."""
+        text = self.var_rsel.get()
+        self.cb_rsel.blockSignals(True)
+        self.cb_rsel.clear()
+        self.cb_rsel.addItems(self.settings.get("select_history", []))
+        self.cb_rsel.setEditText(text)
+        self.cb_rsel.blockSignals(False)
 
     def select_peak_row(self, k):
         for i in range(self.ptree.topLevelItemCount()):
