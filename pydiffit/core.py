@@ -2254,6 +2254,8 @@ class Core(SessionMixin, FollowMixin):
                         "and press 'Average marked' again to switch it off")
 
     BATCH_RUN = ("fit", "summation")
+    BATCH_MODEL = ("no: estimates may change the model",
+                   "yes: keep current model, constraints, fixed parameters and bounds")
 
     def batch_fit(self):
         """Batch run over the selected scans (one is enough, e.g. with average
@@ -2281,7 +2283,8 @@ class Core(SessionMixin, FollowMixin):
             ("scans: start1,end1,step1,start2,... (empty = the marked scans)",
              self.batch_scans),
             ("average groups: N, or start1,end1,step1,start2,... (empty = single scans)",
-             self.batch_groups)],
+             self.batch_groups),
+            ("fit: keep the current model", (self.BATCH_MODEL[0], list(self.BATCH_MODEL)))],
             note="fit: the current model is fitted to every scan.\n"
                  "  previous result: each fit starts where the last one ended (slowly "
                  "changing series).\n  same starting parameters: every scan starts from the "
@@ -2300,7 +2303,14 @@ class Core(SessionMixin, FollowMixin):
                  "average groups: each group of scans is averaged (as 'Average marked') "
                  "and run as one. A single number N: groups of N consecutive marked "
                  "scans (a shorter last group is kept). Ranges as in the select field: "
-                 "every start,end,step range is one group, independent of the marking.")
+                 "every start,end,step range is one group, independent of the marking.\n"
+                 "keep the current model: e.g. fit the first scan by hand with constraints, "
+                 "then run with 'same starting parameters' or 'previous result' to start "
+                 "every fit from that fit; with the estimate modes the estimate only "
+                 "refreshes the start values (positions, heights, widths of the free "
+                 "peaks), never the peaks or constraints.\n"
+                 "With a fixed number of peaks (kept model, 'always N', or no estimates) "
+                 "the results have at most that many peaks, matched between scans.")
         if not d.result:
             return
         self.batch_scans = d.result[4].strip()
@@ -2335,6 +2345,7 @@ class Core(SessionMixin, FollowMixin):
             return
         mode = d.result[1]
         nfix = 0 if d.result[2] == count_choices[0] else int(d.result[2].split()[1])
+        keep_model = d.result[6] == self.BATCH_MODEL[1] and bool(self.model.peaks)
         # estimate the first scan: chosen, or no peaks defined yet (N and type from
         # the Peaks box); the later scans continue as 'previous' or 'same' mode
         first_est = mode in self.BATCH_START[3:]
@@ -2352,7 +2363,11 @@ class Core(SessionMixin, FollowMixin):
             if mode != self.BATCH_START[0] or (rows and not rows[-1]["ok"]):
                 self.params = copy.deepcopy(start)
                 self.model.peaks = list(start_peaks)
-            if mode == self.BATCH_START[2]:
+            if keep_model and (mode == self.BATCH_START[2] or (first_est and not rows)):
+                self.reestimate()
+                if not rows:
+                    start = copy.deepcopy(self.params)
+            elif mode == self.BATCH_START[2]:
                 self.batch_estimate(start, start_peaks, nfix)
             elif (auto or first_est) and not rows:
                 if auto:
@@ -2366,6 +2381,11 @@ class Core(SessionMixin, FollowMixin):
                 self.result = None
             rows.append(self.result_row(self.scans[i], i))
             self.process_events()
+        # fixed number of peaks: at most that many in the results (batch.match_peaks)
+        if keep_model or mode != self.BATCH_START[2] or nfix:
+            limit = max([len(r["peaks"].split()) for r in rows] + [nfix])
+            for r in rows:
+                r["_max_peaks"] = limit
         self.lst.selection_clear(0, END)
         for i in sel:
             self.lst.selection_set(i)

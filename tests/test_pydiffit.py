@@ -230,6 +230,19 @@ def test_match_peaks_narrow_and_broad_same_center():
     assert new[1]["p1_hwhm"] == 0.0005 and new[1]["p2_hwhm"] == 0.002
 
 
+def test_match_peaks_limited_to_fixed_number():
+    rows = [_row([("gauss", 0.0, 0.001), ("gauss", 0.01, 0.001)]),
+            _row([("gauss", 0.03, 0.001), ("gauss", 0.05, 0.001)]),  # both jumped far
+            _row([("gauss", -0.02, 0.001)])]
+    assert len(match_peaks(rows)[1]) > 2  # without a limit: new peaks
+    for r in rows:
+        r["_max_peaks"] = 2
+    new, types, assign = match_peaks(rows)
+    assert len(types) == 2
+    assert new[1]["p1_center"] == 0.03 and new[1]["p2_center"] == 0.05
+    assert assign[2] == {1: 1}
+
+
 from pydiffit.readers import read_folder  # noqa: E402
 
 
@@ -436,7 +449,7 @@ def _qt_batch(monkeypatch, path=EXAMPLE, scans=(0, 1, 2), groups=""):
     w.show_scan_index(scans[0])
     w.estimate(quiet=True, n=1)
     monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
-        [w.BATCH_RUN[0], w.BATCH_START[1], "as found in each scan", "5, 5", "", groups]))
+        [w.BATCH_RUN[0], w.BATCH_START[1], "as found in each scan", "5, 5", "", groups, w.BATCH_MODEL[0]]))
     w.lst.selection_clear(0, core.END)
     for i in scans:
         w.lst.selection_set(i)
@@ -996,7 +1009,7 @@ def test_batch_estimate_each_scan_counts_edges(monkeypatch, tmp_path):
         w.cb_type.set("edge")
         w.var_nest.set(0)
         monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
-            [w.BATCH_RUN[0], w.BATCH_START[2], "as found in each scan", "5, 5", "", ""]))
+            [w.BATCH_RUN[0], w.BATCH_START[2], "as found in each scan", "5, 5", "", "", w.BATCH_MODEL[0]]))
         for prepare in ("none", "one edge"):
             w.show_scan_index(0)
             w.clear_model(data_too=False)
@@ -1103,7 +1116,7 @@ def test_batch_single_scan_and_range_groups(monkeypatch):
         n = [core.scan_number(w.scans[i], i) for i in range(4)]
         monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
             [w.BATCH_RUN[0], w.BATCH_START[1], "as found in each scan", "5, 5", "",
-             f"{n[0]},{n[3]},1"]))
+             f"{n[0]},{n[3]},1", w.BATCH_MODEL[0]]))
         w.batch_fit()
         rows = w._windows[-1].raw_rows
         avg = [r for r in rows if r.get("_avg_scans")]
@@ -1119,7 +1132,7 @@ def test_batch_scans_field(monkeypatch):
         n = [core.scan_number(w.scans[i], i) for i in range(4)]
         monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
             [w.BATCH_RUN[0], w.BATCH_START[1], "as found in each scan", "5, 5",
-             f"{n[1]},{n[3]},2", ""]))
+             f"{n[1]},{n[3]},2", "", w.BATCH_MODEL[0]]))
         w.batch_fit()
         names = {r["scan"] for r in w._windows[-1].raw_rows}
         assert {w.scans[1].name, w.scans[3].name} <= names and w.scans[2].name not in names

@@ -5,6 +5,10 @@ of peaks changes from scan to scan, "peak 1" can be a different peak in
 different scans.  ``match_peaks`` assigns every fitted peak to a track by
 position (and width), following peaks that drift, and renumbers the result
 columns so that p1, p2, ... are the same physical peak in all scans.
+
+Rows of a batch run with a fixed number of peaks carry ``_max_peaks``: the
+number of tracks is then limited to it, and once all tracks exist every peak is
+matched to the closest free track, however far it moved.
 """
 
 import re
@@ -38,6 +42,13 @@ def _cost(c, w, ref_c, ref_w):
     return cost
 
 
+def max_tracks(rows):
+    """Limit of the number of tracks: the largest ``_max_peaks`` of the rows
+    (rows without it, e.g. single fits added by hand, do not count), or None."""
+    lims = [int(r["_max_peaks"]) for r in rows if r.get("_max_peaks")]
+    return max(lims) if lims else None
+
+
 def match_peaks(rows):
     """Return (new_rows, track_types, assignments).
 
@@ -49,6 +60,7 @@ def match_peaks(rows):
     """
     tracks = []  # dicts: c, w (latest reference), centers, widths, kinds
     raw_assign = []
+    limit = max_tracks(rows)
     for row in rows:
         peaks = _peaks_in_row(row)
         kinds = row.get("peaks", "").split()
@@ -57,9 +69,18 @@ def match_peaks(rows):
             cost = np.array([[_cost(c, w, t["c"], t["w"]) for t in tracks]
                              for _, c, w in peaks])
             ri, ci = linear_sum_assignment(cost)
+            full = limit is not None and len(tracks) >= limit
             for i, j in zip(ri, ci):
-                if cost[i, j] < MAX_COST:
+                if full or cost[i, j] < MAX_COST:
                     assign[peaks[i][0]] = j
+        if limit is not None:  # new tracks only up to the limit, then the closest
+            for k, c, w in peaks:
+                if k in assign or len(tracks) < limit:
+                    continue
+                used = set(assign.values())
+                free = [j for j in range(len(tracks)) if j not in used]
+                if free:
+                    assign[k] = min(free, key=lambda j: _cost(c, w, tracks[j]["c"], tracks[j]["w"]))
         for k, c, w in peaks:
             if k not in assign:
                 tracks.append({"c": c, "w": w, "centers": [], "widths": [], "kinds": Counter()})
