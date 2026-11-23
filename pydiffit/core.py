@@ -183,6 +183,10 @@ class Core(SessionMixin, FollowMixin):
         ("Nov 2026", "pydiffit 0.6.0: one batch results window with scan list, sorting and "
                      "Add to results; knife-edge type 'edge' with estimate for one or more "
                      "edges; batch runs estimating only the first scan; step for Prev/Next."),
+        ("Nov 2026", "pydiffit 0.7.0: Ask Claude panel (requests in plain language, carried "
+                     "out in the window); average of marked scans and batch runs of averaged "
+                     "groups; summation in the batch results; combine by multiply and divide; "
+                     "batch fits keeping the current model; history in the select field."),
     ]
 
     def open_help(self, anchor=""):
