@@ -68,6 +68,7 @@ ol li, ul li { margin: 3px 0; }
   <a href="#corr">Resolution and corrections</a>
   <a href="#batch">Batch fitting</a>
   <a href="#batchwin">Batch results window</a>
+  <a href="#ask">Ask Claude</a>
   <a href="#files">Saving and exporting</a>
   <a href="#plot">Plot</a>
   <a href="#keys">Shortcuts and settings</a>
@@ -342,6 +343,39 @@ motor positions, magnet field and energy. For classic SPEC files they are the mo
 <code>#O</code>/<code>#P</code>, the hkl position from <code>#Q</code> and numbers from <code>#U</code> lines. For FIO files
 they are the numeric <code>%p</code> parameters and comments.</p>
 
+<h2 id="ask">Ask Claude</h2>
+<p>The <i>Ask Claude</i> panel at the bottom of the main window takes requests in plain language and carries
+them out in the window, step by step, with the same functions as the buttons. For example:</p>
+<pre>open ~/Data/polar/2026-3/Sohn_26-3/data/xrd, fit two Lorentzians to the usable energy scans
+260-344, plot the intensity against phi and fit sin^2(phi)</pre>
+<ul>
+  <li><b>What it does.</b> Claude opens files and folders, looks at the scans (scanned motor, points, title,
+      temperatures, metadata), chooses columns and the fit range, estimates, fixes or constrains parameters,
+      fits, runs batch fits, chooses the x axis and quantities in the batch results window, sends results to
+      the main window and fits them there, for example with a user function. It checks results along the way
+      and answers with the numbers asked for.</li>
+  <li><b>The log</b> shows your request, every step (grey) and Claude's answers. Errors are red.</li>
+  <li><b>Follow-ups</b> continue the same conversation, for example <i>now use pseudo-Voigts</i> or
+      <i>plot the width instead</i>. <i>New</i> starts a fresh conversation. <kbd>Up</kbd>/<kbd>Down</kbd>
+      in the request line recall earlier requests (also after a restart).</li>
+  <li><b>Stop</b> ends the request; a running batch fit stops after the current scan.
+      <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes model changes as usual.</li>
+  <li><b>Show and hide</b> the panel with <i>Fit &gt; Ask Claude</i> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>.
+      It can be undocked and placed anywhere.</li>
+  <li><b>Limits.</b> Claude can only use pydiffit's functions: no shell, and it does not change files. Dialogs
+      are not shown while it works; their messages go to Claude instead. Be specific where it matters
+      (scan numbers, columns, peak type); Claude says what it chose.</li>
+</ul>
+<h3>Requirements</h3>
+<p>Claude Code must be installed and logged in once in a terminal (<code>claude</code>, see
+<a href="https://claude.com/claude-code">claude.com/claude-code</a>); requests use that login, no API key.
+The pydiffit environment needs the <code>mcp</code> package: <code>conda install -c conda-forge mcp</code>
+(or <code>pip install mcp</code>).</p>
+<h3>Without the GUI</h3>
+<p><code>python -m pydiffit.mcp_server</code> (or <code>pydiffit-mcp</code>) is an MCP server for reading and
+fitting files without the window, for Claude Code or other MCP clients:</p>
+<pre>claude mcp add pydiffit -- python -m pydiffit.mcp_server</pre>
+
 <h2 id="files">Saving and exporting</h2>
 <table>
   <tr><th>Menu item</th><th>Result</th></tr>
@@ -371,6 +405,7 @@ they are the numeric <code>%p</code> parameters and comments.</p>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Save session</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Fit</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
+  <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>Show or hide the Ask Claude panel</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>Stop removing points</td></tr>
   <tr><td>Right-click</td><td>Parameter menu in the parameter table (on macOS also Ctrl-click)</td></tr>
 </table>
