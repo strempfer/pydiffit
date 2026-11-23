@@ -8,7 +8,9 @@ columns so that p1, p2, ... are the same physical peak in all scans.
 
 Rows of a batch run with a fixed number of peaks carry ``_max_peaks``: the
 number of tracks is then limited to it, and once all tracks exist every peak is
-matched to the closest free track, however far it moved.
+matched to the closest free track, however far it moved.  The same holds when
+every scan has the same number of peaks (e.g. one peak that moves by more than
+a few widths between scans stays p1).
 """
 
 import re
@@ -44,9 +46,13 @@ def _cost(c, w, ref_c, ref_w):
 
 def max_tracks(rows):
     """Limit of the number of tracks: the largest ``_max_peaks`` of the rows
-    (rows without it, e.g. single fits added by hand, do not count), or None."""
+    (rows without it, e.g. single fits added by hand, do not count); else the
+    number of peaks if it is the same in every fitted scan; or None."""
     lims = [int(r["_max_peaks"]) for r in rows if r.get("_max_peaks")]
-    return max(lims) if lims else None
+    if lims:
+        return max(lims)
+    counts = {len(p) for p in map(_peaks_in_row, rows) if p}
+    return counts.pop() if len(counts) == 1 else None
 
 
 def match_peaks(rows):

@@ -163,8 +163,11 @@ def batch_fit(path, scans=None, peak_type="gauss", npeaks=0, xmin=None, xmax=Non
             for key, val in p.items():
                 if key != "type":
                     row[f"p{k}_{key}"] = val
+        if int(npeaks):  # fixed number: at most that many tracks (as the GUI batch)
+            row["_max_peaks"] = int(npeaks)
         rows.append(row)
     new_rows, track_types, _ = match_peaks(rows)
+    new_rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in new_rows]
     return {"track_types": track_types, "rows": new_rows}
 
 

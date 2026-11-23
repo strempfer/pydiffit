@@ -247,6 +247,18 @@ def test_match_peaks_limited_to_fixed_number():
     assert assign[2] == {1: 1}
 
 
+def test_match_peaks_same_number_in_every_scan():
+    """One narrow peak that moves by more than 4 widths between scans and jumps
+    back (Sohn energy scans 279->284, 319->326): one track, as with a fixed N."""
+    centers = [28.40, 28.35, 28.25, 28.17, 28.17, 28.06, 27.98, 27.57, 27.90, 27.69]
+    rows = [_row([("gauss", c, 0.025)]) for c in centers]
+    new, types, _ = match_peaks(rows)
+    assert types == ["gauss"] and [r["p1_center"] for r in new] == centers
+    # numbers that change from scan to scan: tracks by position as before
+    rows[3] = _row([("gauss", 28.17, 0.025), ("gauss", 29.5, 0.025)])
+    assert len(match_peaks(rows)[1]) > 2
+
+
 from pydiffit.readers import read_folder  # noqa: E402
 
 
