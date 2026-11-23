@@ -18,6 +18,7 @@ import secrets
 import shutil
 import socket
 import threading
+from typing import Optional
 
 import numpy as np
 from PySide6 import QtCore
@@ -177,7 +178,8 @@ class GuiTools:
         return [{"kind": k, "path": p, "exists": os.path.exists(p)}
                 for k, p in self.app.settings.get("recent", []) if f in p.lower()]
 
-    def list_scans(self, first: int = None, last: int = None, metadata_filter: str = ""):
+    def list_scans(self, first: Optional[int] = None, last: Optional[int] = None,
+                   metadata_filter: str = ""):
         """Scans with number, name, title, scanned motor (x), detector (y), points and
         mean temperatures, optionally limited to scan numbers first..last.
         metadata_filter (e.g. "phi" or "energy") adds the matching metadata and
@@ -217,7 +219,8 @@ class GuiTools:
         found = self.app.select_range(scans)
         return {"selected": len(found or [])}
 
-    def set_columns(self, x: str = None, y: str = None, monitor: str = None):
+    def set_columns(self, x: Optional[str] = None, y: Optional[str] = None,
+                    monitor: Optional[str] = None):
         """Choose the x, y and monitor columns (monitor "" for none); kept for the
         following scans."""
         a = self.app
@@ -237,7 +240,7 @@ class GuiTools:
         a.select_range(str(scan))
         return {"scan": a.scan.name if a.scan else None}
 
-    def set_fit_range(self, xmin: float = None, xmax: float = None):
+    def set_fit_range(self, xmin: Optional[float] = None, xmax: Optional[float] = None):
         """Fit range in x; both None = full range of the scan."""
         a = self.app
         if xmin is None and xmax is None:
@@ -254,8 +257,8 @@ class GuiTools:
         """The peak types and what they are."""
         return {k: v[0] for k, v in PEAK_TYPES.items()}
 
-    def estimate(self, npeaks: int = 0, peak_type: str = None, bg_order: int = None,
-                 keep_model: bool = False):
+    def estimate(self, npeaks: int = 0, peak_type: Optional[str] = None,
+                 bg_order: Optional[int] = None, keep_model: bool = False):
         """Automatic starting values for the shown scan: npeaks peaks of peak_type
         (0 = as many as found).  bg_order 0/1/2 = constant/linear/quadratic.
         keep_model: keep the current peaks, constraints and fixed parameters."""
@@ -270,8 +273,9 @@ class GuiTools:
         a.estimate(quiet=True, n=int(npeaks), keep=keep_model)
         return self._params()
 
-    def set_parameter(self, name: str, value: float = None, vary: bool = None,
-                      min: float = None, max: float = None, expr: str = None):
+    def set_parameter(self, name: str, value: Optional[float] = None,
+                      vary: Optional[bool] = None, min: Optional[float] = None,
+                      max: Optional[float] = None, expr: Optional[str] = None):
         """Change one fit parameter (bg0..bg2, p1_height, p1_center, p1_hwhm, p1_shape
         ...): start value, fixed (vary=False), bounds, or a constraint expression
         such as "p1_hwhm" for p2_hwhm (expr "" removes it)."""
@@ -289,7 +293,7 @@ class GuiTools:
         a.redraw()
         return self._params()
 
-    def set_user_function(self, expression: str, constants: list[float] = None):
+    def set_user_function(self, expression: str, constants: Optional[list[float]] = None):
         """Expression of peak type 'uf': f(x, h, c, w, u1..u10), e.g.
         "h*sin((x-c)*pi/180)**2" for a sin^2 of an angle in degrees.  constants are
         u1..u10.  Then use estimate(npeaks=1, peak_type="uf") or set_parameter + fit."""
@@ -315,8 +319,8 @@ class GuiTools:
                            for n, p in a.params.items()
                            if not (n.startswith("bg") and int(n[2]) > a.model.bg_order)}}
 
-    def add_peak(self, peak_type: str, center: float, height: float = None,
-                 hwhm: float = None, center_of: int = None):
+    def add_peak(self, peak_type: str, center: float, height: Optional[float] = None,
+                 hwhm: Optional[float] = None, center_of: Optional[int] = None):
         """Add one peak at center (height above background: from the data if None;
         hwhm: 5 % of the range if None).  center_of=k constrains its center to peak k
         (a component under peak k)."""
@@ -359,9 +363,11 @@ class GuiTools:
         self.app.cancel_constraints()
         return self._params()
 
-    def set_corrections(self, bose_temperature: float = None, bose_unit: str = None,
-                        form_factor: list[float] = None, form_factor_x: str = None,
-                        wavelength: float = None):
+    def set_corrections(self, bose_temperature: Optional[float] = None,
+                        bose_unit: Optional[str] = None,
+                        form_factor: Optional[list[float]] = None,
+                        form_factor_x: Optional[str] = None,
+                        wavelength: Optional[float] = None):
         """Corrections applied to the peaks (not the background).
         bose_temperature in K (0 = off), x in bose_unit "THz" or "meV".
         form_factor: <j0> coefficients [A, a, B, b, C, c, D] ([] = off), with x
@@ -594,9 +600,10 @@ class GuiTools:
         a.redraw()
         return {"removed": sorted(a.removed)}
 
-    def transform_data(self, x_expr: str = None, y_expr: str = None,
-                       average_points: int = None, combine_scan: int = None,
-                       operation: str = None, corrections_to_data: bool = None):
+    def transform_data(self, x_expr: Optional[str] = None, y_expr: Optional[str] = None,
+                       average_points: Optional[int] = None, combine_scan: Optional[int] = None,
+                       operation: Optional[str] = None,
+                       corrections_to_data: Optional[bool] = None):
         """Data > Transform / combine, applied whenever a scan is loaded (also in batch
         runs).  x_expr / y_expr: new x, y from x, y with numpy names, e.g. "(x-0.1)*2",
         "4*pi*sin(radians(x/2))/1.54", "y/x" ("x" / "y" = unchanged).
@@ -703,9 +710,10 @@ class GuiTools:
         raise ValueError('kind must be "parameters", "batch_results" or "session"')
 
     # -- plot
-    def plot_options(self, log_y: bool = None, log_x: bool = None, derivative: bool = None,
-                     show_peaks: bool = None, show_residuals: bool = None,
-                     x_label: str = None, y_label: str = None, title: str = None,
+    def plot_options(self, log_y: Optional[bool] = None, log_x: Optional[bool] = None,
+                     derivative: Optional[bool] = None, show_peaks: Optional[bool] = None,
+                     show_residuals: Optional[bool] = None, x_label: Optional[str] = None,
+                     y_label: Optional[str] = None, title: Optional[str] = None,
                      autoscale: bool = False):
         """Main plot: log axes, derivative of the data (beam profile of a knife edge),
         individual peaks, residuals, labels and title ("" = default), autoscale."""
