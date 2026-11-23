@@ -990,7 +990,12 @@ class App(Core, W.QMainWindow):
         self.addDockWidget(Qt.BottomDockWidgetArea, dock)
         self.ask_dock = dock
         self.ask_runner = None
-        QtCore.QTimer.singleShot(0, self.show_ask)
+        import importlib.util
+
+        if importlib.util.find_spec("mcp") is not None:  # without it the panel cannot work
+            QtCore.QTimer.singleShot(0, self.show_ask)
+        else:
+            dock.hide()
 
     def toggle_ask(self):
         if self.ask_dock.isVisible():
