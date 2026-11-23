@@ -349,11 +349,14 @@ them out in the window, step by step, with the same functions as the buttons. Fo
 <pre>open ~/Data/polar/2026-3/Sohn_26-3/data/xrd, fit two Lorentzians to the usable energy scans
 260-344, plot the intensity against phi and fit sin^2(phi)</pre>
 <ul>
-  <li><b>What it does.</b> Claude opens files and folders, looks at the scans (scanned motor, points, title,
-      temperatures, metadata), chooses columns and the fit range, estimates, fixes or constrains parameters,
-      fits, runs batch fits, chooses the x axis and quantities in the batch results window, sends results to
-      the main window and fits them there, for example with a user function. It checks results along the way
-      and answers with the numbers asked for.</li>
+  <li><b>What it does.</b> Claude opens files, folders and sessions (also by name from <i>Open recent</i>,
+      e.g. <i>open the Sohn experiment</i>), looks at the scans (scanned motor, points, title, temperatures,
+      metadata), chooses columns and the fit range, averages scans, excludes regions or single points,
+      transforms and combines data, adds, removes and reorders peaks, estimates, fixes or constrains
+      parameters, sets Bose and form factor corrections, fits, integrates by summation, runs batch fits and
+      summations, sorts and edits the batch results, plots them, sends results to the main window and fits
+      them there, sets the plot options, and saves sessions, parameters, data + fit, reports, results and
+      plots. It checks results along the way and answers with the numbers asked for.</li>
   <li><b>The log</b> shows your request, every step (grey) and Claude's answers. Errors are red.</li>
   <li><b>Follow-ups</b> continue the same conversation, for example <i>now use pseudo-Voigts</i> or
       <i>plot the width instead</i>. <i>New</i> starts a fresh conversation. <kbd>Up</kbd>/<kbd>Down</kbd>
@@ -362,7 +365,8 @@ them out in the window, step by step, with the same functions as the buttons. Fo
       <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes model changes as usual.</li>
   <li><b>Show and hide</b> the panel with <i>Fit &gt; Ask Claude</i> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>.
       It can be undocked and placed anywhere.</li>
-  <li><b>Limits.</b> Claude can only use pydiffit's functions: no shell, and it does not change files. Dialogs
+  <li><b>Limits.</b> Claude can only use pydiffit's functions: no shell. It writes only the files it is asked to save
+      (next to the data unless you name a place) and replaces an existing file only when told to. Dialogs
       are not shown while it works; their messages go to Claude instead. Be specific where it matters
       (scan numbers, columns, peak type); Claude says what it chose.</li>
 </ul>

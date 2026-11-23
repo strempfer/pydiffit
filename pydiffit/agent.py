@@ -21,6 +21,7 @@ from PySide6 import QtCore
 from . import common
 from .batch import match_peaks
 from .common import BG_NAMES, scan_number
+from .dataops import COMBINE_OPS
 from .models import PEAK_TYPES
 from .readers import temperature_columns
 from .results import SUM_KEY
@@ -29,9 +30,14 @@ SERVER = "pydiffit"
 SYSTEM_PROMPT = """You operate pydiffit, a peak fitting program for diffraction scans
 (APS POLAR beamline), through its mcp__pydiffit__ tools.  Everything you do is shown
 live in the user's window, so work in the GUI with these tools, step by step.
+When the user names a file, folder or experiment without a full path (e.g. "open
+the smith data"), look it up with recent_files first, then open_path.
 Typical flow: open_path -> list_scans (pick scans by motor, points, title) ->
 set_columns if needed -> estimate/fit one scan to check the model -> batch_fit ->
 results_plot -> results_to_main -> set_user_function / estimate / fit.
+Without a peak model, summation integrates the data above a straight background.
+save_file writes sessions, parameters, data + fit, reports and results; put files
+next to the data unless the user names a place.
 Peak types: {types}.  A user function 'uf' is f(x, h, c, w, u1..u10) with numpy
 names (sin, cos, exp, pi ...); h, c, w are fitted, u1..u10 fixed constants.
 Answer briefly at the end with the numbers the user asked for."""
@@ -66,11 +72,13 @@ def _json(v):
 
 class AgentBackend:
     """Dialog backend while a tool runs: messages are collected for Claude instead
-    of blocking the GUI in a modal box; forms and questions cannot be answered."""
+    of blocking the GUI in a modal box; forms and questions cannot be answered.
+    File dialogs return `path`, set by the tool that writes or reads a file."""
 
     def __init__(self, inner):
         self.inner = inner
         self.messages = []
+        self.path = ""
 
     def showinfo(self, title, msg, **kw):
         self.messages.append(f"{title}: {msg}")
@@ -86,7 +94,7 @@ class AgentBackend:
         return None
 
     def askopenfilename(self, *a, **kw):
-        return ""
+        return self.path
 
     asksaveasfilename = askdirectory = askopenfilename
 
@@ -143,13 +151,26 @@ class GuiTools:
 
     # -- data
     def open_path(self, path: str):
-        """Open a data file (SPEC, ASCII, HDF5, FIO) or a scan folder (~ allowed)."""
+        """Open a data file (SPEC, ASCII, HDF5, FIO), a scan folder or a saved
+        session from recent_files (~ allowed)."""
         a = self.app
         path = os.path.abspath(os.path.expanduser(path))
         if not os.path.exists(path):
             raise FileNotFoundError(path)
-        a.open_path(path)
+        kinds = {p: k for k, p in a.settings.get("recent", [])}
+        if kinds.get(path) == "session":
+            a.open_session(path)
+        else:
+            a.open_path(path)
         return {"scans": len(a.scans)}
+
+    def recent_files(self, filter: str = ""):
+        """The "Open recent" list (newest first): kind (file, folder, session), path
+        and whether it still exists.  filter: case-insensitive part of the path,
+        e.g. an experiment or user name."""
+        f = filter.lower()
+        return [{"kind": k, "path": p, "exists": os.path.exists(p)}
+                for k, p in self.app.settings.get("recent", []) if f in p.lower()]
 
     def list_scans(self, first: int = None, last: int = None, metadata_filter: str = ""):
         """Scans with number, name, title, scanned motor (x), detector (y), points and
@@ -289,6 +310,83 @@ class GuiTools:
                            for n, p in a.params.items()
                            if not (n.startswith("bg") and int(n[2]) > a.model.bg_order)}}
 
+    def add_peak(self, peak_type: str, center: float, height: float = None,
+                 hwhm: float = None, center_of: int = None):
+        """Add one peak at center (height above background: from the data if None;
+        hwhm: 5 % of the range if None).  center_of=k constrains its center to peak k
+        (a component under peak k)."""
+        a = self.app
+        if a.x is None:
+            raise RuntimeError("no scan shown")
+        if peak_type not in PEAK_TYPES:
+            raise ValueError(f"unknown peak type {peak_type!r}")
+        if len(a.model.peaks) >= 10:
+            raise ValueError("at most 10 peaks")
+        ytop = float(a.y[int(np.nanargmin(np.abs(a.x - float(center))))])
+        a.add_peak(peak_type, float(center), ytop, hwhm=hwhm, link_to=center_of,
+                   height=height)
+        return self._params()
+
+    def remove_peak(self, peak: int):
+        """Remove peak number `peak`; the later ones move down by one."""
+        a = self.app
+        if not 1 <= peak <= len(a.model.peaks):
+            raise ValueError(f"no peak {peak}; peaks: {a.model.peaks}")
+        a.select_peak_row(peak)
+        a.remove_peak()
+        return self._params()
+
+    def reorder_peaks(self, order: list[int]):
+        """New order of the peaks, e.g. [2, 1] swaps two peaks."""
+        a = self.app
+        if sorted(order) != list(range(1, len(a.model.peaks) + 1)):
+            raise ValueError(f"give each of the {len(a.model.peaks)} peak numbers once")
+        a.apply_order([int(k) for k in order])
+        return self._params()
+
+    def clear_model(self):
+        """Remove all peaks and parameter values (undo restores them)."""
+        self.app.clear_model_button()
+        return self._params()
+
+    def cancel_constraints(self):
+        """Remove all constraint expressions (the parameters become free)."""
+        self.app.cancel_constraints()
+        return self._params()
+
+    def set_corrections(self, bose_temperature: float = None, bose_unit: str = None,
+                        form_factor: list[float] = None, form_factor_x: str = None,
+                        wavelength: float = None):
+        """Corrections applied to the peaks (not the background).
+        bose_temperature in K (0 = off), x in bose_unit "THz" or "meV".
+        form_factor: <j0> coefficients [A, a, B, b, C, c, D] ([] = off), with x
+        form_factor_x "Q", "s" or "2theta" (then wavelength in Angstrom)."""
+        a = self.app
+        c = a.model.corr
+        if bose_temperature is not None:
+            c.bose_T = float(bose_temperature)
+        if bose_unit is not None:
+            if bose_unit not in ("THz", "meV"):
+                raise ValueError('bose_unit must be "THz" or "meV"')
+            c.bose_unit = bose_unit
+        if form_factor is not None:
+            if form_factor and len(form_factor) != 7:
+                raise ValueError("form_factor needs 7 coefficients A, a, B, b, C, c, D")
+            c.ff_coeffs = tuple(float(v) for v in form_factor)
+        if form_factor_x is not None:
+            if form_factor_x not in ("Q", "s", "2theta"):
+                raise ValueError('form_factor_x must be "Q", "s" or "2theta"')
+            c.ff_xtype = form_factor_x
+        if wavelength is not None:
+            c.ff_wavelength = float(wavelength)
+        if a.corr_to_data:
+            a.load_xy()
+        else:
+            a.redraw()
+        return {"bose_temperature": c.bose_T, "bose_unit": c.bose_unit,
+                "form_factor": list(c.ff_coeffs), "form_factor_x": c.ff_xtype,
+                "wavelength": c.ff_wavelength, "active": bool(c.active())}
+
     # -- batch
     def batch_fit(self, scans: str, start: str = "estimate before each fit", npeaks: int = 0,
                   keep_model: bool = False, average_groups: str = ""):
@@ -338,6 +436,40 @@ class GuiTools:
                 for r in win.rows]
         return {"x_choices": win.x_choices, "rows": rows}
 
+    def results_edit(self, action: str, scan: str = "", key: str = "scan_number",
+                     descending: bool = False):
+        """Change the batch results window.  action:
+        "show"    show the row of `scan` (number or name) with its fitted model
+        "remove"  remove the row of `scan`
+        "clear"   remove all rows
+        "sort"    sort the rows by `key` (scan_number, a temperature, metadata or
+                  peak quantity, see results_table), optionally descending"""
+        win = self._win()
+        if action == "clear":
+            a = self.app
+            if a.batch_link and a.batch_link[0] is win:
+                a.batch_link = None
+            win.set_rows([])
+            return {"rows": 0}
+        if action == "sort":
+            if key not in win.sort_choices():
+                raise ValueError(f"cannot sort by {key!r}; choices: {win.sort_choices()}")
+            win.sort_by(key, descending)
+        elif action in ("show", "remove"):
+            want = str(scan).strip()
+            i = next((j for j, r in enumerate(win.raw_rows)
+                      if str(r.get("scan_number")) == want or r.get("scan") == want), None)
+            if i is None:
+                raise ValueError(f"no row for scan {scan!r}")
+            if action == "show":
+                win.show_row(i)
+            else:
+                win.select_list_row(i)
+                win = win.remove_row() or self._win()
+        else:
+            raise ValueError('action must be "show", "remove", "clear" or "sort"')
+        return {"scans": [r.get("scan") for r in self._win().raw_rows]}
+
     def results_plot(self, x: str, y: list[str]):
         """Plot quantities of the results window (e.g. ["p1_integral"]) against x
         (one of x_choices, e.g. "<phi>", "scan_number", a temperature key)."""
@@ -375,6 +507,216 @@ class GuiTools:
         return {"scan": a.scan.name, "x": a.current_columns()[0], "y": a.current_columns()[1],
                 "npts": 0 if a.x is None else len(a.x)}
 
+    def summation(self, left: int = 5, right: int = 5, scans: str = "",
+                  average_groups: str = ""):
+        """Integral of the data in the fit range above a straight background through
+        the mean of `left` and `right` outer points (no fit).  Without scans: the
+        shown scan (also added to the batch results).  With scans (as in
+        select_scans): a batch run, results go to the batch results window;
+        average_groups as in batch_fit."""
+        a = self.app
+        a.var_su_left.set(str(int(left)))
+        a.var_su_right.set(str(int(right)))
+        if not scans:
+            if a.x is None:
+                raise RuntimeError("no scan shown")
+            m = a.mask()
+            if m.sum() < left + right + 2:
+                raise ValueError(f"only {int(m.sum())} points in the fit range")
+            a.run_summation()
+            a.add_sum_to_results()
+            return a.summation_values(int(left), int(right))
+        sel = a.select_range(scans) or []
+        if not sel:
+            raise ValueError("none of these scans in the list")
+        avg = a.ops.get("avg_scans")
+        try:
+            units = a.batch_units(sel, average_groups)
+            if units is None:
+                raise ValueError("average groups not understood")
+            a.batch_summation(units, (int(left), int(right)))
+        finally:
+            a.ops["avg_scans"] = avg
+        return {"rows": [{k: r.get(k) for k in ("scan", "scan_number", "ok", "su_integral",
+                                                 "su_integral_err")}
+                         for r in self._win().rows]}
+
+    def add_to_results(self):
+        """Put the fit of the shown scan into the batch results window (replaces the
+        scan's row if it is there)."""
+        a = self.app
+        if a.result is None:
+            raise RuntimeError("fit the scan first")
+        a.add_to_results()
+        return {"rows": len(self._win().raw_rows)}
+
+    # -- data
+    def average_scans(self, scans: str = ""):
+        """Show (and fit) the point-by-point average of scans (as in select_scans,
+        e.g. "12,15"); "" switches the average off."""
+        a = self.app
+        if scans:
+            sel = a.select_range(scans) or []
+            if len(sel) < 2:
+                raise ValueError("give two or more scans to average")
+        else:
+            a.lst.selection_clear(0, "end")
+        a.average_marked()
+        return {"averaged": list(a.ops.get("avg_scans") or [])}
+
+    def exclude_region(self, xmin: float, xmax: float):
+        """Leave the points with xmin <= x <= xmax out of fits and summations (kept
+        for the following scans until clear_exclusions)."""
+        a = self.app
+        a.span_mode = "exclude"
+        a.on_span(float(xmin), float(xmax))
+        return {"excluded": [list(e) for e in a.excluded]}
+
+    def clear_exclusions(self):
+        """Remove all excluded regions and removed points."""
+        self.app.clear_exclusions()
+        return {"excluded": []}
+
+    def remove_points(self, x: list[float], restore: bool = False):
+        """Leave single points out of fits and summations: the points of the shown
+        scan nearest to the given x values (restore=True puts them back)."""
+        a = self.app
+        if a.x is None:
+            raise RuntimeError("no scan shown")
+        for v in x:
+            key = round(float(a.x[int(np.nanargmin(np.abs(a.x - float(v))))]), 10)
+            (a.removed.discard if restore else a.removed.add)(key)
+        a.redraw()
+        return {"removed": sorted(a.removed)}
+
+    def transform_data(self, x_expr: str = None, y_expr: str = None,
+                       average_points: int = None, combine_scan: int = None,
+                       operation: str = None, corrections_to_data: bool = None):
+        """Data > Transform / combine, applied whenever a scan is loaded (also in batch
+        runs).  x_expr / y_expr: new x, y from x, y with numpy names, e.g. "(x-0.1)*2",
+        "4*pi*sin(radians(x/2))/1.54", "y/x" ("x" / "y" = unchanged).
+        average_points: average to N points (0 = off).  combine_scan: scan number
+        combined with each scan by `operation` (0 = none).  corrections_to_data:
+        Bose / form factor corrections divide the data instead of entering the fit.
+        Order: average of scans, combine, transform, average to N points."""
+        a = self.app
+        o = dict(a.ops)
+        if x_expr is not None:
+            o["xexpr"] = x_expr or "x"
+        if y_expr is not None:
+            o["yexpr"] = y_expr or "y"
+        if average_points is not None:
+            o["avg"] = int(average_points)
+        if operation is not None:
+            if operation not in COMBINE_OPS:
+                raise ValueError(f"operation must be one of {COMBINE_OPS}")
+            o["op"] = operation
+        if combine_scan is not None:
+            if not combine_scan:
+                o["other"] = None
+            else:
+                index = {scan_number(sc, i): i for i, sc in enumerate(a.scans)}
+                if int(combine_scan) not in index:
+                    raise ValueError(f"no scan {combine_scan}")
+                o["other"] = index[int(combine_scan)]
+        if corrections_to_data is not None:
+            a.corr_to_data = bool(corrections_to_data)
+        a.ops = o
+        a.load_xy(keep_range=False)
+        other = a.scans[o["other"]].name if o.get("other") is not None else None
+        return {"x_expr": o["xexpr"], "y_expr": o["yexpr"], "average_points": o["avg"],
+                "combine_with": other, "operation": o["op"],
+                "npts": 0 if a.x is None else len(a.x)}
+
+    # -- files
+    SAVE_KINDS = ("session", "parameters", "data_fit", "report", "results_line",
+                  "batch_results", "batch_table", "batch_plot", "plot")
+
+    def save_file(self, kind: str, path: str, overwrite: bool = False):
+        """Write a file (~ allowed).  kind:
+        session        everything (data path, model, settings, batch results), .json
+        parameters     the model of the shown scan, .json (load_file reads it)
+        data_fit       x, y, err, fit, background and each peak in the fit range, .dat
+        report         fit report, appended to a text file
+        results_line   one CSV line with the fit of the shown scan, appended
+        batch_results  the batch results with their fitted models, .json (load_file)
+        batch_table    the batch results table as CSV
+        batch_plot     the plot of the batch results window (.png, .pdf, .svg)
+        plot           the main plot (.png, .pdf, .svg)
+        An existing file is only replaced with overwrite=True (except the appending
+        kinds)."""
+        a = self.app
+        if kind not in self.SAVE_KINDS:
+            raise ValueError(f"kind must be one of {self.SAVE_KINDS}")
+        path = os.path.abspath(os.path.expanduser(path))
+        append = kind in ("report", "results_line")
+        if os.path.exists(path) and not append and not overwrite:
+            raise FileExistsError(f"{path} exists; use overwrite=True to replace it")
+        if not os.path.isdir(os.path.dirname(path)):
+            raise FileNotFoundError(f"no folder {os.path.dirname(path)}")
+        if kind in ("parameters", "data_fit", "report", "results_line") and a.x is None:
+            raise RuntimeError("no scan shown")
+        common._Backend.impl.path = path
+        if kind == "session":
+            a.save_session(path)
+        elif kind == "parameters":
+            a.save_params()
+        elif kind == "data_fit":
+            a.export_curve()
+        elif kind == "report":
+            a.save_report()
+        elif kind == "results_line":
+            a.results_path = path
+            a.append_results()
+        elif kind == "plot":
+            a.fig.savefig(path, dpi=200)
+        else:
+            win = self._win()
+            {"batch_results": win.save_results, "batch_table": win.save,
+             "batch_plot": win.save_plot}[kind]()
+        if not os.path.exists(path):
+            raise RuntimeError(f"{path} was not written")
+        return {"written": path}
+
+    def load_file(self, kind: str, path: str):
+        """Read a file written by save_file: kind "parameters" (model onto the shown
+        scan), "batch_results" (into the batch results window) or "session" (as
+        File > Open session)."""
+        a = self.app
+        path = os.path.abspath(os.path.expanduser(path))
+        if not os.path.exists(path):
+            raise FileNotFoundError(path)
+        if kind == "parameters":
+            a.load_params(path)
+            return self._params()
+        if kind == "batch_results":
+            a.load_batch_results(path)
+            return {"rows": len(self._win().raw_rows)}
+        if kind == "session":
+            a.open_session(path)
+            return self.status()
+        raise ValueError('kind must be "parameters", "batch_results" or "session"')
+
+    # -- plot
+    def plot_options(self, log_y: bool = None, log_x: bool = None, derivative: bool = None,
+                     show_peaks: bool = None, show_residuals: bool = None,
+                     x_label: str = None, y_label: str = None, title: str = None,
+                     autoscale: bool = False):
+        """Main plot: log axes, derivative of the data (beam profile of a knife edge),
+        individual peaks, residuals, labels and title ("" = default), autoscale."""
+        a = self.app
+        for var, val in ((a.var_logy, log_y), (a.var_logx, log_x), (a.var_deriv, derivative),
+                         (a.var_peaks, show_peaks), (a.var_resid, show_residuals)):
+            if val is not None:
+                var.set(val)
+        for k, val in (("x", x_label), ("y", y_label), ("title", title)):
+            if val is not None:
+                a.labels[k] = val
+        a.redraw(rescale_y=True, autoscale=bool(autoscale))
+        return {"log_y": a.var_logy.get(), "log_x": a.var_logx.get(),
+                "derivative": a.var_deriv.get(), "show_peaks": a.var_peaks.get(),
+                "show_residuals": a.var_resid.get(), "labels": dict(a.labels)}
+
     # -- misc
     def undo(self):
         """Undo the last model change."""
@@ -389,10 +731,14 @@ class GuiTools:
         d.update(self._params())
         return d
 
-    NAMES = ("open_path", "list_scans", "select_scans", "show_scan", "set_columns",
-             "set_fit_range", "peak_types", "estimate", "set_parameter", "set_user_function",
-             "fit", "report", "batch_fit", "results_table", "results_plot", "results_to_main",
-             "undo", "status")
+    NAMES = ("open_path", "recent_files", "list_scans", "select_scans", "show_scan",
+             "set_columns", "set_fit_range", "average_scans", "exclude_region",
+             "remove_points", "clear_exclusions", "transform_data", "peak_types",
+             "estimate", "add_peak", "remove_peak", "reorder_peaks", "clear_model",
+             "set_parameter", "cancel_constraints", "set_user_function", "set_corrections",
+             "fit", "report", "summation", "add_to_results", "batch_fit", "results_table",
+             "results_edit", "results_plot", "results_to_main", "plot_options",
+             "save_file", "load_file", "undo", "status")
 
 
 def _wrap(bridge, method, error):

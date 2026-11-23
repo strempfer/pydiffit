@@ -1239,7 +1239,7 @@ def test_mcp_tools():
     assert len(c["x"]) == len(d["x"])
 
 
-def test_ask_gui_tools(monkeypatch):
+def test_ask_gui_tools(monkeypatch, tmp_path):
     """The Ask panel's tools drive the GUI without dialogs: open, fit, batch fit,
     results sent to the main window and fitted with a user function; errors and
     dialog messages come back as exceptions."""
@@ -1257,6 +1257,9 @@ def test_ask_gui_tools(monkeypatch):
     try:
         t = GuiTools(w)
         assert t.open_path(EXAMPLE_H5)["scans"] == 10
+        rec = t.recent_files("temperature_series")
+        assert rec[0]["path"] == os.path.abspath(EXAMPLE_H5) and rec[0]["exists"]
+        assert t.recent_files("no-such-name-xyz") == []
         assert t.list_scans(1, 2)[1]["temperatures"]["data/temperature"] == 20.0
         t.show_scan(1)
         t.set_fit_range(28, 30.7)
@@ -1273,6 +1276,64 @@ def test_ask_gui_tools(monkeypatch):
         t.set_parameter("p1_center", value=0, vary=False)
         assert t.fit()["success"]
         assert w.params["p1_hwhm"].value == pytest.approx(0.002, rel=0.05)  # 0.002 deg/K
+        # files, averaging, exclusions, summation
+        from pydiffit import common
+        from pydiffit.agent import AgentBackend
+
+        monkeypatch.setattr(common._Backend, "impl", AgentBackend(common._Backend.impl))
+        t.save_file("session", str(tmp_path / "s.json"))
+        with pytest.raises(FileExistsError):
+            t.save_file("session", str(tmp_path / "s.json"))
+        t.save_file("parameters", str(tmp_path / "p.json"))
+        t.save_file("data_fit", str(tmp_path / "d.dat"))
+        t.save_file("report", str(tmp_path / "r.txt"))
+        t.save_file("report", str(tmp_path / "r.txt"))
+        t.save_file("results_line", str(tmp_path / "l.csv"))
+        for kind, name in (("batch_results", "b.json"), ("batch_table", "b.csv"),
+                           ("batch_plot", "b.png")):
+            t.save_file(kind, str(tmp_path / name))
+        assert t.load_file("batch_results", str(tmp_path / "b.json"))["rows"] >= 10
+        assert t.load_file("parameters", str(tmp_path / "p.json"))["peaks"] == ["uf"]
+        t.open_path(EXAMPLE_H5)
+        assert t.average_scans("1,3")["averaged"] == ["scan001", "scan002", "scan003"]
+        assert t.average_scans()["averaged"] == []
+        t.show_scan(1)
+        assert t.exclude_region(30.5, 30.7)["excluded"] == [[30.5, 30.7]]
+        t.clear_exclusions()
+        t.set_fit_range(29.5, 30.5)
+        assert t.summation(5, 5)["su_integral"] > 0
+        rows = t.summation(5, 5, scans="1,10")["rows"]
+        assert len(rows) == 10 and rows[0]["su_integral"] > rows[-1]["su_integral"]
+        # model editing, data transforms, corrections, results window, plot
+        t.clear_model()
+        t.set_fit_range(29.5, 31.5)
+        t.estimate(npeaks=2, peak_type="gauss")
+        t.add_peak("lorentz", 30.0, center_of=1)
+        assert t.status()["peaks"] == ["gauss", "gauss", "lorentz"]
+        assert t.status()["params"]["p3_center"]["expr"] == "p1_center"
+        t.cancel_constraints()
+        assert t.status()["params"]["p3_center"]["expr"] is None
+        t.reorder_peaks([3, 1, 2])
+        assert t.status()["peaks"] == ["lorentz", "gauss", "gauss"]
+        assert t.remove_peak(1)["peaks"] == ["gauss", "gauss"]
+        n = int(w.mask().sum())
+        t.remove_points([30.0, 30.1])
+        assert int(w.mask().sum()) == n - 2
+        t.clear_exclusions()
+        assert t.transform_data(y_expr="y*10")["y_expr"] == "y*10"
+        t.transform_data(y_expr="y", combine_scan=10, operation="subtract")
+        t.transform_data(combine_scan=0)
+        assert t.set_corrections(bose_temperature=10)["active"]
+        assert not t.set_corrections(bose_temperature=0)["active"]
+        t.results_edit("clear")
+        t.summation(5, 5, scans="1,4")
+        t.results_edit("sort", key="scan_number", descending=True)
+        assert t.results_edit("remove", scan="4")["scans"][0] == "scan003"
+        t.results_edit("show", scan="2")
+        assert t.results_edit("clear")["rows"] == 0
+        assert t.plot_options(log_y=True, title="T series")["log_y"]
+        t.plot_options(log_y=False, autoscale=True)
+        t.save_file("plot", str(tmp_path / "main.png"))
         with pytest.raises(ValueError):
             t.select_scans("abc")
         with pytest.raises(ValueError):
