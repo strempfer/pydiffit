@@ -1340,3 +1340,53 @@ def test_ask_gui_tools(monkeypatch, tmp_path):
             t.set_columns(x="nonexistent")
     finally:
         w.close()
+
+
+def test_terminal_bridge(monkeypatch, tmp_path):
+    """Claude in a terminal: a tool call through the bridge (mcp_server --gui) runs
+    in the open window, found through the address file; errors come back."""
+    pytest.importorskip("PySide6")
+    pytest.importorskip("mcp")
+    import asyncio
+    import json
+    import threading
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit.gui_qt import make_app
+
+    from pydiffit import agent, core
+
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    file = str(tmp_path / "gui.json")
+    with pytest.raises(RuntimeError, match="not running"):
+        agent._gui_url(file)
+    w = make_app()
+    try:
+        server = agent.GuiServer(w)
+        url = server.publish(file)
+        assert json.load(open(file))["url"] == url
+        assert os.stat(file).st_mode & 0o077 == 0
+
+        def call(name, args):
+            out = {}
+
+            def run():
+                try:
+                    out["ok"] = asyncio.run(agent._forward(file, name, args))
+                except Exception as exc:
+                    out["err"] = exc
+
+            th = threading.Thread(target=run)
+            th.start()
+            while th.is_alive():  # the call is carried out on this (GUI) thread
+                w._qapp.processEvents()
+                th.join(0.01)
+            return out
+
+        out = call("open_path", {"path": EXAMPLE_H5})
+        assert json.loads(out["ok"])["result"]["scans"] == 10 and len(w.scans) == 10
+        assert "no-such-file" in str(call("open_path", {"path": "/no-such-file"})["err"])
+        agent.unpublish(file, url)
+        assert not os.path.exists(file)
+    finally:
+        w.close()

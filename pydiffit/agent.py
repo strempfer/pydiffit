@@ -5,6 +5,10 @@ token in the URL) from a background thread.  Every tool call is handed to the
 GUI thread (GuiBridge), since Core works on widgets.  Claude Code runs as
 ``claude -p`` (the user's own login, no API key) with only these tools allowed;
 follow-up requests resume the same conversation.
+
+The same server is announced in ~/.pydiffit_gui.json (publish), so that Claude
+in a terminal can work in the open window through ``python -m
+pydiffit.mcp_server --gui`` (gui_bridge_main).
 """
 
 import concurrent.futures
@@ -27,6 +31,7 @@ from .readers import temperature_columns
 from .results import SUM_KEY
 
 SERVER = "pydiffit"
+GUI_FILE = os.path.expanduser("~/.pydiffit_gui.json")
 SYSTEM_PROMPT = """You operate pydiffit, a peak fitting program for diffraction scans
 (APS POLAR beamline), through its mcp__pydiffit__ tools.  Everything you do is shown
 live in the user's window, so work in the GUI with these tools, step by step.
@@ -798,6 +803,95 @@ class GuiServer:
         self.url = f"http://127.0.0.1:{port}{path}"
         return self.url
 
+    def publish(self, file=None):
+        """Start the server and write its address to `file` (only the user can read
+        it: the token in the URL is the access key); removed again at exit."""
+        import atexit
+
+        file = file or GUI_FILE
+        url = self.start()
+        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"url": url, "pid": os.getpid()}, f)
+        atexit.register(unpublish, file, url)
+        return url
+
+
+def unpublish(file, url):
+    """Remove the address file if it is still the one of this window."""
+    try:
+        with open(file) as f:
+            if json.load(f).get("url") == url:
+                os.remove(file)
+    except (OSError, ValueError):
+        pass
+
+
+# ---------------------------------------------------------------- terminal bridge
+def _gui_url(file):
+    try:
+        with open(file) as f:
+            info = json.load(f)
+        os.kill(info["pid"], 0)  # still running?
+        return info["url"]
+    except (OSError, ValueError, KeyError):
+        raise RuntimeError("pydiffit is not running: start it (pydiffit or pydiffit.sh), "
+                           "then try again") from None
+
+
+async def _forward(file, name, arguments):
+    """One tool call to the running GUI; returns the text of the result."""
+    from mcp import ClientSession
+
+    try:
+        from mcp.client.streamable_http import streamable_http_client as client
+    except ImportError:  # mcp 1.x
+        from mcp.client.streamable_http import streamablehttp_client as client
+    async with client(_gui_url(file)) as streams:
+        async with ClientSession(streams[0], streams[1]) as session:
+            await session.initialize()
+            res = await session.call_tool(name, arguments)
+    text = "\n".join(getattr(c, "text", "") for c in res.content)
+    if getattr(res, "is_error", getattr(res, "isError", False)):  # mcp 2 / 1
+        raise RuntimeError(text)
+    return text
+
+
+def _forwarding_tool(method, file, error):
+    """Tool with the signature and docstring of a GuiTools method that runs the call
+    in the open pydiffit window."""
+    import functools
+    import inspect
+
+    sig = inspect.signature(method)
+
+    @functools.wraps(method)
+    async def tool(*args, **kw):
+        bound = sig.bind(*args, **kw)
+        try:
+            return await _forward(file, method.__name__, dict(bound.arguments))
+        except Exception as exc:
+            raise error(str(exc)) from exc
+
+    return tool
+
+
+def gui_bridge_main(file=None):
+    """stdio MCP server for Claude in a terminal: the GUI tools, carried out in the
+    pydiffit window that is open (``python -m pydiffit.mcp_server --gui``)."""
+    try:  # mcp >= 2
+        from mcp.server.mcpserver import MCPServer
+        from mcp.server.mcpserver.exceptions import ToolError
+    except ImportError:  # mcp 1.x
+        from mcp.server.fastmcp import FastMCP as MCPServer
+        from mcp.server.fastmcp.exceptions import ToolError
+    server = MCPServer("pydiffit-gui", instructions=SYSTEM_PROMPT.format(
+        types=", ".join(PEAK_TYPES)).replace("mcp__pydiffit__", "mcp__pydiffit-gui__"))
+    tools = GuiTools(None)
+    for name in GuiTools.NAMES:
+        server.tool()(_forwarding_tool(getattr(tools, name), file or GUI_FILE, ToolError))
+    server.run()
+
 
 # ---------------------------------------------------------------- Claude Code process
 class AgentRunner(QtCore.QObject):
@@ -809,7 +903,7 @@ class AgentRunner(QtCore.QObject):
     def __init__(self, app, parent=None):
         super().__init__(parent)
         self.app = app
-        self.server = GuiServer(app)
+        self.server = getattr(app, "gui_server", None) or GuiServer(app)
         self.session = None
         self.proc = None
         self._buf = b""

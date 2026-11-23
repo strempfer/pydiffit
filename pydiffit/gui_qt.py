@@ -1627,9 +1627,23 @@ def make_app(path=None):
     return win
 
 
+def publish_gui_server(win):
+    """Serve the window's tools for Claude in a terminal (agent.GuiServer.publish);
+    without the 'mcp' package pydiffit runs as before."""
+    try:
+        from .agent import GuiServer
+
+        win.gui_server = GuiServer(win)
+        win.gui_server.publish()
+    except Exception as exc:  # ImportError, no port ...
+        win.gui_server = None
+        print(f"pydiffit: no tools for Claude in the terminal ({exc})", file=sys.stderr)
+
+
 def main():
     path = next((a for a in sys.argv[1:] if not a.startswith("-")), None)
     win = make_app(path)
+    publish_gui_server(win)
     sys.exit(win._qapp.exec())
 
 

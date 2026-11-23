@@ -365,6 +365,13 @@ them out in the window, step by step, with the same functions as the buttons. Fo
       <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes model changes as usual.</li>
   <li><b>Show and hide</b> the panel with <i>Fit &gt; Ask Claude</i> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>.
       It can be undocked and placed anywhere.</li>
+  <li><b>From Claude in a terminal.</b> The same functions are offered to Claude Code in a terminal while
+      pydiffit is open; everything happens live in the window. Register them once:
+      <pre>claude mcp add -s user pydiffit-gui -- python -m pydiffit.mcp_server --gui</pre>
+      (with the python of the pydiffit environment). pydiffit writes the address of the open window to
+      <code>~/.pydiffit_gui.json</code>, readable only by you; the newest window is used.
+      <code>python -m pydiffit.mcp_server</code> without <code>--gui</code> reads and fits files
+      without a window.</li>
   <li><b>Limits.</b> Claude can only use pydiffit's functions: no shell. It writes only the files it is asked to save
       (next to the data unless you name a place) and replaces an existing file only when told to. Dialogs
       are not shown while it works; their messages go to Claude instead. Be specific where it matters

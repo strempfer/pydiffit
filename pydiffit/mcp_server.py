@@ -5,6 +5,11 @@ Headless, no Qt.  The tool functions are plain Python (tested directly); the
 
     pip install mcp
     claude mcp add pydiffit -- python -m pydiffit.mcp_server
+
+With --gui it serves instead the tools of the open pydiffit window (as in its
+Ask Claude panel), so that Claude in a terminal works live in the window:
+
+    claude mcp add pydiffit-gui -- python -m pydiffit.mcp_server --gui
 """
 
 import os
@@ -188,6 +193,12 @@ TOOLS = (list_scans, get_scan_data, peak_types, fit_peaks, batch_fit, combine_sc
 
 
 def main():
+    import sys
+
+    if "--gui" in sys.argv[1:]:
+        from .agent import gui_bridge_main
+
+        return gui_bridge_main()
     try:
         from mcp.server.mcpserver import MCPServer  # mcp >= 2
     except ImportError:
