@@ -29,6 +29,7 @@ from .common import (  # noqa: E402
     QUANTITIES,
     fmt,
     peak_of,
+    save_settings,
     set_backend,
 )
 from .core import Core  # noqa: E402
@@ -521,6 +522,25 @@ class QtBackend:
         return w
 
 
+class HistoryLine(W.QLineEdit):
+    """Line edit whose Up/Down keys step through earlier entries."""
+
+    def __init__(self, history):
+        super().__init__()
+        self.set_history(history)
+
+    def set_history(self, history):
+        self.history, self.pos = list(history), -1
+
+    def keyPressEvent(self, ev):  # noqa: N802
+        if ev.key() in (Qt.Key_Up, Qt.Key_Down) and self.history:
+            step = 1 if ev.key() == Qt.Key_Up else -1
+            self.pos = max(-1, min(len(self.history) - 1, self.pos + step))
+            self.setText(self.history[self.pos] if self.pos >= 0 else "")
+            return
+        super().keyPressEvent(ev)
+
+
 # ====================================================================== main window
 class App(Core, W.QMainWindow):
     def __init__(self, path=None):
@@ -534,6 +554,7 @@ class App(Core, W.QMainWindow):
         self._building = True
         self._build_menu()
         self._build()
+        self._build_ask()
         self._building = False
         self.refresh_tree()
         QtCore.QTimer.singleShot(0, self.set_default_panes)
@@ -598,6 +619,8 @@ class App(Core, W.QMainWindow):
         self._action(m, "Load batch results...", self.load_batch_results)
         self._action(m, "Summation integral...", self.summation_dialog)
         self._action(m, "Long listing with data...", self.long_listing)
+        m.addSeparator()
+        self._action(m, "Ask Claude (requests in plain language)", self.toggle_ask, "Ctrl+K")
 
         m = mb.addMenu("&Plot")
         self.var_logy = CheckVar(self._action(m, "log y", lambda: self.redraw(rescale_y=True),
@@ -928,6 +951,104 @@ class App(Core, W.QMainWindow):
         need = self.splitter.widget(2).sizeHint().width()
         right = max((total - left) // 2, min(need, total - left - 450))
         self.splitter.setSizes([left, total - left - right, right])
+
+    # ---------------------------------------------------------------- Ask panel
+    ASK_HISTORY = 50
+    ASK_COLORS = {"you": "#1f6feb", "claude": None, "tool": "#808080", "info": "#808080",
+                  "error": "#d1242f"}
+
+    def _build_ask(self):
+        """Dock at the bottom: a request line for Claude Code, its log, Stop and New."""
+        dock = W.QDockWidget("Ask Claude", self)
+        dock.setObjectName("ask_dock")
+        w = W.QWidget()
+        lay = W.QVBoxLayout(w)
+        lay.setContentsMargins(6, 2, 6, 6)
+        self.ask_log = W.QTextBrowser()
+        self.ask_log.setOpenExternalLinks(True)
+        self.ask_log.setMinimumHeight(self.ask_log.fontMetrics().height() * 6)
+        lay.addWidget(self.ask_log)
+        row = W.QHBoxLayout()
+        self.ask_line = HistoryLine(self.settings.get("ask_history", []))
+        self.ask_line.setPlaceholderText(
+            "e.g. open ~/data/xrd, fit two Lorentzians to the energy scans 260-344, "
+            "plot the intensity against phi and fit sin^2(phi)")
+        self.ask_line.returnPressed.connect(self.ask_send)
+        row.addWidget(self.ask_line, 1)
+        self.ask_btn = W.QPushButton("Send")
+        self.ask_btn.clicked.connect(self.ask_send)
+        stop = W.QPushButton("Stop")
+        stop.clicked.connect(lambda: self.ask_runner.stop())
+        new = W.QPushButton("New")
+        new.setToolTip("Start a new conversation (Claude forgets the earlier requests)")
+        new.clicked.connect(self.ask_new)
+        for b in (self.ask_btn, stop, new):
+            row.addWidget(b)
+        lay.addLayout(row)
+        dock.setWidget(w)
+        self.addDockWidget(Qt.BottomDockWidgetArea, dock)
+        self.ask_dock = dock
+        self.ask_runner = None
+        QtCore.QTimer.singleShot(0, self.show_ask)
+
+    def toggle_ask(self):
+        if self.ask_dock.isVisible():
+            self.ask_dock.hide()
+        else:
+            self.show_ask()
+            self.ask_line.setFocus()
+
+    def show_ask(self):
+        from .agent import find_claude
+
+        self.ask_dock.show()
+        if not self.ask_log.toPlainText():
+            if find_claude() is None:
+                self.ask_print("error", "Claude Code (claude) was not found. Install it from "
+                               "https://claude.com/claude-code and log in once in a terminal.")
+            else:
+                self.ask_print("info", "Ask in plain language; Claude carries it out here in the "
+                               "window, step by step. Stop interrupts, Undo (Ctrl+Z) reverts "
+                               "model changes.")
+
+    def ask_print(self, kind, text):
+        import html
+
+        color = self.ASK_COLORS.get(kind)
+        prefix = {"you": "&gt; ", "tool": "&nbsp;&nbsp;⚙ "}.get(kind, "")
+        body = html.escape(text).replace("\n", "<br>")
+        self.ask_log.append(f"<span style='color:{color}'>{prefix}{body}</span>" if color
+                            else f"{prefix}{body}")
+
+    def ask_send(self):
+        text = self.ask_line.text().strip()
+        if not text:
+            return
+        try:
+            from .agent import AgentRunner
+        except ImportError as exc:
+            self.ask_print("error", f"{exc}: install the 'mcp' package (conda install -c "
+                           "conda-forge mcp)")
+            return
+        if self.ask_runner is None:
+            self.ask_runner = AgentRunner(self, self)
+            self.ask_runner.line.connect(self.ask_print)
+            self.ask_runner.finished.connect(lambda: self.ask_btn.setEnabled(True))
+        if self.ask_runner.busy():
+            return
+        hist = [h for h in self.settings.get("ask_history", []) if h != text]
+        self.settings["ask_history"] = ([text] + hist)[:self.ASK_HISTORY]
+        save_settings(self.settings)
+        self.ask_line.set_history(self.settings["ask_history"])
+        self.ask_line.clear()
+        self.ask_btn.setEnabled(False)
+        self.ask_runner.ask(text)
+
+    def ask_new(self):
+        if self.ask_runner is not None:
+            self.ask_runner.stop()
+            self.ask_runner.new_conversation()
+        self.ask_log.clear()
 
     # ---------------------------------------------------------------- core hooks
     def set_status(self, msg):

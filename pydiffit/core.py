@@ -543,13 +543,18 @@ class Core(SessionMixin, FollowMixin):
         save_settings(self.settings)
         self.show_select_history()
 
-    def select_range(self):
+    def select_range(self, text=None):
         """Select scans by scan number from several ranges given as
         start1,end1,step1,start2,end2,step2,... (end and step of the last range
-        may be left out), e.g. 863,905,6,950,960,1 for a batch fit."""
+        may be left out), e.g. 863,905,6,950,960,1 for a batch fit.  With `text`
+        (scripted use) it goes into the select field and errors are raised."""
+        if text is not None:
+            self.var_rsel.set(text)
         try:
             ranges = parse_ranges(self.var_rsel.get())
         except ValueError:
+            if text is not None:
+                raise
             messagebox.showinfo("Select scans", "Give scan numbers as "
                                 "start1,end1,step1,start2,end2,step2,...")
             return
@@ -1892,16 +1897,18 @@ class Core(SessionMixin, FollowMixin):
                             "functions such as exp, sqrt, sin, tanh, where are available.")
         if not d.result:
             return
-        expr = d.result[0]
         try:
-            f = compile_user_function(expr)
-            f(np.linspace(0, 1, 3), 1.0, 0.5, 0.1)
-            u = tuple(float(v or 0) for v in d.result[1:])
+            self.set_user_function(d.result[0], [float(v or 0) for v in d.result[1:]])
         except Exception as exc:
             messagebox.showerror("User function", str(exc))
-            return
+
+    def set_user_function(self, expr, consts=()):
+        """Expression of peak type 'uf' and its constants u1..u10 (raises if invalid)."""
+        f = compile_user_function(expr)
+        f(np.linspace(0, 1, 3), 1.0, 0.5, 0.1)
+        u = tuple(float(v) for v in consts) + (0.0,) * 10
         self.model.uf_expr = expr
-        self.model.udfa = u
+        self.model.udfa = u[:10]
         self.refresh_tree()
         self.redraw()
 
@@ -2389,9 +2396,15 @@ class Core(SessionMixin, FollowMixin):
                 return
             self.batch_summation(units, su)
             return
-        mode = d.result[1]
         nfix = 0 if d.result[2] == count_choices[0] else int(d.result[2].split()[1])
-        keep_model = d.result[6] == self.BATCH_MODEL[1] and bool(self.model.peaks)
+        self.run_batch(sel, units, d.result[1], nfix, d.result[6] == self.BATCH_MODEL[1])
+
+    def run_batch(self, sel, units, mode, nfix=0, keep_model=False):
+        """Fit run of the batch dialog without the dialog: `units` from batch_units,
+        `mode` one of BATCH_START, `nfix` peaks per estimate (0 = as found).  Returns
+        the result rows; `stop_batch` set to True ends the run after the current scan."""
+        keep_model = keep_model and bool(self.model.peaks)
+        self.stop_batch = False
         # estimate the first scan: chosen, or no peaks defined yet (N and type from
         # the Peaks box); the later scans continue as 'previous' or 'same' mode
         first_est = mode in self.BATCH_START[3:]
@@ -2427,6 +2440,8 @@ class Core(SessionMixin, FollowMixin):
                 self.result = None
             rows.append(self.result_row(self.scans[i], i))
             self.process_events()
+            if self.stop_batch:
+                break
         # fixed number of peaks: at most that many in the results (batch.match_peaks)
         if keep_model or mode != self.BATCH_START[2] or nfix:
             limit = max([len(r["peaks"].split()) for r in rows] + [nfix])
@@ -2436,6 +2451,10 @@ class Core(SessionMixin, FollowMixin):
         for i in sel:
             self.lst.selection_set(i)
         self.merge_rows(rows)
+        nok = sum(bool(r["ok"]) for r in rows)
+        self.set_status(f"Batch fit: {nok} of {len(rows)} fits converged"
+                        + (" (stopped)" if self.stop_batch else ""))
+        return rows
 
     def batch_units(self, sel, groups):
         """[(list index shown, names averaged or []), ...] for a batch run over the

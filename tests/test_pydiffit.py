@@ -1217,3 +1217,65 @@ def test_combine_with_scan_of_other_columns():
         == ("T", "p2_integral", None, "p2_integral_err")
     assert core.Core.other_columns(other, "T", "p2_integral", "mon", None) \
         == ("T", "p2_integral", None, None)
+
+
+# ---------------------------------------------------------------- MCP server tools
+EXAMPLE_H5 = os.path.join(os.path.dirname(__file__), "..", "examples", "temperature_series.h5")
+
+
+def test_mcp_tools():
+    from pydiffit import mcp_server as ms
+
+    scans = ms.list_scans(EXAMPLE_H5)
+    assert len(scans) == 10 and scans[0]["number"] == 1
+    assert "data/temperature" in scans[0]["temperatures"]
+    d = ms.get_scan_data(EXAMPLE_H5, 1)
+    assert len(d["x"]) == len(d["y"]) == len(d["err"]) > 10
+    r = ms.fit_peaks(EXAMPLE_H5, 1, npeaks=1)
+    assert r["ok"] and len(r["peaks"]) == 1 and r["peaks"][0]["center_err"] is not None
+    b = ms.batch_fit(EXAMPLE_H5, scans=[1, 2, 3], npeaks=1)
+    assert len(b["rows"]) == 3 and all("p1_center" in row for row in b["rows"])
+    c = ms.combine_scans(EXAMPLE_H5, 1, 2, "subtract")
+    assert len(c["x"]) == len(d["x"])
+
+
+def test_ask_gui_tools(monkeypatch):
+    """The Ask panel's tools drive the GUI without dialogs: open, fit, batch fit,
+    results sent to the main window and fitted with a user function; errors and
+    dialog messages come back as exceptions."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    from pydiffit import core
+    from pydiffit.agent import GuiTools
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    w = make_app()
+    try:
+        t = GuiTools(w)
+        assert t.open_path(EXAMPLE_H5)["scans"] == 10
+        assert t.list_scans(1, 2)[1]["temperatures"]["data/temperature"] == 20.0
+        t.show_scan(1)
+        t.set_fit_range(28, 30.7)
+        t.estimate(npeaks=1, peak_type="gauss")
+        assert t.fit()["success"]
+        rows = t.batch_fit("1,10", npeaks=1)["rows"]
+        assert len(rows) == 10 and all(r["ok"] for r in rows)
+        assert "<data/temperature>" in t.results_table()["x_choices"]
+        t.results_to_main("temperature", ["p1_center"])
+        t.set_user_function("h + w*(x-c)")
+        t.set_fit_range()
+        t.estimate(npeaks=1, peak_type="uf", bg_order=0)
+        t.set_parameter("p1_height", value=0, vary=False)
+        t.set_parameter("p1_center", value=0, vary=False)
+        assert t.fit()["success"]
+        assert w.params["p1_hwhm"].value == pytest.approx(0.002, rel=0.05)  # 0.002 deg/K
+        with pytest.raises(ValueError):
+            t.select_scans("abc")
+        with pytest.raises(ValueError):
+            t.set_columns(x="nonexistent")
+    finally:
+        w.close()

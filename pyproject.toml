@@ -14,9 +14,13 @@ dependencies = ["numpy>=1.22", "scipy>=1.8", "matplotlib>=3.5", "lmfit>=1.2", "h
 
 [project.optional-dependencies]
 test = ["pytest"]
+mcp = ["mcp>=1.2"]
 
 [project.gui-scripts]
 pydiffit = "pydiffit.__main__:main"
+
+[project.scripts]
+pydiffit-mcp = "pydiffit.mcp_server:main"
 
 [tool.setuptools]
 packages = ["pydiffit"]
