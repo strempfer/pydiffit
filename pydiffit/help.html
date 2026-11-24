@@ -165,6 +165,7 @@ between scans of the same file keeps the model.</div>
   <tr><td>New y =</td><td>Expression for y, for example <code>y*10</code> or <code>y/x</code>. Errors are propagated.</td></tr>
   <tr><td>Average to N points</td><td>Averages neighbouring points down to N points.</td></tr>
   <tr><td>Corrections to data</td><td>Applies the Bose and form factor corrections to the data instead of the fit.</td></tr>
+  <tr><td>Absorption correction</td><td>Multiplies y by &mu;(E)&middot;(1 + sin&alpha;/sin&beta;) of the Bragg reflection (sin&alpha;/sin&beta; = 1 when symmetric), with &mu;(E) from a <i>mu(E) from &hellip;</i> scan (<a href="#absorption">absorption from fluorescence</a>) interpolated at x. x must be the energy in the same unit. Applied after the transform, also in batch runs.</td></tr>
 </table>
 <p>A red note under the column selectors shows when the data are modified.</p>
 
@@ -282,6 +283,26 @@ usual numpy functions, <code>erf</code> and <code>erfc</code> are available.</p>
   <li><b>Bose factor</b> arg/(1 − exp(−arg)) with arg = E/kT, for x in THz or meV.</li>
   <li><b>Magnetic form factor</b> squared, with ⟨j0⟩ = A·e^(−a s²) + B·e^(−b s²) + C·e^(−c s²) + D and s = sin θ/λ. Give the seven coefficients from the International Tables and say whether x is Q, s or 2θ.</li>
 </ul>
+
+<h3 id="absorption">Absorption from fluorescence</h3>
+<p><i>Model &gt; Absorption from fluorescence</i> turns the shown fluorescence energy scan I<sub>F</sub>(E) into the
+absorption coefficient &mu;(E) (Th. Br&uuml;ckel et al., Eur. Phys. J. B <b>19</b>, 475 (2001), Appendix A):</p>
+<ul>
+  <li>&mu;(E) = &mu;(E1)&middot;f(E) + &mu;<sub>X</sub>(E) with f = (E1/E)&sup3;; E1 lies below and E2 above the edge.</li>
+  <li>I<sub>F</sub> = (C1 f + C2 &mu;<sub>X</sub>) / (&mu;(E1) f + &mu;<sub>X</sub> + &mu;(EF) sin&alpha;/sin&beta;), with
+      &alpha;, &beta; the incidence and exit angles of the fluorescence geometry. C1 and C2 come from the measured I<sub>F</sub> at E1 and E2.</li>
+  <li>&mu;(E1), &mu;(E2) and &mu;(EF) at the fluorescence line are tabulated: give them, or a formula and density
+      (needs the <code>xraydb</code> package).</li>
+  <li>The fluorescence can at most reach C2 (&mu;<sub>X</sub> &rarr; &infin;): white lines that are too strong
+      compared with the edge step stop with a saturation message.</li>
+  <li><b>Sample: thin / dilute</b> (no self-absorption) uses I<sub>F</sub> = A f + B &mu;<sub>X</sub> instead, with A and B
+      from E1 and E2; EF, &mu;(EF) and the geometry are not needed.</li>
+  <li>Errors: those of I<sub>F</sub> and, through I<sub>F</sub>(E1) and I<sub>F</sub>(E2), of C1 and C2 (or A and B), summed linearly.
+      E1 and E2 default to the first and last point.</li>
+</ul>
+<p>The result is added to the scan list as <i>mu(E) from &lt;scan&gt;</i>. Choose it in <i>Data &gt; Transform / combine</i>
+(absorption correction) to correct the Bragg energy scans: I = I<sub>measured</sub>&middot;&mu;(E)&middot;(1 + sin&alpha;/sin&beta;).
+The curve is kept in the data operations and the session, so a reload or another folder does not lose it. To use it later, show the <i>mu(E)</i> scan and save it with <i>File &gt; Write data + fit</i> (full fit range); choose <i>from file...</i> as absorption correction to read it back (any text file with columns energy and mu works too).</p>
 
 <h2 id="batch">Batch fitting</h2>
 <ol>

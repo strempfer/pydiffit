@@ -54,13 +54,15 @@ from .common import (
 from .follow import FollowMixin
 from .results import BatchCore, batch_rows, merge_row, same_scan, sort_raw  # noqa: F401  (tests)
 from .session import SessionMixin
-from .dataops import COMBINE_OPS, average, average_scans, combine, transform
+from .dataops import (COMBINE_OPS, average, average_scans, combine, mu_from_fluorescence,
+                      tabulated_mu, transform)
 from .estimate import edge_guess, edge_guesses, find_peak_guesses, power_guess
 from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, FitModel, compile_user_function, edge_derivative,
                      peak_suffixes, summation)
 from .readers import (
     EMPTY,
     PendingScan,
+    Scan,
     get_xy,
     list_scan_files,
     read_folder_file,
@@ -106,6 +108,10 @@ def format_ranges(numbers):
             out.append(f"{a},{a},1")
             k += 1
     return ",".join(out)
+
+
+FROM_FILE = "from file..."
+THICK, THIN = "thick (self-absorption, A.7)", "thin / dilute (no self-absorption)"
 
 
 class Core(SessionMixin, FollowMixin):
@@ -474,7 +480,11 @@ class Core(SessionMixin, FollowMixin):
         if reset:
             self.clear_model()
         self.path = path
-        self.scans = scans
+        # mu(E) scans (absorption from fluorescence) stay, to correct scans of other folders
+        names = {sc.name for sc in scans}
+        keep = [sc for sc in self.scans if not hasattr(sc, "_meta")  # lazy: no data loads
+                and sc.meta.get("mu_from_fluorescence") and sc.name not in names]
+        self.scans = scans = list(scans) + keep
         self.show_directory(path if self.folder_mode else os.path.dirname(os.path.abspath(path)))
         self.lbl_file.configure(text=label)
         self.lst.delete(0, END)
@@ -716,6 +726,9 @@ class Core(SessionMixin, FollowMixin):
         if ops["xexpr"].strip() not in ("", "x") or ops["yexpr"].strip() not in ("", "y"):
             x, y, e = transform(x, y, e, ops["xexpr"], ops["yexpr"])
             modified = modified or ops["yexpr"].strip() not in ("", "y")
+        if ops.get("abs"):
+            y, e = self.absorption_corrected(x, y, e)
+            modified = True
         if ops["avg"]:
             x, y, e = average(x, y, e, ops["avg"])
             modified = True
@@ -793,6 +806,8 @@ class Core(SessionMixin, FollowMixin):
             parts.append(f"averaged to {o['avg']} pts")
         if o["op"] != "none" and o["other"] is not None:
             parts.append(f"{o['op']} {self.scans[o['other']].name}")
+        if o.get("abs"):
+            parts.append(f"absorption corrected with {o['abs']['name']}")
         if self.corr_to_data and self.model.corr.active():
             parts.append("corrections applied to data")
         self.lbl_ops.configure(text=("Data modified: " + "; ".join(parts)) if parts else "")
@@ -1865,6 +1880,13 @@ class Core(SessionMixin, FollowMixin):
         names = [NONE] + [s.name for s in self.scans]
         o = self.ops
         other = names[o["other"] + 1] if o["other"] is not None else NONE
+        ab = o.get("abs")
+        absnames = [NONE] + [s.name for s in self.scans if s.name.startswith("mu(E)")]
+        absn = ab["name"] if ab else NONE
+        if absn not in absnames:
+            absnames.append(absn)
+        absnames.append(FROM_FILE)
+        absg = ab["g"] if ab else 1.0
         d = FormDialog(self, "Transform / combine data", [
             ("new x =  (XA, TA; e.g. (x-0.1)*2, 4*pi*sin(radians(x/2))/1.54)", o["xexpr"]),
             ("new y =  (MU, TA; e.g. y*10, y/x)", o["yexpr"]),
@@ -1875,20 +1897,35 @@ class Core(SessionMixin, FollowMixin):
              ", ".join(o.get("avg_scans") or [])),
             ("apply corrections to data instead of fit",
              (str(self.corr_to_data), ["False", "True"])),
+            ("absorption correction: mu(E) scan (Model > Absorption from fluorescence)",
+             (absn, absnames)),
+            ("Bragg geometry sin(alpha)/sin(beta) (1 = symmetric)", fmt(absg)),
         ], note="Operations are applied in the order average of scans, combine, transform, "
-                "average to N points, every time a scan is loaded (also in batch fits; "
+                "absorption correction y*mu(E)*(1+sin(alpha)/sin(beta)), average to N points, every time a scan is loaded (also in batch fits; "
                 "the average of scans is not used in batch runs). 'Average marked' "
                 "below the scan list fills the scans from the list selection.")
         if not d.result:
             return
-        xe, ye, avg, oth, op, avs, ctd = d.result
+        xe, ye, avg, oth, op, avs, ctd, absn, absg = d.result
         try:
             avg = int(avg or 0)
         except ValueError:
             avg = 0
+        if absn == FROM_FILE:
+            absn = filedialog.askopenfilename(
+                title="mu(E) file (Write data + fit, or columns energy and mu)",
+                initialdir=self.data_dir(), filetypes=[("data", "*.dat *.txt"), ("all", "*")])
+            if not absn:
+                return
+        try:
+            ab = self.absorption_op(absn, float(absg or 1))
+        except ValueError as exc:
+            messagebox.showerror("Absorption correction", str(exc))
+            return
         self.ops = {"xexpr": xe or "x", "yexpr": ye or "y", "avg": avg, "op": op,
                     "other": names.index(oth) - 1 if oth != NONE else None,
-                    "avg_scans": [n.strip() for n in avs.split(",") if n.strip()]}
+                    "avg_scans": [n.strip() for n in avs.split(",") if n.strip()],
+                    "abs": ab}
         self.corr_to_data = ctd == "True"
         self.load_xy(keep_range=False)
 
@@ -1953,6 +1990,121 @@ class Core(SessionMixin, FollowMixin):
         else:
             self.redraw()
         self.set_status("Corrections: " + ("on" if c.active() else "off"))
+
+    # ------------------------------------------------------- absorption correction
+    def absorption_op(self, name, g=1.0):
+        """ops["abs"] for the mu(E) scan `name` in the list or a file with energy and
+        mu (written by Write data + fit; none: None).  The curve is copied, so the
+        correction stays when the scan list is reloaded or another folder opened."""
+        if not name or name == NONE:
+            return None
+        old = self.ops.get("abs")
+        if old and old["name"] == name and not any(s.name == name for s in self.scans):
+            return dict(old, g=g)
+        scan = next((s for s in self.scans if s.name == name), None)
+        if scan is None and os.path.isfile(os.path.expanduser(name)):
+            name = os.path.abspath(os.path.expanduser(name))
+            scan = read_file(name)[0]
+        if scan is None:
+            raise ValueError(f"no scan or file '{name}'")
+        cols = scan.columns
+        xk = "energy" if "energy" in cols else scan.default_x
+        yk = "mu" if "mu" in cols else ("y" if "y" in cols else scan.default_y)
+        x = np.asarray(cols[xk], float)
+        mu = np.asarray(cols[yk], float)
+        good = np.isfinite(x) & np.isfinite(mu)
+        order = np.argsort(x[good])
+        return {"name": name, "E": x[good][order].tolist(), "mu": mu[good][order].tolist(),
+                "g": float(g)}
+
+    def absorption_corrected(self, x, y, e):
+        """y, e times mu(E) (1 + sin(alpha)/sin(beta)), Appendix A (A.9) of Brückel
+        et al., Eur. Phys. J. B 19, 475 (2001); mu interpolated at the scan's x."""
+        ab = self.ops["abs"]
+        f = np.interp(x, ab["E"], ab["mu"]) * (1 + ab["g"])
+        return y * f, e * np.abs(f)
+
+    def absorption_dialog(self):
+        """mu(E) from the shown fluorescence scan, added to the scan list."""
+        if self.scan is None or self.x is None:
+            messagebox.showinfo("Absorption from fluorescence",
+                                "Show the fluorescence energy scan first.")
+            return
+        st = self.settings.get("absorption", {})
+        x = self.x
+        d = FormDialog(self, "Absorption coefficient from fluorescence", [
+            ("x unit of the energy scan", (st.get("unit", "keV"), ["keV", "eV"])),
+            ("E1 below the edge (x units; default first point)", fmt(x.min())),
+            ("E2 above the edge (x units; default last point)", fmt(x.max())),
+            ("fluorescence energy EF (x units)", st.get("EF", "")),
+            ("material formula (xraydb; empty: enter mu below)", st.get("formula", "")),
+            ("density g/cm^3", st.get("density", "")),
+            ("mu(E1)", st.get("mu1", "")),
+            ("mu(E2)", st.get("mu2", "")),
+            ("mu(EF)", st.get("muF", "")),
+            ("fluorescence geometry sin(alpha)/sin(beta)", st.get("g", "1")),
+            ("sample", (st.get("sample", THICK), [THICK, THIN])),
+        ], note="Th. Brückel et al., Eur. Phys. J. B 19, 475 (2001), Appendix A: the shown "
+                "data are the fluorescence I_F(E). mu(E) = mu(E1)(E1/E)^3 + mu_X(E), "
+                "I_F = (C1 f + C2 mu_X)/(mu(E1) f + mu_X + mu(EF) sin(alpha)/sin(beta)), "
+                "C1 and C2 from I_F at E1 and E2, where mu is tabulated. Thin or dilute "
+                "sample (no self-absorption): I_F = A f + B mu_X, without EF and geometry. "
+                "With a formula "
+                "and density mu (1/cm) comes from xraydb, else give the three mu values "
+                "(any common unit). The result mu(E) is added to the scan list; choose it "
+                "in Data > Transform / combine to correct scans.")
+        if not d.result:
+            return
+        keys = ("unit", "E1", "E2", "EF", "formula", "density", "mu1", "mu2", "muF", "g",
+                "sample")
+        r = dict(zip(keys, d.result))
+        self.settings["absorption"] = r
+        save_settings(self.settings)
+        try:
+            mus = self.absorption_from_fluorescence(
+                float(r["E1"]), float(r["E2"]), r["unit"], float(r["g"] or 1),
+                ef=float(r["EF"]) if r["EF"].strip() else None, formula=r["formula"].strip(),
+                density=float(r["density"]) if r["density"].strip() else None,
+                mu1=float(r["mu1"]) if r["mu1"].strip() else None,
+                mu2=float(r["mu2"]) if r["mu2"].strip() else None,
+                muf=float(r["muF"]) if r["muF"].strip() else None,
+                self_absorption=r["sample"] == THICK)
+        except (ValueError, KeyError) as exc:
+            messagebox.showerror("Absorption from fluorescence", str(exc))
+            return
+        self.set_status("mu(E1) = {}, mu(E2) = {}, mu(EF) = {}: choose the mu(E) scan in "
+                        "Data > Transform / combine to correct scans".format(*map(fmt, mus)))
+
+    def absorption_from_fluorescence(self, e1=None, e2=None, unit="keV", g=1.0, ef=None,
+                                     formula="", density=None, mu1=None, mu2=None, muf=None,
+                                     self_absorption=True):
+        """mu(E) from the shown data (fluorescence against energy) added to the scan
+        list as 'mu(E) from <scan>'.  mu at E1, E2, EF from xraydb with a formula and
+        density, else mu1, mu2, muf.  E1, E2 default to the first and last point.
+        self_absorption=False: thin or dilute sample (EF, muf and g are not needed).
+        Returns (mu1, mu2, muf)."""
+        e1 = float(self.x.min()) if e1 is None else e1
+        e2 = float(self.x.max()) if e2 is None else e2
+        if formula:
+            if density is None or (ef is None and self_absorption):
+                raise ValueError("a formula needs the density and EF")
+            scale = 1000.0 if unit == "keV" else 1.0
+            es = [e1, e2] + ([ef] if ef is not None else [])
+            mus = [float(v) for v in tabulated_mu(formula, density, np.multiply(es, scale))]
+            mu1, mu2 = mus[:2]
+            muf = mus[2] if len(mus) > 2 else None
+        elif None in (mu1, mu2) or (muf is None and self_absorption):
+            raise ValueError("give mu(E1), mu(E2) and mu(EF), or a formula and density")
+        mu, err = mu_from_fluorescence(self.x, self.y, self.e, e1, e2, mu1, mu2,
+                                       muf or 0.0, g, self_absorption=self_absorption)
+        self.add_derived_scan(self.mu_scan(self.scan.name, self.x, mu, err))
+        return mu1, mu2, muf
+
+    def mu_scan(self, name, x, mu, err):
+        ok = np.isfinite(mu)
+        return Scan(f"mu(E) from {name}", {"energy": x[ok], "mu": mu[ok], "mu_err": err[ok]},
+                    default_x="energy", default_y="mu",
+                    meta={"error_column": "mu_err", "mu_from_fluorescence": True})
 
     def su_points(self):
         """Background points (left, right) from the SU row, or None with a message."""

@@ -202,6 +202,36 @@ def test_summation_and_dataops():
     assert np.allclose(px, x)
 
 
+def test_mu_from_fluorescence():
+    """A.7 with a known mu(E) gives I_F; mu_from_fluorescence recovers mu(E)."""
+    from pydiffit.dataops import mu_from_fluorescence
+
+    E = np.linspace(7.20, 7.30, 201)
+    e1, e2, muf, g = 7.21, 7.29, 1.4, 0.8
+    mu1 = 1.0
+    f = (e1 / E) ** 3
+    mux = 2.0 / (1 + np.exp(-(E - 7.25) / 0.003)) + 3.0 * np.exp(-((E - 7.252) / 0.002) ** 2)
+    mux[E <= e1] = 0
+    mu_true = mu1 * f + mux
+    mu2 = float(np.interp(e2, E, mu_true))
+    c1, c2 = 5.0, 40.0
+    i_f = (c1 * f + c2 * mux) / (mu1 * f + mux + muf * g)
+    mu, err = mu_from_fluorescence(E, i_f, np.full_like(E, 0.01), e1, e2, mu1, mu2, muf, g)
+    assert np.allclose(mu, mu_true, rtol=1e-6)
+    assert np.all(err > 0)
+    with pytest.raises(ValueError):
+        mu_from_fluorescence(E, i_f, i_f, 7.0, e2, mu1, mu2, muf, g)
+    E9 = E + 1.234e-6  # end points rounded to 6 digits (dialog) are accepted
+    mu_from_fluorescence(E9, i_f, i_f, float(f"{E9[0]:.6g}"), float(f"{E9[-1]:.6g}"),
+                         mu1, mu2, muf, g)
+    i_thin = 0.3 * f + 7.0 * mux  # no self-absorption
+    mu, err = mu_from_fluorescence(E, i_thin, np.full_like(E, 0.01), e1, e2, mu1, mu2, 0, 0,
+                                   self_absorption=False)
+    assert np.allclose(mu, mu_true, rtol=1e-9) and np.all(err > 0)
+    with pytest.raises(ValueError, match="saturation"):  # IF above C2
+        mu_from_fluorescence(E, i_f * (1 + 2 * mux), i_f, e1, e2, mu1, mu2, muf, g)
+
+
 from pydiffit.batch import match_peaks  # noqa: E402
 
 
@@ -1335,6 +1365,30 @@ def test_ask_gui_tools(monkeypatch, tmp_path):
         assert t.transform_data(y_expr="y*10")["y_expr"] == "y*10"
         t.transform_data(y_expr="y", combine_scan=10, operation="subtract")
         t.transform_data(combine_scan=0)
+        # absorption from fluorescence (Brückel 2001, App. A) and correction of scans
+        n_scans = len(w.scans)
+        t.transform_data(y_expr="x")  # smooth, rising "fluorescence", below C2
+        r = t.absorption_from_fluorescence(float(w.x[2]), float(w.x[-3]), mu1=1.0, mu2=3.0,
+                                           mu_f=1.5)
+        t.transform_data(y_expr="y")
+        assert r["mu1"] == 1.0 and len(w.scans) == n_scans + 1
+        name = w.scans[-1].name
+        assert name.startswith("mu(E) from")
+        t.show_scan(2)
+        y0 = w.y.copy()
+        assert t.transform_data(absorption_scan=name, bragg_sin_ratio=1.0)["absorption"] == name
+        mu = np.interp(w.x, w.ops["abs"]["E"], w.ops["abs"]["mu"])
+        assert np.allclose(w.y, y0 * mu * 2, equal_nan=True)
+        assert t.transform_data(absorption_scan="")["absorption"] is None
+        assert np.allclose(w.y, y0)
+        t.open_path(EXAMPLE_H5)  # the mu(E) scan stays when data are opened again
+        assert w.scans[-1].name == name and sum(s.name == name for s in w.scans) == 1
+        t.show_scan(len(w.scans))  # mu(E) written with Write data + fit, read back
+        t.save_file("data_fit", str(tmp_path / "mu.dat"))
+        t.show_scan(2)
+        t.transform_data(absorption_scan=str(tmp_path / "mu.dat"), bragg_sin_ratio=1.0)
+        assert np.allclose(w.y, y0 * mu * 2, equal_nan=True)
+        t.transform_data(absorption_scan="")
         assert t.set_corrections(bose_temperature=10)["active"]
         assert not t.set_corrections(bose_temperature=0)["active"]
         t.results_edit("clear")

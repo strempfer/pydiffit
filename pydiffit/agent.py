@@ -398,6 +398,32 @@ class GuiTools:
                 "form_factor": list(c.ff_coeffs), "form_factor_x": c.ff_xtype,
                 "wavelength": c.ff_wavelength, "active": bool(c.active())}
 
+    def absorption_from_fluorescence(self, e1: Optional[float] = None,
+                                     e2: Optional[float] = None, unit: str = "keV",
+                                     sin_ratio: float = 1.0, ef: Optional[float] = None,
+                                     formula: str = "", density: Optional[float] = None,
+                                     mu1: Optional[float] = None, mu2: Optional[float] = None,
+                                     mu_f: Optional[float] = None,
+                                     self_absorption: bool = True):
+        """Absorption coefficient mu(E) from the shown fluorescence energy scan
+        (Brückel et al., Eur. Phys. J. B 19, 475 (2001), Appendix A).  e1 below and
+        e2 above the edge (default: first and last point of the scan), ef the fluorescence line energy, all in the x unit
+        ("keV" or "eV").  mu at e1, e2, ef from xraydb with a chemical formula and
+        density (g/cm^3), else give mu1, mu2, mu_f.  sin_ratio = sin(alpha)/sin(beta)
+        of the fluorescence geometry.  self_absorption=False: thin or dilute sample,
+        I_F = A f + B mu_X (ef, mu_f, sin_ratio not needed).  Adds the scan
+        'mu(E) from <scan>' to the scan list; transform_data(absorption_scan=...) then corrects scans with it."""
+        a = self.app
+        if a.scan is None or a.x is None:
+            raise ValueError("show the fluorescence scan first")
+        if unit not in ("keV", "eV"):
+            raise ValueError('unit must be "keV" or "eV"')
+        mus = a.absorption_from_fluorescence(e1, e2, unit, sin_ratio, ef=ef, formula=formula,
+                                             density=density, mu1=mu1, mu2=mu2, muf=mu_f,
+                                             self_absorption=self_absorption)
+        return {"scan": a.scan.name, "mu1": mus[0], "mu2": mus[1], "mu_f": mus[2],
+                "npts": len(a.x)}
+
     # -- batch
     def batch_fit(self, scans: str, start: str = "estimate before each fit", npeaks: int = 0,
                   keep_model: bool = False, average_groups: str = ""):
@@ -603,14 +629,19 @@ class GuiTools:
     def transform_data(self, x_expr: Optional[str] = None, y_expr: Optional[str] = None,
                        average_points: Optional[int] = None, combine_scan: Optional[int] = None,
                        operation: Optional[str] = None,
-                       corrections_to_data: Optional[bool] = None):
+                       corrections_to_data: Optional[bool] = None,
+                       absorption_scan: Optional[str] = None,
+                       bragg_sin_ratio: Optional[float] = None):
         """Data > Transform / combine, applied whenever a scan is loaded (also in batch
         runs).  x_expr / y_expr: new x, y from x, y with numpy names, e.g. "(x-0.1)*2",
         "4*pi*sin(radians(x/2))/1.54", "y/x" ("x" / "y" = unchanged).
         average_points: average to N points (0 = off).  combine_scan: scan number
         combined with each scan by `operation` (0 = none).  corrections_to_data:
         Bose / form factor corrections divide the data instead of entering the fit.
-        Order: average of scans, combine, transform, average to N points."""
+        absorption_scan: name of a 'mu(E) from ...' scan (absorption_from_fluorescence)
+        or a file with it (save_file data_fit of the mu(E) scan; "" = off): y is multiplied by mu(E) (1 + bragg_sin_ratio), with
+        bragg_sin_ratio = sin(alpha)/sin(beta) of the Bragg reflection (1 = symmetric).
+        Order: average of scans, combine, transform, absorption, average to N points."""
         a = self.app
         o = dict(a.ops)
         if x_expr is not None:
@@ -633,11 +664,17 @@ class GuiTools:
                 o["other"] = index[int(combine_scan)]
         if corrections_to_data is not None:
             a.corr_to_data = bool(corrections_to_data)
+        if absorption_scan is not None or bragg_sin_ratio is not None:
+            ab = o.get("abs")
+            name = absorption_scan if absorption_scan is not None else (ab or {}).get("name")
+            g = bragg_sin_ratio if bragg_sin_ratio is not None else (ab or {}).get("g", 1.0)
+            o["abs"] = a.absorption_op(name, float(g))
         a.ops = o
         a.load_xy(keep_range=False)
         other = a.scans[o["other"]].name if o.get("other") is not None else None
         return {"x_expr": o["xexpr"], "y_expr": o["yexpr"], "average_points": o["avg"],
                 "combine_with": other, "operation": o["op"],
+                "absorption": (o.get("abs") or {}).get("name"),
                 "npts": 0 if a.x is None else len(a.x)}
 
     # -- files
@@ -749,6 +786,7 @@ class GuiTools:
              "remove_points", "clear_exclusions", "transform_data", "peak_types",
              "estimate", "add_peak", "remove_peak", "reorder_peaks", "clear_model",
              "set_parameter", "cancel_constraints", "set_user_function", "set_corrections",
+             "absorption_from_fluorescence",
              "fit", "report", "summation", "add_to_results", "batch_fit", "results_table",
              "results_edit", "results_plot", "results_to_main", "plot_options",
              "save_file", "load_file", "undo", "status")

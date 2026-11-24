@@ -112,3 +112,67 @@ def average_scans(sets):
             ys.append(iy)
             es.append(ie)
     return x, np.mean(ys, axis=0), np.sqrt(np.sum(np.square(es), axis=0)) / len(srt)
+
+
+def mu_from_fluorescence(E, IF, eIF, E1, E2, mu1, mu2, muF, g=1.0, self_absorption=True):
+    """Absorption coefficient mu(E) from a fluorescence scan IF(E) through an edge
+    (Th. Brückel et al., Eur. Phys. J. B 19, 475 (2001), Appendix A).
+
+    mu(E) = mu1 f(E) + muX(E) with f = (E1/E)^3; mu1 = mu(E1) below and mu2 = mu(E2)
+    above the edge are tabulated, muF = mu at the fluorescence energy, g = sin(alpha)/
+    sin(beta) of the fluorescence geometry.  IF = (C1 f + C2 muX)/(mu1 f + muX + muF g)
+    (A.7); C1, C2 follow from IF at E1 and E2.  Returns mu and its error, from eIF
+    and the errors of C1, C2 (summed linearly).
+
+    self_absorption=False: thin or dilute sample, IF = A f + B muX without the
+    denominator (A, B from IF at E1 and E2; muF and g are not used)."""
+    E, IF, eIF = (np.asarray(v, float) for v in (E, IF, eIF))
+    tol = 1e-5 * (abs(E).max() + np.ptp(E))  # rounded end points, e.g. from a dialog
+    if not (E.min() - tol <= E1 <= E.max() + tol and E.min() - tol <= E2 <= E.max() + tol):
+        raise ValueError("E1 and E2 must lie inside the scan")
+    E1, E2 = (float(np.clip(v, E.min(), E.max())) for v in (E1, E2))
+    i1, i2 = np.interp(E1, E, IF), np.interp(E2, E, IF)
+    f2 = (E1 / E2) ** 3
+    mux2 = mu2 - mu1 * f2
+    if mux2 <= 0:
+        raise ValueError("mu(E2) must be larger than mu(E1) (E1/E2)^3 (edge jump)")
+    f = (E1 / E) ** 3
+    e1, e2 = np.interp(E1, E, eIF), np.interp(E2, E, eIF)
+    if not self_absorption:
+        b = (i2 - i1 * f2) / mux2
+        if b <= 0:
+            raise ValueError("the fluorescence must rise from E1 to E2 (edge step)")
+        m = mu1 * f + (IF - i1 * f) / b
+        # dmu/dIF, dmu/dI1 (through A and B) and dmu/dI2 (through B), summed linearly
+        mux = (IF - i1 * f) / b
+        err = (eIF + np.abs(f - mux * f2 / mux2) * e1 + np.abs(mux / mux2) * e2) / b
+        return m, err
+    c1 = i1 * (mu1 + muF * g)
+    c2 = (i2 * (mu2 + muF * g) - c1 * f2) / mux2
+    k = int(np.argmax(IF))
+    if IF[k] >= c2:  # IF -> C2 for muX -> infinity: no solution above it
+        raise ValueError(
+            f"the fluorescence reaches {IF[k]:.4g} at E = {E[k]:.6g}, above the saturation "
+            f"limit C2 = {c2:.4g} of A.7, so mu(E) would diverge and turn negative. Choose "
+            "E1 and E2 further from the edge, where mu is smooth and tabulated (E2 not in "
+            "the dip after the white line), or check formula, density and sin(alpha)/sin(beta). "
+            "A thin or dilute sample without self-absorption needs the thin sample option.")
+    d = mu1 * f + muF * g
+    with np.errstate(divide="ignore", invalid="ignore"):
+        m = mu1 * f + (c1 * f - IF * d) / (IF - c2)
+        # errors as in the abscor macro (hp 1998): IF, then C1 and C2 from IF(E1), IF(E2)
+        dc1 = abs(mu1 + muF * g) * e1
+        dc2 = abs((mu2 + muF * g) / mux2) * e2 + abs(f2 * (mu1 + muF * g) / mux2) * e1
+        err = (np.abs(d * (c2 - IF) + IF * d - c1 * f) / (c2 - IF) ** 2 * eIF
+               + np.abs(f / (c2 - IF)) * dc1
+               + np.abs((IF * d - c1 * f) / (c2 - IF) ** 2) * dc2)
+    return m, err
+
+
+def tabulated_mu(formula, density, energies_ev):
+    """mu in 1/cm of a material at the given energies (eV), from xraydb."""
+    try:
+        import xraydb
+    except ImportError:
+        raise ValueError("tabulated mu needs the xraydb package (pip install xraydb)")
+    return np.atleast_1d(xraydb.material_mu(formula, np.asarray(energies_ev, float), density))

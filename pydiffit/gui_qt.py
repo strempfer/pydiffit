@@ -607,6 +607,7 @@ class App(Core, W.QMainWindow):
         m = mb.addMenu("&Model")
         self._action(m, "User function...", self.uf_dialog)
         self._action(m, "Bose / form factor corrections...", self.corr_dialog)
+        self._action(m, "Absorption from fluorescence...", self.absorption_dialog)
         self._action(m, "Reorder peaks...", self.reorder_dialog)
         self._action(m, "Clear model (all peaks and values)", self.clear_model_button)
         self._action(m, "Cancel all constraints", self.cancel_constraints)
