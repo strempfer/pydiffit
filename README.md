@@ -88,7 +88,9 @@ are listed first and the files are read in the background while you work.
 ### Without conda, and checks
 
 `python -m pip install -r requirements.txt` in the unpacked or cloned directory
-installs the dependencies (including PySide6). `pydiffit --info` (or
+installs the dependencies (including PySide6). Optional packages: `mcp` for Ask
+Claude and `xraydb` for tabulated absorption coefficients (absorption from
+fluorescence), e.g. `python -m pip install mcp xraydb`. `pydiffit --info` (or
 `./pydiffit.sh --info`) shows the version, Python and whether PySide6 loads.
 Requires Python 3.9 or newer (tested with 3.9, 3.12 and 3.15). Run the tests with `pytest tests`; GitHub Actions runs them on Linux (Ubuntu, Python 3.9, 3.12, 3.13) after every push.
 Code layout: `core.py` holds the main-window logic (with `session.py` and `follow.py`), `results.py` the batch results window, `common.py` shared helpers, `gui_qt.py` the Qt interface;

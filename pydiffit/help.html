@@ -91,6 +91,40 @@ fitted parameters against scan number, temperature or any recorded metadata.</p>
 <p>Start the program from a terminal:</p>
 <pre>~/Programs/diffit/pydiffit/pydiffit.sh [file or folder]</pre>
 
+<h2 id="install">Installation</h2>
+<p>pydiffit is on GitHub: <a href="https://github.com/APS-4ID-POLAR/pydiffit">github.com/APS-4ID-POLAR/pydiffit</a>.
+While the repository is private, installing needs read access to it and an SSH key (or a personal access token)
+set up on GitHub. It runs on macOS and Linux with Python 3.9 or newer.</p>
+<p><b>A conda environment is not required</b>, but recommended: it installs PySide6 (Qt) and the other packages cleanly,
+separate from the system Python, and <code>pydiffit.sh</code> finds an environment named <code>pydiffit</code> by itself.</p>
+<h3>With git and conda (recommended)</h3>
+<pre>git clone git@github.com:APS-4ID-POLAR/pydiffit.git
+cd pydiffit
+conda env create -f environment.yml      # once
+conda activate pydiffit
+python -m pip install -e .               # optional: a 'pydiffit' command
+./pydiffit.sh [file or folder]           # or: pydiffit [file or folder]</pre>
+<p>Update with <code>git pull</code>. <code>git checkout v0.7.0</code> gives a released version.
+Without git, download a ZIP on the GitHub page (<i>Code &gt; Download ZIP</i>), unpack it and continue with <code>conda env create</code>.
+<code>environment-git.yml</code> creates the environment with pydiffit in one command:
+<code>conda env create -f environment-git.yml</code>.</p>
+<h3>Without conda</h3>
+<p>Any Python 3.9 or newer works. Install pydiffit and its dependencies with pip, preferably in a virtual
+environment (<code>python -m venv</code>):</p>
+<pre>python -m pip install "git+ssh://git@github.com/APS-4ID-POLAR/pydiffit.git"
+pydiffit [file or folder]</pre>
+<p>or, in a cloned or unpacked directory, <code>python -m pip install -r requirements.txt</code> and
+<code>PYTHON=python ./pydiffit.sh</code> (or <code>python -m pydiffit</code>).</p>
+<h3>Optional packages and checks</h3>
+<ul>
+  <li><code>mcp</code> for <a href="#ask">Ask Claude</a>; <code>xraydb</code> for tabulated absorption coefficients in
+      <a href="#absorption">absorption from fluorescence</a>. Install them with
+      <code>conda install -c conda-forge mcp xraydb</code> or <code>python -m pip install mcp xraydb</code>.</li>
+  <li><code>pydiffit --info</code> shows the version, the Python used and whether PySide6 loads.</li>
+  <li>Linux: <code>pydiffit --install-desktop</code> adds pydiffit to the application menu; Qt may need
+      <code>libxcb-cursor0</code> (<code>sudo apt install libxcb-cursor0</code>). See <a href="#keys">Interface and Linux</a>.</li>
+</ul>
+
 <h2 id="quick">Quick start</h2>
 <ol>
   <li><b>Open data.</b> Press <i>Open file...</i> for a SPEC, ASCII or NeXus file, or

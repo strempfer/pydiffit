@@ -639,7 +639,8 @@ class App(Core, W.QMainWindow):
 
         m = mb.addMenu("&Help")
         self._action(m, "pydiffit Help", lambda: self.open_help())
-        for label, anchor in (("Quick start", "quick"), ("Peak types", "model"),
+        for label, anchor in (("Installation", "install"), ("Quick start", "quick"),
+                              ("Peak types", "model"),
                               ("Batch fitting", "batch"),
                               ("Ask Claude", "ask"),
                               ("diffit commands in pydiffit", "commands")):
