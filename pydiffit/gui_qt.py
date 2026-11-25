@@ -729,6 +729,8 @@ class App(Core, W.QMainWindow):
         rsel.setEditable(True)
         rsel.setInsertPolicy(W.QComboBox.NoInsert)
         rsel.setSizePolicy(W.QSizePolicy.Expanding, W.QSizePolicy.Fixed)
+        rsel.setMinimumContentsLength(12)  # long recent selections must not widen the panel
+        rsel.setSizeAdjustPolicy(W.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         rsel.lineEdit().setPlaceholderText("start1,end1,step1,start2,end2,step2,...")
         rsel.lineEdit().returnPressed.connect(self.select_range)
         rsel.activated.connect(lambda _: self.select_range())
@@ -939,6 +941,8 @@ class App(Core, W.QMainWindow):
         self.txt = TextAdapter(rep)
         R.addWidget(rep)
         split.addWidget(right)
+        for k, stretch in enumerate((0, 1, 1)):  # a larger window widens plot and fit panel
+            split.setStretchFactor(k, stretch)
         for panel in (left, right):
             compact_mac(panel)
         self.statusBar().showMessage("Open a data file to start.")
@@ -946,10 +950,10 @@ class App(Core, W.QMainWindow):
         self.statusBar().addPermanentWidget(self.lbl_dir)
 
     def set_default_panes(self):
-        """Scan list at its natural width; plot and fit panel share the rest equally,
-        the fit panel at least as wide as it needs."""
+        """Scan list as narrow as its contents allow; plot and fit panel share the rest
+        equally, the fit panel at least as wide as it needs."""
         total = self.splitter.width()
-        left = min(450, self.splitter.widget(0).sizeHint().width())
+        left = self.splitter.widget(0).minimumSizeHint().width()
         need = self.splitter.widget(2).sizeHint().width()
         right = max((total - left) // 2, min(need, total - left - 450))
         self.splitter.setSizes([left, total - left - right, right])
