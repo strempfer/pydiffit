@@ -193,6 +193,10 @@ class Core(SessionMixin, FollowMixin):
                      "out in the window); average of marked scans and batch runs of averaged "
                      "groups; summation in the batch results; combine by multiply and divide; "
                      "batch fits keeping the current model; history in the select field."),
+        ("Dec 2026", "pydiffit 0.8.0: absorption coefficient from fluorescence (Brückel et "
+                     "al. 2001, App. A; thick or thin sample) and absorption correction of "
+                     "scans; Claude Code in a terminal works in the open window; narrow scan "
+                     "list panel; installation help; CC BY 4.0 license."),
     ]
 
     def open_help(self, anchor=""):
