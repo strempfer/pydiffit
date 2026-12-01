@@ -268,7 +268,7 @@ def test_match_peaks_limited_to_fixed_number():
     rows = [_row([("gauss", 0.0, 0.001), ("gauss", 0.01, 0.001)]),
             _row([("gauss", 0.03, 0.001), ("gauss", 0.05, 0.001)]),  # both jumped far
             _row([("gauss", -0.02, 0.001)])]
-    assert len(match_peaks(rows)[1]) > 2  # without a limit: new peaks
+    assert len(match_peaks(rows)[1]) == 2  # at most 2 peaks in a scan: 2 tracks
     for r in rows:
         r["_max_peaks"] = 2
     new, types, assign = match_peaks(rows)
@@ -284,9 +284,10 @@ def test_match_peaks_same_number_in_every_scan():
     rows = [_row([("gauss", c, 0.025)]) for c in centers]
     new, types, _ = match_peaks(rows)
     assert types == ["gauss"] and [r["p1_center"] for r in new] == centers
-    # numbers that change from scan to scan: tracks by position as before
+    # a second peak in one scan: one more track, the moving peak stays p1
     rows[3] = _row([("gauss", 28.17, 0.025), ("gauss", 29.5, 0.025)])
-    assert len(match_peaks(rows)[1]) > 2
+    new, types, _ = match_peaks(rows)
+    assert len(types) == 2 and new[7]["p1_center"] == 27.57 and new[3]["p2_center"] == 29.5
 
 
 from pydiffit.readers import read_folder  # noqa: E402
@@ -869,6 +870,16 @@ def test_follow_new_scans(monkeypatch, tmp_path):
         w.follow_tick()
         assert len(w.scans) == 2 and w.scans.index(w.scan) == 1
         assert [r["scan"] for r in w.results_window.raw_rows] == [w.scan.name]
+        # a file that cannot be read yet (being written) is tried again, not dropped
+        _bluesky_file(tmp_path / "full.hdf", "huber_euler_mu", 41, 30.0)
+        data = (tmp_path / "full.hdf").read_bytes()
+        (tmp_path / "full.hdf").unlink()
+        (tmp_path / "scan_000003_master.hdf").write_bytes(data[:len(data) // 3])
+        w.follow_tick()
+        assert len(w.scans) == 2 and w._follow_retry
+        (tmp_path / "scan_000003_master.hdf").write_bytes(data)
+        w.follow_tick()
+        assert len(w.scans) == 3 and w.scans.index(w.scan) == 2 and not w._follow_retry
         w.var_follow.set(False)
         assert not w._follow_timer.isActive()
     finally:

@@ -370,8 +370,8 @@ The model in the main window is not touched. Clicking a point shows the scan and
 </table>
 <p><i>Number of peaks</i> is either as found in each scan, or always a fixed number. Without any peaks
 defined, the batch estimates them first. A component tied to another peak's center counts with its
-peak, so narrow-plus-broad models survive the batch. With a fixed number of peaks (kept model,
-<i>always N</i>, or no estimates) the results have at most that many peaks, matched between scans.</p>
+peak, so narrow-plus-broad models survive the batch. The results have at most as many peaks as the
+scan with the most peaks (with a fixed number: N), matched between scans.</p>
 <p><i>Keep the current model</i>: fit the first scan by hand, with constraints, fixed values and bounds,
 then run with <i>same starting parameters</i> or <i>previous result</i> so every fit starts from that
 fit. With the estimate modes the estimate then only refreshes the start values of the free peaks; the
@@ -382,7 +382,7 @@ pick the detector by hand before starting, so that all scans are fitted with the
 <h2 id="batchwin">Batch results window</h2>
 <ul>
   <li><b>Opening and placing.</b> The window opens with the first batch run or <i>Add to results</i>. <i>Fit &gt; Batch results window</i> opens it also before that, empty, so it can be placed on the screen. <i>Clear</i> and removing the last scan empty it but keep it open, and pydiffit remembers its position for the next start.</li>
-  <li><b>Peak matching.</b> Peaks are matched between scans by position and width and numbered left to right. A peak keeps its number while it drifts, and a narrow and a broad component at the same center never swap. Peaks present in only some scans leave gaps. A run with a fixed number of peaks N (kept model, <i>always N</i>, or no estimates) gives at most N peaks in the results: once N peaks exist, every peak is matched to the closest one, however far it moved.</li>
+  <li><b>Peak matching.</b> Peaks are matched between scans by position and width and numbered left to right. A peak keeps its number while it drifts, and a narrow and a broad component at the same center never swap. Peaks present in only some scans leave gaps. The results have at most as many peaks as the scan with the most peaks (or N for a run with a fixed number of peaks: kept model, <i>always N</i>, or no estimates): a new peak is only started for a scan with several peaks, and once all exist every peak is matched to the closest one, however far it moved.</li>
   <li><b>What to plot.</b> Tick height, center, width and integral per peak in the grid. <i>all</i> toggles a row, a click on a peak's header toggles its column. The <i>Other</i> list adds background, chi-squared, data-column averages, temperatures and metadata, with a filter field.</li>
   <li><b>X axis.</b> Scan number; temperature, with the sensor chosen from the columns, the SPEC <code>#X</code> header or the Bluesky baseline; or any other quantity or metadata. Only values that change between the scans are listed, and a filter narrows the list. X error bars show the spread during each scan where known.</li>
   <li><b>Which metadata are listed</b> (x axis and <i>Other</i>):

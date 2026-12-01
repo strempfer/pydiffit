@@ -17,6 +17,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+# read HDF5 files that the data acquisition still has open (Follow new scans); set
+# before h5py is imported, a setting of the user wins
+os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
+
 
 @dataclass
 class Scan:

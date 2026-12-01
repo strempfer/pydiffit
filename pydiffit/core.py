@@ -354,6 +354,7 @@ class Core(SessionMixin, FollowMixin):
         reloading = (select_path or select_name) is not None and self.folder_mode \
             and self.path == folder
         self._listed_names = set(names)  # also files that are no scans (Follow new scans)
+        self._follow_retry = {}
         self._fill_gen = getattr(self, "_fill_gen", 0) + 1  # stops a fill still running
         self.folder_mode = True
         self.remember("folder", folder)

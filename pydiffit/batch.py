@@ -6,11 +6,11 @@ different scans.  ``match_peaks`` assigns every fitted peak to a track by
 position (and width), following peaks that drift, and renumbers the result
 columns so that p1, p2, ... are the same physical peak in all scans.
 
-Rows of a batch run with a fixed number of peaks carry ``_max_peaks``: the
-number of tracks is then limited to it, and once all tracks exist every peak is
-matched to the closest free track, however far it moved.  The same holds when
-every scan has the same number of peaks (e.g. one peak that moves by more than
-a few widths between scans stays p1).
+The number of tracks is limited to the largest number of peaks in a single scan
+(or to ``_max_peaks``, carried by the rows of a batch run with a fixed number of
+peaks): a new track is only started for a scan with several peaks.  Once all
+tracks exist, every peak is matched to the closest free track, however far it
+moved (e.g. one peak that moves by more than a few widths between scans stays p1).
 """
 
 import re
@@ -47,12 +47,12 @@ def _cost(c, w, ref_c, ref_w):
 def max_tracks(rows):
     """Limit of the number of tracks: the largest ``_max_peaks`` of the rows
     (rows without it, e.g. single fits added by hand, do not count); else the
-    number of peaks if it is the same in every fitted scan; or None."""
+    largest number of peaks in one scan; or None without peaks."""
     lims = [int(r["_max_peaks"]) for r in rows if r.get("_max_peaks")]
     if lims:
         return max(lims)
-    counts = {len(p) for p in map(_peaks_in_row, rows) if p}
-    return counts.pop() if len(counts) == 1 else None
+    counts = [len(p) for p in map(_peaks_in_row, rows)]
+    return max(counts) if any(counts) else None
 
 
 def match_peaks(rows):

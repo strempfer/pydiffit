@@ -10,6 +10,17 @@ def _key(scan):
     return scan.name, getattr(scan, "path", None)
 
 
+def _signature(path):
+    try:
+        st = os.stat(path)
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+RETRY_TICKS = 10  # a new file that cannot be read yet: tries after its last change
+
+
 class FollowMixin:
     """The GUI calls follow_tick every few seconds while Follow new scans is on.
 
@@ -37,12 +48,28 @@ class FollowMixin:
         listed = getattr(self, "_listed_names", set())
         added = [n for n in names if n not in listed]
         self._listed_names = set(names)
+        retry = self.__dict__.setdefault("_follow_retry", {})  # path: (signature, tries)
         changed = False
-        for fn in added:
-            self.scans.append(PendingScan(os.path.join(self.path, fn)))
+        for path in [os.path.join(self.path, fn) for fn in added] + list(retry):
+            sig = _signature(path)
+            old = retry.pop(path, None)
+            if old is not None:
+                if sig is None:
+                    continue  # deleted
+                tries = 0 if sig != old[0] else old[1] + 1
+                if sig == old[0] and tries > RETRY_TICKS:
+                    continue  # unchanged for a while and still unreadable: no scan file
+                getattr(self, "_scan_cache", {}).pop(path, None)
+            else:
+                tries = 0
+            self.scans.append(PendingScan(path))
             self.lst.insert(END, self.scans[-1].name)
-            self.resolve_scan(len(self.scans) - 1)  # a file that is no scan is removed
-            changed = True
+            n = len(self.scans)
+            if not self.resolve_scan(n - 1) and len(self.scans) < n:
+                # unreadable for now (being written, locked): try again on the next ticks
+                retry[path] = (sig, tries)
+            else:
+                changed = True
         for i in range(len(self.scans) - 1, -1, -1):
             sc = self.scans[i]
             if getattr(sc, "empty", False) and self.cached_scans(sc.path) != EMPTY:
@@ -90,5 +117,6 @@ class FollowMixin:
 
     def follow_changed(self, on):
         """Follow switched on or off: the current state is the reference."""
+        self._follow_retry = {}
         self._follow_sig = self.file_signature() if on and self.path and not self.folder_mode \
             else None
