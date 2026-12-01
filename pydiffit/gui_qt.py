@@ -1389,19 +1389,23 @@ class BatchWindowQt(BatchCore, W.QWidget):
             rb_temp.setEnabled(False)
         ct.activated.connect(lambda _i: (self.var_xmode.set("temp"), self.plot()))
         self.ct = Combo(ct)
-        fl = W.QCheckBox("show fluctuating")
-        fl.setToolTip("also list metadata that only fluctuate (e.g. encoder readbacks): "
-                      "changes below 0.01 % of the value, smaller than 3 x the spread during "
-                      "a scan, or (8 scans or more) random scatter from scan to scan")
+        fl = W.QCheckBox("show all")
+        fl.setToolTip("list every metadata value that varies, also those that only "
+                      "fluctuate (e.g. encoder readbacks). Both boxes off: without changes "
+                      "below 0.1 % of the value (energies 0.001 %), smaller than 3 x the "
+                      "spread during a scan, or (8 scans or more) random scatter from scan "
+                      "to scan")
         self.var_fluct = CheckVar(fl)
-        fl.toggled.connect(lambda _c: self.fluct_changed())
         st = W.QCheckBox("only strong changes")
-        st.setToolTip("list only metadata that change by more than 1 % of their value and "
-                      "by more than 100 x their noise (the spread during a scan or the scatter "
-                      "from scan to scan); settings at a few levels stay")
+        st.setToolTip("list only metadata that change by more than 10 % of their value "
+                      "(energies 0.001 %) and by more than 100 x their noise (the spread "
+                      "during a scan or the scatter from scan to scan); settings at a few "
+                      "levels stay")
         st.setChecked(True)  # default: only metadata that really change
         self.var_strong = CheckVar(st)
-        st.toggled.connect(lambda _c: self.fluct_changed())
+        # one of three levels: strong (default), both off (moderate), all
+        fl.toggled.connect(lambda on: (on and st.setChecked(False), self.fluct_changed()))
+        st.toggled.connect(lambda on: (on and fl.setChecked(False), self.fluct_changed()))
         cx = W.QComboBox()
         cx.addItems(self.shown(self.x_choices))
         cx.setCurrentText("scan_number" if "scan_number" in self.numeric

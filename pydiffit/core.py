@@ -2504,32 +2504,14 @@ class Core(SessionMixin, FollowMixin):
             ("average groups: N, or start1,end1,step1,start2,... (empty = single scans)",
              self.batch_groups),
             ("fit: keep the current model", (self.BATCH_MODEL[0], list(self.BATCH_MODEL)))],
-            note="fit: the current model is fitted to every scan.\n"
-                 "  previous result: each fit starts where the last one ended (slowly "
-                 "changing series).\n  same starting parameters: every scan starts from the "
-                 "current parameters.\n  estimate before each fit: every scan is estimated "
-                 "first. If it shows as many peaks as the current model, the model is kept "
-                 "(types, fixed parameters, bounds, constraints) and only the start values "
-                 "are refreshed; otherwise the scan gets a fresh estimate with the peaks "
-                 "actually found.\n  estimate first scan, then ...: only the first scan is "
-                 "estimated (type and N from the Peaks box, or the number of peaks chosen "
-                 "here); the following scans start from the previous result or from that "
-                 "estimate.\n"
-                 "summation: no fit; the data in the fit range are integrated above a "
-                 "straight background through the given numbers of outer points.\n"
-                 "scans: scan numbers as in the select field; replaces the marking "
-                 "in the list.\n"
-                 "average groups: each group of scans is averaged (as 'Average marked') "
-                 "and run as one. A single number N: groups of N consecutive marked "
-                 "scans (a shorter last group is kept). Ranges as in the select field: "
-                 "every start,end,step range is one group, independent of the marking.\n"
-                 "keep the current model: e.g. fit the first scan by hand with constraints, "
-                 "then run with 'same starting parameters' or 'previous result' to start "
-                 "every fit from that fit; with the estimate modes the estimate only "
-                 "refreshes the start values (positions, heights, widths of the free "
-                 "peaks), never the peaks or constraints.\n"
-                 "With a fixed number of peaks (kept model, 'always N', or no estimates) "
-                 "the results have at most that many peaks, matched between scans.")
+            note="• previous result: each fit starts from the last one (slowly changing "
+                 "series)\n"
+                 "• same starting parameters: every fit starts from the current model\n"
+                 "• estimate: new start values per scan (or only for the first scan)\n"
+                 "• keep the current model: peaks, fixed parameters and constraints stay\n"
+                 "• summation: no fit, integral above a straight background\n"
+                 "• average groups: N consecutive scans, or one group per range\n"
+                 "Details: Help > Batch fitting.")
         if not d.result:
             return
         self.batch_scans = d.result[4].strip()

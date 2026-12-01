@@ -165,20 +165,23 @@ class BatchCore:
         v = v[np.isfinite(v)]
         return len(v) > 0 and (len(self.rows) == 1 or np.ptp(v) > 1e-12 * (np.abs(v).max() + 1e-300))
 
-    FLUCT_MIN_SCANS, FLUCT_RATIO, FLUCT_WITHIN, FLUCT_DIGITS = 8, 10, 3, 1e-4  # 0.01 %
-    STRICT_RATIO, STRICT_WITHIN, STRICT_DIGITS = 100, 100, 1e-2  # 'only strong changes': 1 %
+    FLUCT_MIN_SCANS, FLUCT_RATIO, FLUCT_WITHIN, FLUCT_DIGITS = 8, 10, 3, 1e-3  # 0.1 %
+    STRICT_RATIO, STRICT_WITHIN, STRICT_DIGITS = 100, 100, 0.1  # 'only strong changes': 10 %
+    ENERGY_DIGITS = 1e-5  # energies (name contains 'energy'): 0.03 eV at 3 keV, both modes
 
     def fluctuates(self, key, strict=False):
         """True for values that only fluctuate between scans (e.g. encoder readbacks),
         not changed on purpose.  Hidden when the spread over the scans is
-        - below FLUCT_DIGITS of the value (0.01 %: e.g. a rail at 609.25 mm moving by
-          microns; values below 1, e.g. angles near 0, are compared with 1), or
+        - below FLUCT_DIGITS of the value (0.1 %: e.g. a rail at 609.25 mm moving by
+          microns; values below 1, e.g. angles near 0, are compared with 1; energies
+          only below ENERGY_DIGITS, so that steps of an eV stay), or
         - below FLUCT_WITHIN times the median spread during a scan (key_err, where
           known), or
         - with FLUCT_MIN_SCANS scans or more: below FLUCT_RATIO times the scatter from
           scan to scan, the median second difference (by scan number; a steady trend
-          drops out); random scatter gives about 2-4, ramps much more.  Settings at a few levels (e.g. a field switched between
-          -2, 0, 2 T) are never hidden by this, even when they change every scan.
+          drops out); random scatter gives about 2-4, ramps much more.  Settings at a
+          few levels (e.g. a field switched between -2, 0, 2 T) are never hidden by
+          this, even when they change every scan.
         strict ('only strong changes'): factors STRICT_* instead (100 x the noise)."""
         ratio, within_f, digits = ((self.STRICT_RATIO, self.STRICT_WITHIN, self.STRICT_DIGITS)
                                    if strict else
@@ -194,6 +197,8 @@ class BatchCore:
         if len(v) < 2:
             return False
         spread = np.ptp(v)
+        if "energy" in key.lower():
+            digits = self.ENERGY_DIGITS
         if spread < digits * max(np.median(np.abs(v)), 1.0):  # near zero: relative to 1
             return True
         within = e[np.isfinite(e)]  # zeros count: one scan with a ramp is not the noise
@@ -208,8 +213,8 @@ class BatchCore:
         return bool(noise > 0 and spread < ratio * noise)
 
     def shown(self, keys):
-        """keys without the fluctuating ones (unless 'show fluctuating' is ticked) and,
-        with 'only strong changes', without everything below 100 x the noise."""
+        """keys for the list: 'show all': every key; 'only strong changes': without
+        everything below 100 x the noise; both off: without the fluctuating ones."""
         strong = self.var_strong.get()
         return [k for k in keys if not (strong and k in self.weak)
                 and (k not in self.fluct or self.var_fluct.get() and not strong)]

@@ -530,7 +530,7 @@ def test_refit_from_batch_window_updates_row(monkeypatch):
 
 def test_fluctuating_metadata_hidden(monkeypatch):
     """Metadata that only scatter between scans are hidden from the x and Other
-    lists until 'show fluctuating' is ticked; ramps and settings changed in steps stay."""
+    lists until 'show all' is ticked; ramps and settings changed in steps stay."""
     pytest.importorskip("PySide6")
     monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
     from pydiffit.gui_qt import make_app
@@ -555,8 +555,13 @@ def test_fluctuating_metadata_hidden(monkeypatch):
         assert "md:noise" not in bw.others and "md:ramp" in bw.others
         assert "md:steps" in bw.cx["values"] and "md:noise" not in bw.cx["values"]
         assert "3 hidden" in bw.lbl_xcount.cget("text")
-        bw.var_fluct.set(True)
+        bw.var_strong.set(True)
+        bw.var_fluct.set(True)  # 'show all' unticks 'only strong changes'
+        assert not bw.var_strong.get()
         assert "md:noise" in bw.others and "md:noise" in bw.cx["values"]
+        bw.var_strong.set(True)  # and the other way round
+        assert not bw.var_fluct.get() and "md:noise" not in bw.others
+        bw.var_fluct.set(True)
         assert "md:noise" in bw.x_choices  # Ask Claude still sees every column
     finally:
         w.close()
