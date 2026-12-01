@@ -2,7 +2,6 @@
 #   conda env create -f environment-git.yml
 #   conda activate pydiffit
 #   pydiffit
-# While the repository is private this needs an SSH key with access on GitHub.
 # Change the tag (@v0.8.1) for another version, or remove it for the newest main.
 name: pydiffit
 channels:
@@ -18,4 +17,4 @@ dependencies:
   - h5py>=3.6
   - pip
   - pip:
-    - git+ssh://git@github.com/strempfer/pydiffit.git@v0.8.1
+    - git+https://github.com/strempfer/pydiffit.git@v0.8.1

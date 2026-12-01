@@ -95,12 +95,11 @@ Anthropic's AI coding assistant: Claude wrote the code following J&ouml;rg Strem
 
 <h2 id="install">Installation</h2>
 <p>pydiffit is on GitHub: <a href="https://github.com/strempfer/pydiffit">github.com/strempfer/pydiffit</a>.
-While the repository is private, installing needs read access to it and an SSH key (or a personal access token)
-set up on GitHub. It runs on macOS and Linux with Python 3.9 or newer.</p>
+The repository is public; no GitHub account is needed. It runs on macOS and Linux with Python 3.9 or newer.</p>
 <p><b>A conda environment is not required</b>, but recommended: it installs PySide6 (Qt) and the other packages cleanly,
 separate from the system Python, and <code>pydiffit.sh</code> finds an environment named <code>pydiffit</code> by itself.</p>
 <h3>With git and conda (recommended)</h3>
-<pre>git clone git@github.com:strempfer/pydiffit.git
+<pre>git clone https://github.com/strempfer/pydiffit.git
 cd pydiffit
 conda env create -f environment.yml      # once
 conda activate pydiffit
@@ -113,7 +112,7 @@ Without git, download a ZIP on the GitHub page (<i>Code &gt; Download ZIP</i>), 
 <h3>Without conda</h3>
 <p>Any Python 3.9 or newer works. Install pydiffit and its dependencies with pip, preferably in a virtual
 environment (<code>python -m venv</code>):</p>
-<pre>python -m pip install "git+ssh://git@github.com/strempfer/pydiffit.git"
+<pre>python -m pip install "git+https://github.com/strempfer/pydiffit.git"
 pydiffit [file or folder]</pre>
 <p>or, in a cloned or unpacked directory, <code>python -m pip install -r requirements.txt</code> and
 <code>PYTHON=python ./pydiffit.sh</code> (or <code>python -m pydiffit</code>).</p>
