@@ -675,7 +675,9 @@ class App(Core, W.QMainWindow):
                 f"Strempfer, Argonne National Laboratory.</p><h3>History</h3><table>{rows}"
                 "</table><p style='color:gray'>DIFFIT's peak definitions, background "
                 "convention, resolution convolution and corrections are kept, so results "
-                "compare with the Fortran program.</p>")
+                "compare with the Fortran program.</p><p>Copyright &copy; 2026, Jörg "
+                "Strempfer. Licensed under <a href='https://creativecommons.org/licenses/"
+                "by/4.0/'>CC BY 4.0</a>.</p>")
         box = W.QMessageBox(self)
         box.setWindowTitle("About pydiffit")
         box.setTextFormat(Qt.RichText)

@@ -174,3 +174,10 @@ xl = left edge of the fit range. Up to 10 peaks, each with its own type.
 Not ported: the Dorner kf^3 cot(theta) resolution-volume factor of BO (neutron
 triple-axis only), the form-factor table file (FF L/P/D), and VMS/ILL-specific
 commands (CY, FN, FE, DF, LI, SP, ZE, TP, FL).
+
+## License
+
+Copyright (c) 2026, Jörg Strempfer.
+pydiffit is licensed under the [Creative Commons Attribution 4.0 International
+Public License](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0), see
+[`LICENSE`](LICENSE).
