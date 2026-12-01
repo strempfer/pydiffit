@@ -834,7 +834,8 @@ class App(Core, W.QMainWindow):
         pt.setColumnWidth(0, 40)
         pt.setColumnWidth(1, 80)
         rowh = pt.fontMetrics().height() + 6
-        pt.setFixedHeight(rowh * 5 + 4)  # header + 4 peaks, scrolls beyond
+        pt.setMinimumHeight(rowh * 3 + 4)  # small screens: header + 2 peaks
+        pt.setMaximumHeight(rowh * 5 + 4)  # normally header + 4 peaks, scrolls beyond
         pt.itemDoubleClicked.connect(self.on_ptree_double)
         self.ptree = pt
         P.addWidget(pt)
@@ -860,13 +861,13 @@ class App(Core, W.QMainWindow):
         self.var_nest = LineVar(ns)
         keep = W.QCheckBox("keep current peaks")
         self.var_keep = CheckVar(keep)
-        P.addWidget(hbox(button("Estimate", self.estimate, is_bold=True), "N", ns, keep))
         aest = W.QCheckBox("auto estimate")
         aest.setToolTip("estimate the peaks whenever a new scan is shown")
         afit = W.QCheckBox("auto fit")
         afit.setToolTip("fit whenever a new scan is shown (estimates first if there is no model)")
         self.var_auto_est, self.var_auto_fit = CheckVar(aest), CheckVar(afit)
-        P.addWidget(hbox("On a new scan:", aest, afit))
+        P.addWidget(hbox(button("Estimate", self.estimate, is_bold=True), "N", ns, keep,
+                         aest, afit))
         R.addWidget(g)
 
         g = W.QGroupBox("Fit range")
@@ -905,7 +906,7 @@ class App(Core, W.QMainWindow):
         t.setContextMenuPolicy(Qt.CustomContextMenu)
         t.customContextMenuRequested.connect(self.on_tree_menu)
         t.itemChanged.connect(self.on_item_changed)
-        t.setMinimumHeight(row_h * 9)
+        t.setMinimumHeight(row_h * 4)  # small screens (1080 px); normally it gets more
         t.cellDoubleClicked.connect(self.on_cell_double)
         self.table = t
         PL.addWidget(t)
@@ -939,7 +940,7 @@ class App(Core, W.QMainWindow):
         rep.setLineWrapMode(W.QPlainTextEdit.NoWrap)
         rep.setFont(fixed_font())
         lh = rep.fontMetrics().height()
-        rep.setMinimumHeight(lh * 8)
+        rep.setMinimumHeight(lh * 3)
         rep.setMaximumHeight(lh * 13)
         rep.setSizePolicy(W.QSizePolicy.Expanding, W.QSizePolicy.Preferred)
         self.txt = TextAdapter(rep)
@@ -976,7 +977,7 @@ class App(Core, W.QMainWindow):
         lay.setContentsMargins(6, 2, 6, 6)
         self.ask_log = W.QTextBrowser()
         self.ask_log.setOpenExternalLinks(True)
-        self.ask_log.setMinimumHeight(self.ask_log.fontMetrics().height() * 6)
+        self.ask_log.setMinimumHeight(self.ask_log.fontMetrics().height() * 3)
         lay.addWidget(self.ask_log)
         row = W.QHBoxLayout()
         self.ask_line = HistoryLine(self.settings.get("ask_history", []))
