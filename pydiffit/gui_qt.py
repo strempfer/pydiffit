@@ -1000,7 +1000,11 @@ class App(Core, W.QMainWindow):
         self.addDockWidget(Qt.BottomDockWidgetArea, dock)
         self.ask_dock = dock
         self.ask_runner = None
+        self._ask_grow = 0  # window height added for the dock, given back when it closes
         dock.hide()  # Fit > Ask Claude or Ctrl+K shows it
+        dock.visibilityChanged.connect(  # after the dock is gone (no longer in the minimum)
+            lambda on: None if on or not self._ask_grow else QtCore.QTimer.singleShot(
+                0, self.ask_shrink))
 
     def toggle_ask(self):
         if self.ask_dock.isVisible():
@@ -1012,7 +1016,8 @@ class App(Core, W.QMainWindow):
     def show_ask(self):
         from .agent import find_claude
 
-        self.ask_dock.show()
+        if not self.ask_dock.isVisible():
+            self.ask_grow()
         if not self.ask_log.toPlainText():
             if find_claude() is None:
                 self.ask_print("error", "Claude Code (claude) was not found. Install it from "
@@ -1021,6 +1026,31 @@ class App(Core, W.QMainWindow):
                 self.ask_print("info", "Ask in plain language; Claude carries it out here in the "
                                "window, step by step. Stop interrupts, Undo (Ctrl+Z) reverts "
                                "model changes.")
+
+    def ask_grow(self):
+        """Show the dock below plot and fit panel without making them smaller: the
+        window grows by the dock height as far as the screen allows (the user can
+        still resize).  The dock opens at 80 % of its natural height."""
+        dock = self.ask_dock
+        h = max(dock.minimumSizeHint().height(), int(dock.sizeHint().height() * 0.8))
+        self._ask_grow = 0
+        if not (self.isMaximized() or self.isFullScreen()) and self.screen():
+            avail = self.screen().availableGeometry()
+            frame = self.frameGeometry().height() - self.height()
+            new_h = min(self.height() + h, avail.height() - frame)
+            self._ask_grow = max(0, new_h - self.height())
+            g = self.geometry()  # (self.x / self.y are the data)
+            top = min(g.y(), avail.bottom() - new_h - frame + 1)
+            self.setGeometry(g.x(), max(avail.top(), top), g.width(), new_h)
+        dock.show()
+        self.resizeDocks([dock], [h], Qt.Vertical)
+
+    def ask_shrink(self):
+        """Give the height added for the dock back when it is closed."""
+        grow, self._ask_grow = self._ask_grow, 0
+        if grow and not self.ask_dock.isVisible() and not (self.isMaximized()
+                                                            or self.isFullScreen()):
+            self.resize(self.width(), max(self.minimumSizeHint().height(), self.height() - grow))
 
     def ask_print(self, kind, text):
         import html
