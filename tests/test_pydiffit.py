@@ -528,6 +528,47 @@ def test_refit_from_batch_window_updates_row(monkeypatch):
         w.close()
 
 
+def test_fluctuating_metadata_hidden(monkeypatch):
+    """Metadata that only scatter between scans are hidden from the x and Other
+    lists until 'show fluctuating' is ticked; ramps and settings changed in steps stay."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit.gui_qt import make_app
+
+    rng = np.random.default_rng(1)
+    rows = [{"scan": f"scan{i:03d}", "scan_number": i, "ok": True, "peaks": "gauss",
+             "p1_height": 1.0 + i, "md:noise": 1.0 + 1e-4 * rng.standard_normal(),
+             "md:ramp": 0.1 * i + 1e-4 * rng.standard_normal(),
+             "md:steps": float(i // 10), "md:const": 2.0,
+             "md:field": [-2.0, 0.0, 2.0][i % 3] + 1e-5 * rng.standard_normal(),  # every scan
+             "md:encoder": 89.0 + 3e-5 * rng.standard_normal(),  # last digits only
+             "md:mu": 55.0 + 1e-3 * rng.standard_normal(), "md:mu_err": 2.4}  # < spread in scan
+            for i in range(1, 31)]
+    w = make_app()
+    try:
+        bw = w.merge_rows(rows)
+        assert bw.var_strong.get()  # default: only strong changes
+        assert {"md:ramp", "md:steps", "md:field"} <= set(bw.others)
+        assert not {"md:noise", "md:encoder", "md:mu"} & set(bw.others)
+        bw.var_strong.set(False)
+        assert bw.fluct == {"md:noise", "md:encoder", "md:mu"}
+        assert "md:noise" not in bw.others and "md:ramp" in bw.others
+        assert "md:steps" in bw.cx["values"] and "md:noise" not in bw.cx["values"]
+        assert "3 hidden" in bw.lbl_xcount.cget("text")
+        bw.var_fluct.set(True)
+        assert "md:noise" in bw.others and "md:noise" in bw.cx["values"]
+        assert "md:noise" in bw.x_choices  # Ask Claude still sees every column
+    finally:
+        w.close()
+    w = make_app()
+    try:  # three scans: no between-scan statistics, the other rules still work
+        bw = w.merge_rows(rows[:3])
+        assert {"md:encoder", "md:mu"} <= bw.fluct  # below 0.01 % (md:noise too, by chance)
+        assert not {"md:field", "md:ramp", "md:steps"} & bw.fluct
+    finally:
+        w.close()
+
+
 def test_batch_results_save_load_reconnect(monkeypatch, tmp_path):
     """Saved batch results reopen in a new main window with no data: the data file
     is opened, values are the same, and a click shows the scan with its model."""
@@ -672,6 +713,7 @@ def test_single_results_window_merge_and_sort(monkeypatch):
         w.results_window.remove_row()
         assert "scan003" not in names() and len(names()) == 6
         assert w.results_window.selected_row() == 1
+        assert w.scan.name == names()[1]  # the now selected fit is shown
     finally:
         w.close()
 

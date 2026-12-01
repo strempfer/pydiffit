@@ -102,6 +102,10 @@ class BatchCore:
         self.all_others = [k for k in self.numeric if not peak_of(k)
                            and k not in ("scan_number", "list_index", "list_position", SUM_KEY)
                            and (self.varies(k) or not k.startswith(("md:", "<", "T_")))]
+        cand = [k for k in set(self.x_choices) | set(self.all_others)
+                if k not in ("scan_number", "list_index")]
+        self.fluct = {k for k in cand if self.fluctuates(k)}
+        self.weak = {k for k in cand if self.fluctuates(k, strict=True)}  # incl. fluct
         self.other_sel = set()
         self.others = []
         # peak-grid entries that exist: {key: default checked}
@@ -161,11 +165,75 @@ class BatchCore:
         v = v[np.isfinite(v)]
         return len(v) > 0 and (len(self.rows) == 1 or np.ptp(v) > 1e-12 * (np.abs(v).max() + 1e-300))
 
+    FLUCT_MIN_SCANS, FLUCT_RATIO, FLUCT_WITHIN, FLUCT_DIGITS = 8, 10, 3, 1e-4  # 0.01 %
+    STRICT_RATIO, STRICT_WITHIN, STRICT_DIGITS = 100, 100, 1e-2  # 'only strong changes': 1 %
+
+    def fluctuates(self, key, strict=False):
+        """True for values that only fluctuate between scans (e.g. encoder readbacks),
+        not changed on purpose.  Hidden when the spread over the scans is
+        - below FLUCT_DIGITS of the value (0.01 %: e.g. a rail at 609.25 mm moving by
+          microns; values below 1, e.g. angles near 0, are compared with 1), or
+        - below FLUCT_WITHIN times the median spread during a scan (key_err, where
+          known), or
+        - with FLUCT_MIN_SCANS scans or more: below FLUCT_RATIO times the scatter from
+          scan to scan, the median second difference (by scan number; a steady trend
+          drops out); random scatter gives about 2-4, ramps much more.  Settings at a few levels (e.g. a field switched between
+          -2, 0, 2 T) are never hidden by this, even when they change every scan.
+        strict ('only strong changes'): factors STRICT_* instead (100 x the noise)."""
+        ratio, within_f, digits = ((self.STRICT_RATIO, self.STRICT_WITHIN, self.STRICT_DIGITS)
+                                   if strict else
+                                   (self.FLUCT_RATIO, self.FLUCT_WITHIN, self.FLUCT_DIGITS))
+        v = self.column(key)
+        e = self.column(key + "_err")  # spread during each scan, where known (else nan)
+        sn = self.column("scan_number") if "scan_number" in self.numeric else None
+        if sn is not None and np.isfinite(sn).all():
+            order = np.argsort(sn, kind="stable")
+            v, e = v[order], e[order]
+        ok = np.isfinite(v)
+        v, e = v[ok], e[ok]
+        if len(v) < 2:
+            return False
+        spread = np.ptp(v)
+        if spread < digits * max(np.median(np.abs(v)), 1.0):  # near zero: relative to 1
+            return True
+        within = e[np.isfinite(e)]  # zeros count: one scan with a ramp is not the noise
+        if len(within) and spread < within_f * np.median(within):
+            return True
+        if len(v) < self.FLUCT_MIN_SCANS or spread == 0:
+            return False
+        gaps = np.diff(np.sort(v))
+        if np.mean(gaps < 0.1 * spread / (len(v) - 1)) >= 0.5:  # a few levels: settings
+            return False
+        noise = np.median(np.abs(np.diff(v, 2)))
+        return bool(noise > 0 and spread < ratio * noise)
+
+    def shown(self, keys):
+        """keys without the fluctuating ones (unless 'show fluctuating' is ticked) and,
+        with 'only strong changes', without everything below 100 x the noise."""
+        strong = self.var_strong.get()
+        return [k for k in keys if not (strong and k in self.weak)
+                and (k not in self.fluct or self.var_fluct.get() and not strong)]
+
+    def xcount_text(self, n=None):
+        base = self.shown(self.x_choices)
+        hidden = len(self.x_choices) - len(base)
+        txt = f"{n} of {len(base)}" if n is not None else (
+            f"{len(base)} strongly varying" if self.var_strong.get() else f"{len(base)} varying")
+        return txt + (f", {hidden} hidden" if hidden else "")
+
+    def fluct_changed(self):
+        self.filter_x()
+        self.fill_others()
+
     def filter_x(self):
         f = self.var_xfilter.get().strip().lower()
-        vals = [k for k in self.x_choices if f in k.lower()] if f else self.x_choices
+        base = self.shown(self.x_choices)
+        vals = [k for k in base if f in k.lower()] if f else base
+        cur = self.cx.get()
         self.cx["values"] = vals
-        self.lbl_xcount.configure(text=f"{len(vals)} of {len(self.x_choices)}")
+        if cur in vals:
+            self.cx.set(cur)
+        self.lbl_xcount.configure(text=self.xcount_text(len(vals) if f else None))
         if len(vals) == 1:
             self.cx.set(vals[0])
             self.var_xmode.set("other")
@@ -173,7 +241,8 @@ class BatchCore:
 
     def fill_others(self):
         f = self.var_ofilter.get().strip().lower()
-        self.others = [k for k in self.all_others if f in k.lower()] if f else list(self.all_others)
+        base = self.shown(self.all_others)
+        self.others = [k for k in base if f in k.lower()] if f else base
         self.lst_other.delete(0, END)
         for i, k in enumerate(self.others):
             self.lst_other.insert(END, k)
@@ -288,13 +357,16 @@ class BatchCore:
             return
         self.show_row(int(ev.ind[0]))  # plotted in row order: index = row
 
-    def show_row(self, i):
+    def show_row(self, i, quiet=False):
         """Show batch row i in the main window with its fitted model.  A new fit of
-        that scan in the main window then replaces the row (replace_row)."""
+        that scan in the main window then replaces the row (replace_row).  quiet: no
+        message if the scan is not in the loaded data."""
         row = self.raw_rows[i]
         app = self.master_app
         index = app.find_scan(row)
         if index is None:
+            if quiet:
+                return
             messagebox.showinfo("Batch results", f"Scan {row['scan']} is not in the loaded "
                                 f"data.\nOpen {row.get('_source') or 'its data file'}.",
                                 parent=self)
@@ -372,7 +444,10 @@ class BatchCore:
         if app.batch_link and app.batch_link[1] is row:
             app.batch_link = None
         raw = [r for r in self.raw_rows if r is not row]
-        win = self.set_rows(raw, select=raw[min(i, len(raw) - 1)] if raw else None)
+        nxt = raw[min(i, len(raw) - 1)] if raw else None
+        win = self.set_rows(raw, select=nxt)
+        if nxt is not None:  # the now selected fit is shown, as after a click
+            win.show_row(win.row_index(nxt), quiet=True)
         app.set_status(f"Removed {row['scan']} from the batch results")
         return win
 
@@ -437,7 +512,8 @@ class BatchCore:
                 "opts": {k: getattr(self, k).get() for k in self.VIEW_OPTS},
                 "sort": (self.sort_key, self.sort_desc), "geometry": self.window_geometry()}
 
-    VIEW_OPTS = ("var_err", "var_line", "var_logy", "var_failed", "var_xerr")
+    VIEW_OPTS = ("var_err", "var_line", "var_logy", "var_failed", "var_xerr", "var_fluct",
+                 "var_strong")
 
     def apply_view_state(self, st):
         self._hold_plot = True  # widget signals would replot after every change
