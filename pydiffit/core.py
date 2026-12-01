@@ -198,6 +198,8 @@ class Core(SessionMixin, FollowMixin):
                      "scans; Claude Code in a terminal works in the open window; narrow scan "
                      "list panel; installation help; CC BY 4.0 license."),
         ("Dec 2026", "pydiffit 0.8.1: repository moved to github.com/strempfer/pydiffit."),
+        ("Dec 2026", "pydiffit 0.8.2: public repository; installation over https without "
+                     "a GitHub account."),
     ]
 
     def open_help(self, anchor=""):
