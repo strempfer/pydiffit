@@ -14,14 +14,14 @@ with the version history.
 ## Installation
 
 pydiffit is on GitHub: <https://github.com/strempfer/pydiffit> (public, no GitHub
-account needed). Released versions are tagged, e.g. `v0.8.2`.
-Leave out `@v0.8.2` below to get the newest version on `main`.
+account needed). Released versions are tagged, e.g. `v0.8.3`.
+Leave out `@v0.8.3` below to get the newest version on `main`.
 
 ### 1. Clone with git and use conda (recommended)
 
     git clone https://github.com/strempfer/pydiffit.git
     cd pydiffit
-    git checkout v0.8.2                           # optional: a released version
+    git checkout v0.8.3                           # optional: a released version
     conda env create -f environment.yml           # macOS and Linux, once
     conda activate pydiffit
     ./pydiffit.sh [file or folder]
@@ -37,7 +37,7 @@ the examples and tests.
 
 ### 2. pip install directly from GitHub
 
-    python -m pip install "git+https://github.com/strempfer/pydiffit.git@v0.8.2"
+    python -m pip install "git+https://github.com/strempfer/pydiffit.git@v0.8.3"
     pydiffit [file or folder]
 
 pip also installs PySide6 and the other dependencies. In a conda environment,
@@ -58,10 +58,10 @@ that single file and run:
 ### 4. Download a ZIP (no git)
 
 On the GitHub page use *Code > Download ZIP* for the newest version, or for a
-release <https://github.com/strempfer/pydiffit/archive/refs/tags/v0.8.2.zip>. Unpack it and
+release <https://github.com/strempfer/pydiffit/archive/refs/tags/v0.8.3.zip>. Unpack it and
 continue as in 1. (without `git clone` and `git checkout`):
 
-    cd pydiffit-0.8.2                              # or pydiffit-main
+    cd pydiffit-0.8.3                              # or pydiffit-main
     conda env create -f environment.yml
     conda activate pydiffit
     ./pydiffit.sh [file or folder]

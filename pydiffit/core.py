@@ -200,6 +200,9 @@ class Core(SessionMixin, FollowMixin):
         ("Dec 2026", "pydiffit 0.8.1: repository moved to github.com/strempfer/pydiffit."),
         ("Dec 2026", "pydiffit 0.8.2: public repository; installation over https without "
                      "a GitHub account."),
+        ("Dec 2026", "pydiffit 0.8.3: window fits 1080 px screens; auto estimate and auto "
+                     "fit on the Estimate row; the Ask Claude panel enlarges the window "
+                     "instead of shrinking plot and fit panel."),
     ]
 
     def open_help(self, anchor=""):
