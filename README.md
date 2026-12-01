@@ -3,6 +3,11 @@
 Python port of DIFFIT (T. Brückel and M. Vrtis)
 by Jörg Strempfer, Argonne National Laboratory.
 
+pydiffit, including its Qt interface, was developed with
+[Claude Code](https://claude.com/claude-code), Anthropic's AI coding assistant:
+the code was written by Claude following Jörg Strempfer's design, requests and
+testing. Commits made this way carry a `Co-Authored-By: Claude` line.
+
 Full documentation: `pydiffit/help.html`, also under *Help* in the program menu bar, together
 with the version history.
 

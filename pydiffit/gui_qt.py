@@ -672,7 +672,8 @@ class App(Core, W.QMainWindow):
                        for w, t in self.HISTORY)
         html = (f"<h2>pydiffit {__version__}</h2><p>Peak fitting and display of diffraction "
                 "scans.<br>Python port of DIFFIT by Thomas Brückel and Mary Vrtis,<br>by Jörg "
-                f"Strempfer, Argonne National Laboratory.</p><h3>History</h3><table>{rows}"
+                f"Strempfer, Argonne National Laboratory,<br>developed with Claude Code "
+                "(Anthropic).</p><h3>History</h3><table>{rows}"
                 "</table><p style='color:gray'>DIFFIT's peak definitions, background "
                 "convention, resolution convolution and corrections are kept, so results "
                 "compare with the Fortran program.</p><p>Copyright &copy; 2026, Jörg "
