@@ -203,6 +203,9 @@ class Core(SessionMixin, FollowMixin):
         ("Dec 2026", "pydiffit 0.8.3: window fits 1080 px screens; auto estimate and auto "
                      "fit on the Estimate row; the Ask Claude panel enlarges the window "
                      "instead of shrinking plot and fit panel."),
+        ("Dec 2026", "pydiffit 0.8.4: batch results list only metadata with strong changes "
+                     "by default (or moderate, or all); Remove shows the next fit; shorter "
+                     "Batch run notes."),
     ]
 
     def open_help(self, anchor=""):
