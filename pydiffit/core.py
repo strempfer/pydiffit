@@ -197,6 +197,7 @@ class Core(SessionMixin, FollowMixin):
                      "al. 2001, App. A; thick or thin sample) and absorption correction of "
                      "scans; Claude Code in a terminal works in the open window; narrow scan "
                      "list panel; installation help; CC BY 4.0 license."),
+        ("Dec 2026", "pydiffit 0.8.1: repository moved to github.com/strempfer/pydiffit."),
     ]
 
     def open_help(self, anchor=""):

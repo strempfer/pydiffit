@@ -81,7 +81,7 @@ ol li, ul li { margin: 3px 0; }
 <h1>pydiffit</h1>
 <p class="sub">Peak fitting and display of diffraction scans. A Python port of DIFFIT
 by Thomas Brückel and Mary Vrtis, extended for SPEC and Bluesky HDF5 data by Jörg Strempfer,
-Argonne National Laboratory. Version 0.8.0.</p>
+Argonne National Laboratory. Version 0.8.1.</p>
 
 <h2 id="overview">Overview</h2>
 <p>pydiffit fits up to ten peaks at a time on a polynomial background. It reads SPEC files, folders of Bluesky HDF5 scans from APS POLAR,
@@ -106,7 +106,7 @@ conda env create -f environment.yml      # once
 conda activate pydiffit
 python -m pip install -e .               # optional: a 'pydiffit' command
 ./pydiffit.sh [file or folder]           # or: pydiffit [file or folder]</pre>
-<p>Update with <code>git pull</code>. <code>git checkout v0.8.0</code> gives a released version.
+<p>Update with <code>git pull</code>. <code>git checkout v0.8.1</code> gives a released version.
 Without git, download a ZIP on the GitHub page (<i>Code &gt; Download ZIP</i>), unpack it and continue with <code>conda env create</code>.
 <code>environment-git.yml</code> creates the environment with pydiffit in one command:
 <code>conda env create -f environment-git.yml</code>.</p>
@@ -564,6 +564,7 @@ It comes as is, without warranty. The full text is in the file <code>LICENSE</co
   <tr><td>Nov 2026</td><td>pydiffit 0.6.0: one batch results window with a scan list, sorting (scan number, temperature, metadata, peak parameters) and <i>Add to results</i>; knife-edge type <code>edge</code> with an estimate for one or several edges; batch runs that estimate only the first scan; step for <i>Prev</i>/<i>Next</i>; plain labels without diffit codes.</td></tr>
   <tr><td>Nov 2026</td><td>pydiffit 0.7.0: <i>Ask Claude</i> panel: requests in plain language, carried out in the window with all of pydiffit's functions; average of marked scans (fittable) and batch runs of averaged groups; summation (SUM) in the batch results; combine scans by multiply and divide, also with scans of other column names; batch fits that keep the current model and constraints; drop-down history in the select field.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.8.0: <a href="#absorption">absorption coefficient from fluorescence</a> (Brückel et al. 2001, Appendix A; thick sample with self-absorption or thin/dilute sample, &mu; from xraydb) and absorption correction of scans in <i>Transform / combine</i>; Claude Code in a terminal works in the open window; Ask Claude panel hidden at startup; batch peak matching keeps the number of peaks when it is the same in every scan; narrower scan list panel at startup; installation section in the help; license CC BY 4.0.</td></tr>
+  <tr><td>Dec 2026</td><td>pydiffit 0.8.1: the repository moved to <a href="https://github.com/strempfer/pydiffit">github.com/strempfer/pydiffit</a>; install addresses updated.</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
 corrections, so results can be compared with fits made with the Fortran program.</p>
