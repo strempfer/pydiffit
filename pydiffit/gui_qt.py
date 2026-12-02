@@ -1544,14 +1544,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
         compact_mac(scans)
         self.show_sort_state()
         self.fill_scan_list()
-        tw = self.tw_scans  # scan list wide enough for all its columns
-        need = (sum(max(tw.sizeHintForColumn(c), tw.header().sectionSizeHint(c))
-                    for c in range(tw.columnCount()))
-                + tw.verticalScrollBar().sizeHint().width() + 2 * tw.frameWidth() + 12)
-        left_w = min(max(250, need), 520)
-        split.setSizes([left_w, 420, 880])
-        scr = self.screen().availableGeometry().width() if self.screen() else 1e9
-        self.resize(int(min(self.width() + left_w - 250, scr - 40)), self.height())
+        split.setSizes([250, 420, 880])  # further columns of the scan list: scroll
         self.fill_others()
         self.plot()
         self.show()
