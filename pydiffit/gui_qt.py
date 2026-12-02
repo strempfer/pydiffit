@@ -1672,7 +1672,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
         self.deleteLater()
 
     def show_table(self):
-        cols = [k for k in self.keys if k != "scan"]
+        cols = [k for k in self.table_keys() if k != "scan"]
         w = W.QWidget(self, Qt.Window)
         w.setWindowTitle("Batch results table")
         w.resize(1100, 600)

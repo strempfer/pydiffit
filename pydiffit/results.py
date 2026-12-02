@@ -662,12 +662,39 @@ class BatchCore:
             json.dump(st, f, indent=1, default=float)
         app.set_status(f"Saved batch results to {p}")
 
+    def table_keys(self):
+        """Columns of the table and the CSV, fit results first: scan, number, status,
+        peak types, chi2; per peak height, center, hwhm, shape, integral (with
+        errors); background; summation; temperatures; then the other columns."""
+        keys = list(self.keys)
+        q = {name: i for i, (name, _) in enumerate(QUANTITIES)}
+
+        def rank(k):
+            base = k[:-4] if k.endswith("_err") else k
+            err = k.endswith("_err")
+            front = ("scan", "scan_number", "ok", "peaks", "redchi", "chi2")
+            if base in front:
+                return (0, front.index(base), 0, err)
+            pk = peak_of(base)
+            if pk:
+                name = base.split("_", 1)[1]
+                return (1, pk, q.get(name, len(q)), err)
+            if re.fullmatch(r"bg\d+", base):
+                return (2, int(base[2:]), 0, err)
+            if base.startswith("su_"):
+                return (3, 0, 0, err)
+            if base in self.temps:
+                return (4, self.temps.index(base), 0, err)
+            return (5, keys.index(k), 0, 0)  # the others in their order
+
+        return sorted(keys, key=rank)
+
     def save(self):
         p = filedialog.asksaveasfilename(defaultextension=".csv", parent=self)
         if not p:
             return
         with open(p, "w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=self.keys, extrasaction="ignore")
+            w = csv.DictWriter(f, fieldnames=self.table_keys(), extrasaction="ignore")
             w.writeheader()
             w.writerows(self.rows)
 

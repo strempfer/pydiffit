@@ -719,6 +719,10 @@ def test_single_results_window_merge_and_sort(monkeypatch, tmp_path):
         w.results_window.remove_row()
         assert "scan003" not in names() and len(names()) == 6
         assert w.results_window.selected_row() == 1
+        tk = w.results_window.table_keys()  # table / CSV: fit results first
+        assert tk[:4] == ["scan", "scan_number", "ok", "peaks"] and tk[5] == "p1_height"
+        last_peak = max(i for i, k in enumerate(tk) if k.startswith("p") and "_" in k[1:3])
+        assert last_peak < tk.index("bg0")
         rw = w.results_window  # Write fit results: a column file that opens like a scan
         out = rw.write_fit_results(str(tmp_path / "fitres.dat"))
         sc = read_file(out)[0]
