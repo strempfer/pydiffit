@@ -1336,8 +1336,10 @@ class BatchWindowQt(BatchCore, W.QWidget):
         S.setContentsMargins(6, 6, 0, 6)
         S.addWidget(W.QLabel("Scans (click: show fit):"))
         tw = W.QTreeWidget()
-        tw.setColumnCount(3)
-        tw.setHeaderLabels(["#", "scan", "intensity"])
+        tw.setColumnCount(6)
+        tw.setHeaderLabels(["#", "scan", "intensity", "center", "height", "fwhm"])
+        for c in (3, 4, 5):
+            tw.headerItem().setToolTip(c, "of the strongest peak (largest integral)")
         tw.setRootIsDecorated(False)
         tw.setUniformRowHeights(True)
         tw.setSelectionMode(W.QAbstractItemView.SingleSelection)
@@ -1514,7 +1516,10 @@ class BatchWindowQt(BatchCore, W.QWidget):
         L.addWidget(ob)
         L.addWidget(opts["var_failed"])
         L.addWidget(hbox(button("Save CSV", self.save), button("Save plot", self.save_plot),
-                         button("Table", self.show_table)))
+                         button("Table", self.show_table),
+                         button("Write fit results", self.write_fit_results,
+                                tip="the plotted quantities against x, with errors, as a "
+                                    "column file that opens like a scan (diffit FITRES)")))
         L.addWidget(hbox(button("Save results", self.save_results),
                          button("Load results", self.master_app.load_batch_results),
                          button("Send to main window", self.send_to_main,
@@ -1535,11 +1540,18 @@ class BatchWindowQt(BatchCore, W.QWidget):
         RL.addWidget(self.canvas, 1)
         self.canvas.mpl_connect("pick_event", self.on_pick)
         split.addWidget(right)
-        split.setSizes([250, 420, 880])
         compact_mac(left)
         compact_mac(scans)
         self.show_sort_state()
         self.fill_scan_list()
+        tw = self.tw_scans  # scan list wide enough for all its columns
+        need = (sum(max(tw.sizeHintForColumn(c), tw.header().sectionSizeHint(c))
+                    for c in range(tw.columnCount()))
+                + tw.verticalScrollBar().sizeHint().width() + 2 * tw.frameWidth() + 12)
+        left_w = min(max(250, need), 520)
+        split.setSizes([left_w, 420, 880])
+        scr = self.screen().availableGeometry().width() if self.screen() else 1e9
+        self.resize(int(min(self.width() + left_w - 250, scr - 40)), self.height())
         self.fill_others()
         self.plot()
         self.show()
@@ -1579,16 +1591,21 @@ class BatchWindowQt(BatchCore, W.QWidget):
         try:
             self.tw_scans.clear()
             for i, r in enumerate(self.rows):
+                pk = self.row_peak(i)
                 it = W.QTreeWidgetItem([str(i + 1), r.get("scan", ""),
-                                        fmt(self.row_intensity(i))])
-                it.setTextAlignment(0, Qt.AlignRight | Qt.AlignVCenter)
-                it.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
+                                        fmt(self.row_intensity(i))]
+                                       + ([fmt(v) for v in pk[1:]] if pk else ["", "", ""]))
+                for c in (0, 2, 3, 4, 5):
+                    it.setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
+                if pk and len(self.peaks) > 1:
+                    for c in (3, 4, 5):
+                        it.setToolTip(c, f"peak {pk[0]}")
                 if not r.get("ok", True):
-                    for c in range(3):
+                    for c in range(6):
                         it.setForeground(c, QtGui.QColor("firebrick"))
                     it.setToolTip(1, "fit failed")
                 self.tw_scans.addTopLevelItem(it)
-            for c in range(3):
+            for c in range(6):
                 self.tw_scans.resizeColumnToContents(c)
         finally:
             self._quiet_list = False

@@ -687,7 +687,7 @@ def test_show_fit_or_sum_and_send(monkeypatch):
         w.close()
 
 
-def test_single_results_window_merge_and_sort(monkeypatch):
+def test_single_results_window_merge_and_sort(monkeypatch, tmp_path):
     """Batch runs and Add to results go into one window in scan-number order;
     sorting by temperature; after a hand-made move new scans go to the end."""
     core, w, bw = _qt_batch(monkeypatch, scans=(4, 5, 6))
@@ -719,6 +719,18 @@ def test_single_results_window_merge_and_sort(monkeypatch):
         w.results_window.remove_row()
         assert "scan003" not in names() and len(names()) == 6
         assert w.results_window.selected_row() == 1
+        rw = w.results_window  # Write fit results: a column file that opens like a scan
+        out = rw.write_fit_results(str(tmp_path / "fitres.dat"))
+        sc = read_file(out)[0]
+        keys = rw.selected()
+        assert sc.default_x == rw.xkey() and sc.default_y in keys
+        assert sc.meta["error_column"] == sc.default_y + "_err" and "scan_number" in sc.columns
+        assert len(sc.columns[sc.default_x]) == len(rw.rows)
+        rw = w.results_window  # scan list: center, height, fwhm of the strongest peak
+        k, c, h, fw = rw.row_peak(0)
+        r = rw.rows[0]
+        assert c == r[f"p{k}_center"] and fw == 2 * abs(r[f"p{k}_hwhm"]) and h > 0
+        assert rw.tw_scans.topLevelItem(0).text(3) == f"{c:.6g}"
         assert w.scan.name == names()[1]  # the now selected fit is shown
     finally:
         w.close()

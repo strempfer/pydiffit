@@ -398,6 +398,23 @@ class BatchCore:
             return float(sum(vals))
         return r.get("su_integral", np.nan)
 
+    def row_peak(self, i):
+        """(peak number, center, height, fwhm) of the strongest peak of row i (largest
+        integral, else height) for the scan list; None without a fitted peak."""
+        r = self.rows[i]
+
+        def val(key):
+            v = r.get(key, np.nan)
+            return float(v) if isinstance(v, (int, float)) and np.isfinite(v) else np.nan
+
+        ks = sorted({peak_of(k) for k in r if peak_of(k) and k.endswith("_center")
+                     and np.isfinite(val(k))})
+        if not ks:
+            return None
+        k = max(ks, key=lambda k: (np.nan_to_num(val(f"p{k}_integral"), nan=-np.inf),
+                                   np.nan_to_num(val(f"p{k}_height"), nan=-np.inf)))
+        return k, val(f"p{k}_center"), val(f"p{k}_height"), 2 * abs(val(f"p{k}_hwhm"))
+
     def replace_row(self, i, row):
         """Batch results with row i replaced by a new fit (see set_rows)."""
         raw = list(self.raw_rows)
@@ -552,14 +569,15 @@ class BatchCore:
             self.set_window_geometry(st["geometry"])
 
     # ---------------------------------------------------------------- output
-    def send_to_main(self):
-        """The quantities plotted now (good fits only) against the current x, with
-        their errors, as a new scan in the main window, to fit them there."""
+    def result_columns(self, title, with_scan=False):
+        """(x key, {column: values}, main key) of the quantities plotted now (good fits
+        only) against the current x, with their errors, sorted by x; None (with a
+        message) if nothing is selected.  Used by Send to main window and Write fit
+        results; with_scan: also the scan number (unless it is x)."""
         keys = self.selected()
         if not keys:
-            messagebox.showinfo("Send to main window", "Select the quantities to send first.",
-                                parent=self)
-            return
+            messagebox.showinfo(title, "Select the quantities first.", parent=self)
+            return None
         xk = self.xkey()
         x_all = self.column(xk)
         used = {k: self.usable(k) for k in keys}
@@ -575,11 +593,53 @@ class BatchCore:
                 cols[k + "_err"] = err
         # shown first: the quantity with the most values (other ones are columns too)
         main = max(keys, key=lambda k: int(np.isfinite(cols[k]).sum()))
+        if with_scan and xk != "scan_number" and "scan_number" in self.numeric:
+            cols["scan_number"] = self.column("scan_number")[keep][order]
+        return xk, cols, main
+
+    def send_to_main(self):
+        """The quantities plotted now (good fits only) against the current x, with
+        their errors, as a new scan in the main window, to fit them there."""
+        got = self.result_columns("Send to main window")
+        if got is None:
+            return
+        xk, cols, main = got
+        keys = [k for k in cols if k != xk and not k.endswith("_err")]
         name = f"batch: {', '.join(keys)} vs {xk.strip('<>')}"
         err_col = main + "_err" if main + "_err" in cols else None
         scan = Scan(name, cols, default_x=xk, default_y=main,
                     meta={"error_column": err_col} if err_col else {})
         self.master_app.add_derived_scan(scan)
+
+    def write_fit_results(self, path=None):
+        """diffit FITRES: the quantities plotted now against the current x, with
+        their errors, as a column file that opens like a scan (File > Open file):
+        x, the main quantity, its error, then the other quantities and the scan
+        number."""
+        got = self.result_columns("Write fit results", with_scan=True)
+        if got is None:
+            return None
+        xk, cols, main = got
+        app = self.master_app
+        if path is None:
+            src = app.path
+            stem = os.path.splitext(os.path.basename(src.rstrip("/")))[0] if src else "batch"
+            path = filedialog.asksaveasfilename(
+                title="Write fit results", defaultextension=".dat", parent=self,
+                initialdir=app.data_dir(), initialfile=f"{stem}_{main}.dat",
+                filetypes=[("columns", "*.dat *.txt"), ("all", "*")])
+            if not path:
+                return None
+        order = [xk, main] + ([main + "_err"] if main + "_err" in cols else [])
+        order += [k for k in cols if k not in order and k != "scan_number"]
+        order += ["scan_number"] if "scan_number" in cols else []
+        names = [re.sub(r"\s+", "_", k.strip()) for k in order]
+        data = np.column_stack([cols[k] for k in order])
+        header = (f"pydiffit fit results: {self.window_title()}\n"
+                  f"source: {app.path or ''}\n" + "  ".join(names))
+        np.savetxt(path, data, fmt="%.10g", header=header, comments="# ")
+        app.set_status(f"Wrote {len(data)} fit results to {path} (open it like a scan)")
+        return path
 
     def save_results(self):
         """All rows with their fitted models, to reopen with Load results."""

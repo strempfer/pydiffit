@@ -679,7 +679,7 @@ class GuiTools:
 
     # -- files
     SAVE_KINDS = ("session", "parameters", "data_fit", "report", "results_line",
-                  "batch_results", "batch_table", "batch_plot", "plot")
+                  "batch_results", "batch_table", "batch_plot", "fit_results", "plot")
 
     def save_file(self, kind: str, path: str, overwrite: bool = False):
         """Write a file (~ allowed).  kind:
@@ -691,6 +691,8 @@ class GuiTools:
         batch_results  the batch results with their fitted models, .json (load_file)
         batch_table    the batch results table as CSV
         batch_plot     the plot of the batch results window (.png, .pdf, .svg)
+        fit_results    the plotted batch quantities against x, with errors, as a column
+                       file that opens like a scan (diffit FITRES), .dat
         plot           the main plot (.png, .pdf, .svg)
         An existing file is only replaced with overwrite=True (except the appending
         kinds)."""
@@ -722,7 +724,8 @@ class GuiTools:
         else:
             win = self._win()
             {"batch_results": win.save_results, "batch_table": win.save,
-             "batch_plot": win.save_plot}[kind]()
+             "batch_plot": win.save_plot,
+             "fit_results": lambda: win.write_fit_results(path)}[kind]()
         if not os.path.exists(path):
             raise RuntimeError(f"{path} was not written")
         return {"written": path}
