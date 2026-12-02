@@ -206,6 +206,10 @@ class Core(SessionMixin, FollowMixin):
         ("Dec 2026", "pydiffit 0.8.4: batch results list only metadata with strong changes "
                      "by default (or moderate, or all); Remove shows the next fit; shorter "
                      "Batch run notes."),
+        ("Dec 2026", "pydiffit 0.8.5: batch results: select scans by range, compare with "
+                     "other runs, Write fit results (FITRES), selected scan marked, fit "
+                     "results first in the table; Follow retries files being written; "
+                     "NeXus and NSLS-II SPEC improvements."),
     ]
 
     def open_help(self, anchor=""):
