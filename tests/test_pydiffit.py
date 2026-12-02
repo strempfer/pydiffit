@@ -556,8 +556,11 @@ def test_fluctuating_metadata_hidden(monkeypatch):
         assert "md:noise" not in bw.others and "md:ramp" in bw.others
         assert "md:steps" in bw.cx["values"] and "md:noise" not in bw.cx["values"]
         assert "3 hidden" in bw.lbl_xcount.cget("text")
+        assert "md:noise" not in bw.cb_filter["values"]  # Select scans: as the x axis
+        assert "p1_height" in bw.cb_filter["values"]
         bw.var_strong.set(True)
         bw.var_fluct.set(True)  # 'show all' unticks 'only strong changes'
+        assert "md:noise" in bw.cb_filter["values"]
         assert not bw.var_strong.get()
         assert "md:noise" in bw.others and "md:noise" in bw.cx["values"]
         bw.var_strong.set(True)  # and the other way round
@@ -571,6 +574,45 @@ def test_fluctuating_metadata_hidden(monkeypatch):
         bw = w.merge_rows(rows[:3])
         assert {"md:encoder", "md:mu"} <= bw.fluct  # below 0.01 % (md:noise too, by chance)
         assert not {"md:field", "md:ramp", "md:steps"} & bw.fluct
+    finally:
+        w.close()
+
+
+def test_results_select_range_and_compare(monkeypatch, tmp_path):
+    """FITRES-like: scans selected by the range of a quantity are the only ones
+    plotted and written; saved results of another run are drawn for comparison."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    import json
+
+    from pydiffit.agent import GuiTools
+    from pydiffit.gui_qt import make_app
+
+    rows = [{"scan": f"scan{i:03d}", "scan_number": i, "ok": True, "peaks": "gauss",
+             "p1_height": 10.0 - i, "p1_center": 1.0, "redchi": float(i % 4)}
+            for i in range(1, 11)]
+    w = make_app()
+    try:
+        bw = w.merge_rows(rows)
+        bw.select_list_row(2)  # the selected scan is marked: a ring and a vertical line
+        lines = [a for a in bw._mark_artists if a.get_marker() == "o"]
+        assert len(lines) == 1 and lines[0].get_xdata()[0] == bw.column(bw.xkey())[2]
+        assert len(bw._mark_artists) == 2
+        assert bw.set_row_filter("redchi", None, 1.5) == 5  # redchi 0 or 1
+        bw.select_list_row(2)  # redchi 3: outside, only the vertical line
+        assert len(bw._mark_artists) == 1
+        assert bw.cb_filter.get() == "redchi" and bw.var_fmax.get() == "1.5"
+        out = bw.write_fit_results(str(tmp_path / "sel.dat"))
+        assert len(np.atleast_2d(np.loadtxt(out))) == 5
+        other = tmp_path / "run2.json"
+        other.write_text(json.dumps({"pydiffit_batch": 1, "rows": [
+            dict(r, p1_height=2 * r["p1_height"]) for r in rows]}))
+        assert bw.compare_with(str(other)) == "run2"
+        labels = [t.get_text() for t in bw.fig.axes[0].get_legend().get_texts()]
+        assert any("[run2]" in t for t in labels)
+        t = GuiTools(w)
+        assert t.results_edit("select", key="")["selected"] == 10
+        assert t.results_edit("compare")["compared"] == []
     finally:
         w.close()
 
@@ -720,7 +762,8 @@ def test_single_results_window_merge_and_sort(monkeypatch, tmp_path):
         assert "scan003" not in names() and len(names()) == 6
         assert w.results_window.selected_row() == 1
         tk = w.results_window.table_keys()  # table / CSV: fit results first
-        assert tk[:4] == ["scan", "scan_number", "ok", "peaks"] and tk[5] == "p1_height"
+        assert tk[:4] == ["scan", "scan_number", "ok", "peaks"]
+        assert tk[4:8] == ["redchi", "intensity", "intensity_err", "p1_height"]
         last_peak = max(i for i, k in enumerate(tk) if k.startswith("p") and "_" in k[1:3])
         assert last_peak < tk.index("bg0")
         rw = w.results_window  # Write fit results: a column file that opens like a scan
@@ -729,12 +772,13 @@ def test_single_results_window_merge_and_sort(monkeypatch, tmp_path):
         keys = rw.selected()
         assert sc.default_x == rw.xkey() and sc.default_y in keys
         assert sc.meta["error_column"] == sc.default_y + "_err" and "scan_number" in sc.columns
+        assert "intensity" in sc.columns and "intensity_err" in sc.columns
+        r0 = rw.rows[0]
+        assert r0["intensity"] == pytest.approx(sum(v for k, v in r0.items()
+                                                    if k.endswith("_integral") and k[1].isdigit()))
         assert len(sc.columns[sc.default_x]) == len(rw.rows)
-        rw = w.results_window  # scan list: center, height, fwhm of the strongest peak
-        k, c, h, fw = rw.row_peak(0)
-        r = rw.rows[0]
-        assert c == r[f"p{k}_center"] and fw == 2 * abs(r[f"p{k}_hwhm"]) and h > 0
-        assert rw.tw_scans.topLevelItem(0).text(3) == f"{c:.6g}"
+        rw = w.results_window  # scan list: reduced chi-squared next to the intensity
+        assert rw.tw_scans.topLevelItem(0).text(3) == f"{rw.rows[0]['redchi']:.6g}"
         assert w.scan.name == names()[1]  # the now selected fit is shown
     finally:
         w.close()

@@ -1336,10 +1336,9 @@ class BatchWindowQt(BatchCore, W.QWidget):
         S.setContentsMargins(6, 6, 0, 6)
         S.addWidget(W.QLabel("Scans (click: show fit):"))
         tw = W.QTreeWidget()
-        tw.setColumnCount(6)
-        tw.setHeaderLabels(["#", "scan", "intensity", "center", "height", "fwhm"])
-        for c in (3, 4, 5):
-            tw.headerItem().setToolTip(c, "of the strongest peak (largest integral)")
+        tw.setColumnCount(4)
+        tw.setHeaderLabels(["#", "scan", "intensity", "χ²_red"])
+        tw.headerItem().setToolTip(3, "reduced chi-squared of the fit")
         tw.setRootIsDecorated(False)
         tw.setUniformRowHeights(True)
         tw.setSelectionMode(W.QAbstractItemView.SingleSelection)
@@ -1497,6 +1496,32 @@ class BatchWindowQt(BatchCore, W.QWidget):
         OL.addWidget(lo)
         L.addWidget(og, 1)
 
+        # select scans by the range of a quantity (FITRES S); compare with other runs
+        sg = W.QGroupBox("Select scans and compare")
+        SG = W.QVBoxLayout(sg)
+        fk = W.QComboBox()
+        fk.addItems(self.filter_choices())
+        fk.setMinimumContentsLength(12)
+        fk.setSizeAdjustPolicy(W.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cb_filter = Combo(fk)
+        fmin, fmax = line(width=70), line(width=70)
+        fmin.setPlaceholderText("min")
+        fmax.setPlaceholderText("max")
+        self.var_fmin, self.var_fmax = LineVar(fmin), LineVar(fmax)
+        for f in (fmin, fmax):
+            f.returnPressed.connect(self.apply_filter)
+        self.show_filter()
+        SG.addWidget(hbox(fk, fmin, fmax,
+                          button("Select", self.apply_filter,
+                                 tip="only scans with min <= value <= max are plotted, sent "
+                                     "and written (empty: open end); the others are kept"),
+                          button("All", lambda: self.set_row_filter(None)), stretch=False))
+        SG.addWidget(hbox(button("Compare with...", self.compare_with,
+                                 tip="draw saved batch results of another run (Save results) "
+                                     "in the same plot: open symbols, dashed lines"),
+                          button("Clear compare", self.clear_compare), stretch=False))
+        L.addWidget(sg)
+
         lay = W.QComboBox()
         lay.addItems(list(LAYOUTS))
         lay.activated.connect(lambda _i: self.plot())
@@ -1570,10 +1595,44 @@ class BatchWindowQt(BatchCore, W.QWidget):
         key = self.cb_sort.currentText()
         self.sort_by(None if key == self.MANUAL else key, self.chk_sort_desc.isChecked())
 
+    def fill_filter_choices(self):
+        if not hasattr(self, "cb_filter"):
+            return
+        cur = self.cb_filter.get()
+        vals = self.filter_choices()
+        if self.row_filter and self.row_filter[0] not in vals:
+            vals.append(self.row_filter[0])  # the active selection stays choosable
+        self.cb_filter["values"] = vals
+        if cur in vals:
+            self.cb_filter.set(cur)
+
+    def show_filter(self):
+        if self.row_filter:
+            k, lo, hi = self.row_filter
+            self.cb_filter.set(k)
+            self.var_fmin.set(fmt(lo) if np.isfinite(lo) else "")
+            self.var_fmax.set(fmt(hi) if np.isfinite(hi) else "")
+
+    def apply_filter(self):
+        def num(v):
+            v = v.strip()
+            return float(v) if v else None
+        try:
+            self.set_row_filter(self.cb_filter.get(), num(self.var_fmin.get()),
+                                num(self.var_fmax.get()))
+        except ValueError as exc:
+            messagebox.showerror("Select scans", str(exc), parent=self)
+
     def update_info(self):
         nbad = sum(not r.get("ok", True) for r in self.rows)
         n = len(self.rows)
         txt = f"{n} scans, {nbad} failed" if nbad else f"{n} scans"
+        if self.row_filter:
+            k, lo, hi = self.row_filter
+            rng = f"{fmt(lo) if np.isfinite(lo) else ''}..{fmt(hi) if np.isfinite(hi) else ''}"
+            txt += f"; {int(self.inside().sum())} selected ({k} {rng})"
+        if self.compare:
+            txt += "; compared with " + ", ".join(c["label"] for c in self.compare)
         if self.assignments is not None:
             txt += ".\nPeaks are matched between scans by position and numbered left to right"
         self.lbl_info.setText(txt + ". Click a point or a scan to show that fit.")
@@ -1583,22 +1642,24 @@ class BatchWindowQt(BatchCore, W.QWidget):
         self._quiet_list = True
         try:
             self.tw_scans.clear()
+            inside = self.inside()
             for i, r in enumerate(self.rows):
-                pk = self.row_peak(i)
+                red = r.get("redchi")
                 it = W.QTreeWidgetItem([str(i + 1), r.get("scan", ""),
-                                        fmt(self.row_intensity(i))]
-                                       + ([fmt(v) for v in pk[1:]] if pk else ["", "", ""]))
-                for c in (0, 2, 3, 4, 5):
+                                        fmt(self.row_intensity(i)),
+                                        fmt(red) if isinstance(red, float) else ""])
+                for c in (0, 2, 3):
                     it.setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
-                if pk and len(self.peaks) > 1:
-                    for c in (3, 4, 5):
-                        it.setToolTip(c, f"peak {pk[0]}")
                 if not r.get("ok", True):
-                    for c in range(6):
+                    for c in range(4):
                         it.setForeground(c, QtGui.QColor("firebrick"))
                     it.setToolTip(1, "fit failed")
+                if not inside[i]:
+                    for c in range(4):
+                        it.setForeground(c, QtGui.QColor("gray"))
+                    it.setToolTip(1, "outside the selection (Select scans)")
                 self.tw_scans.addTopLevelItem(it)
-            for c in range(6):
+            for c in range(4):
                 self.tw_scans.resizeColumnToContents(c)
         finally:
             self._quiet_list = False
@@ -1622,6 +1683,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
         """Keyboard navigation shows the fit; mouse clicks do it in itemPressed (also
         for the row that is already selected)."""
         i = self.selected_row()
+        self.mark_row(i)  # also for programmatic selection: list and plot agree
         if (not self._quiet_list and i is not None
                 and W.QApplication.mouseButtons() == Qt.NoButton):
             self.show_row(i)

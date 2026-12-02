@@ -474,14 +474,33 @@ class GuiTools:
         return {"x_choices": win.x_choices, "rows": rows}
 
     def results_edit(self, action: str, scan: str = "", key: str = "scan_number",
-                     descending: bool = False):
+                     descending: bool = False, minimum: Optional[float] = None,
+                     maximum: Optional[float] = None, path: str = ""):
         """Change the batch results window.  action:
         "show"    show the row of `scan` (number or name) with its fitted model
         "remove"  remove the row of `scan`
         "clear"   remove all rows
         "sort"    sort the rows by `key` (scan_number, a temperature, metadata or
-                  peak quantity, see results_table), optionally descending"""
+                  peak quantity, see results_table), optionally descending
+        "select"  only scans with minimum <= key <= maximum (None: open end) are
+                  plotted, sent and written (e.g. key "redchi", maximum 5); key ""
+                  selects all scans again
+        "compare" draw saved batch results (`path`, from save_file batch_results) of
+                  another run in the same plot; path "" removes the comparisons"""
         win = self._win()
+        if action == "select":
+            n = win.set_row_filter(key or None, minimum, maximum)
+            return {"selected": n, "of": len(win.rows)}
+        if action == "compare":
+            if not path:
+                win.clear_compare()
+                return {"compared": []}
+            p = os.path.abspath(os.path.expanduser(path))
+            if not os.path.exists(p):
+                raise FileNotFoundError(p)
+            if win.compare_with(p) is None:
+                raise ValueError(f"{p} is not a pydiffit batch results file")
+            return {"compared": [c["label"] for c in win.compare]}
         if action == "clear":
             a = self.app
             if a.batch_link and a.batch_link[0] is win:
@@ -504,7 +523,8 @@ class GuiTools:
                 win.select_list_row(i)
                 win = win.remove_row() or self._win()
         else:
-            raise ValueError('action must be "show", "remove", "clear" or "sort"')
+            raise ValueError('action must be "show", "remove", "clear", "sort", "select" or '
+                             '"compare"')
         return {"scans": [r.get("scan") for r in self._win().raw_rows]}
 
     def results_plot(self, x: str, y: list[str]):

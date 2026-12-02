@@ -15,6 +15,24 @@ from .common import END, LAYOUTS, MARKERS, QUANTITIES, BatchWindow, filedialog, 
 from .readers import TEMP_PATTERN, Scan
 
 
+def add_intensity(row):
+    """Total intensity of a row: sum of the peak integrals of a fit (error: root of
+    the summed squares), else the summation integral; as 'intensity' and
+    'intensity_err'."""
+    def num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v)
+
+    vals = [(v, row.get(k + "_err", np.nan)) for k, v in row.items()
+            if k.endswith("_integral") and peak_of(k) and num(v)]
+    if vals:
+        row["intensity"] = float(sum(v for v, _ in vals))
+        errs = [e for _, e in vals if num(e)]
+        row["intensity_err"] = float(np.sqrt(sum(e * e for e in errs))) if errs else np.nan
+    elif num(row.get("su_integral")):
+        row["intensity"] = float(row["su_integral"])
+        row["intensity_err"] = row.get("su_integral_err", np.nan)
+
+
 def batch_rows(raw):
     """Rows for a batch results window from the rows of the fits (in list order):
     (rows, track types, assignments).  Fit results get their peaks matched between
@@ -80,6 +98,10 @@ class BatchCore:
         self.master_app = master
         if not hasattr(self, "sort_key"):
             self.sort_key, self.sort_desc = "scan_number", False
+        self.row_filter = getattr(self, "row_filter", None)  # (key, lo, hi): Select scans
+        self.compare = getattr(self, "compare", [])  # other runs drawn for comparison
+        for r in rows:
+            add_intensity(r)
         self.rows = rows
         self.raw_rows = raw_rows or rows
         self.assignments = assignments
@@ -229,6 +251,10 @@ class BatchCore:
     def fluct_changed(self):
         self.filter_x()
         self.fill_others()
+        self.fill_filter_choices()
+
+    def fill_filter_choices(self):
+        """Select scans list after show all / only strong changes (GUI hook)."""
 
     def filter_x(self):
         f = self.var_xfilter.get().strip().lower()
@@ -273,8 +299,82 @@ class BatchCore:
         """Rows whose value of `key` counts: good fits for fit quantities, a finite
         integral for the summation (also where the fit of that scan failed)."""
         if key == SUM_KEY:
-            return np.isfinite(self.column(key))
-        return np.array([bool(r["ok"]) for r in self.rows], bool)
+            return np.isfinite(self.column(key)) & self.inside()
+        return np.array([bool(r["ok"]) for r in self.rows], bool) & self.inside()
+
+    # ------------------------------------------------------- select scans by range
+    def inside(self):
+        """Rows within the Select scans range (all rows without a selection)."""
+        if not self.row_filter:
+            return np.ones(len(self.rows), bool)
+        key, lo, hi = self.row_filter
+        v = self.column(key)
+        return np.isfinite(v) & (v >= lo) & (v <= hi)
+
+    def filter_choices(self):
+        """Quantities to select scans by: fit results and temperatures, then the
+        metadata the x axis lists (show all / only strong changes)."""
+        meta = set(self.shown(self.x_choices))
+        return [k for k in self.table_keys()
+                if k in self.numeric and k not in ("list_index", "list_position")
+                and (peak_of(k) or k in ("scan_number", "redchi", "chi2") or k in self.temps
+                     or re.fullmatch(r"bg\d+", k) or k.startswith("su_") or k in meta)]
+
+    def set_row_filter(self, key=None, lo=None, hi=None):
+        """Only scans with lo <= key <= hi (either may be None: open) are plotted, sent
+        and written; key None: all scans.  Rows are kept (All brings them back)."""
+        if key:
+            if key not in self.numeric:
+                raise ValueError(f"no quantity {key!r}")
+            lo = -np.inf if lo is None else float(lo)
+            hi = np.inf if hi is None else float(hi)
+            if lo > hi:
+                raise ValueError("min is larger than max")
+            self.row_filter = (key, lo, hi)
+        else:
+            self.row_filter = None
+        self.show_filter()
+        self.fill_scan_list()
+        self.update_info()
+        self.plot()
+        return int(self.inside().sum())
+
+    # ------------------------------------------------------- compare with other runs
+    def compare_with(self, path=None):
+        """Draw the batch results of another run (a file of Save results) in the same
+        plot, with open symbols and dashed lines, for the same quantities and x."""
+        app = self.master_app
+        p = path or filedialog.askopenfilename(
+            title="Compare with batch results", parent=self, initialdir=app.data_dir(),
+            filetypes=[("pydiffit batch results", "*.json"), ("All files", "*")])
+        if not p:
+            return None
+        try:
+            with open(p) as f:
+                st = json.load(f)
+            assert st.get("pydiffit_batch") and st["rows"]
+        except Exception:
+            messagebox.showerror("Compare", f"{p}\n\nis not a pydiffit batch results file.",
+                                 parent=self)
+            return None
+        rows = batch_rows(st["rows"])[0]
+        label = os.path.splitext(os.path.basename(p))[0]
+        self.compare = [c for c in self.compare if c["label"] != label]
+        self.compare.append({"label": label, "rows": rows, "path": p})
+        self.update_info()
+        self.plot()
+        return label
+
+    def clear_compare(self):
+        self.compare = []
+        self.update_info()
+        self.plot()
+
+    def show_filter(self):
+        """Put the selection into the Select scans fields (GUI hook)."""
+
+    def compare_column(self, comp, key):
+        return np.array([r.get(key, np.nan) for r in comp["rows"]], float)
 
     def column(self, key):
         return np.array([r.get(key, np.nan) for r in self.rows], float)
@@ -284,6 +384,8 @@ class BatchCore:
         if getattr(self, "_hold_plot", False):
             return
         self.fig.clf()
+        self._mark_data = []  # (ax, x, [(y, visible), ...]) per panel, for mark_row
+        self._mark_artists = []
         keys = self.selected()
         xk = self.xkey()
         x = self.column(xk)
@@ -308,6 +410,8 @@ class BatchCore:
         order = np.argsort(x, kind="stable")
         self.pick_map = {}
         for ax, (g, gkeys) in zip(axes, groups.items()):
+            marks = []
+            self._mark_data.append((ax, x, marks))
             for j, k in enumerate(gkeys):
                 pk = peak_of(k)
                 q = k.split("_", 1)[1] if pk else None
@@ -323,7 +427,8 @@ class BatchCore:
                 label = k
                 if pk and pk <= len(self.peaks):
                     label = f"{k} ({self.peaks[pk - 1]})"
-                show = ok | self.var_failed.get()
+                show = (ok | self.var_failed.get()) & self.inside()
+                marks.append((y, show))
                 xs, ys, es, xes = x[order], y[order], e[order], xe[order]
                 good = ok[order] & show[order]
                 if self.var_line.get():
@@ -338,8 +443,26 @@ class BatchCore:
                 bad = ~ok[order] & show[order]
                 if bad.any():
                     ax.plot(xs[bad], ys[bad], marker, ms=6, mfc="none", color=color)
-                pts = ax.plot(x, y, marker, ms=8, alpha=0, picker=6)[0]
+                pts = ax.plot(np.where(self.inside(), x, np.nan), y, marker, ms=8, alpha=0,
+                              picker=6)[0]
                 self.pick_map[pts] = k
+                for ci, comp in enumerate(self.compare):  # other runs: open symbols, dashed
+                    cx, cy = self.compare_column(comp, xk), self.compare_column(comp, k)
+                    cok = np.array([bool(r.get("ok", True)) for r in comp["rows"]], bool)
+                    cok &= np.isfinite(cx) & np.isfinite(cy)
+                    if self.row_filter:  # the same selection as for this run
+                        fkey, lo, hi = self.row_filter
+                        cf = self.compare_column(comp, fkey)
+                        cok &= np.isfinite(cf) & (cf >= lo) & (cf <= hi)
+                    if not cok.any():
+                        continue
+                    co = np.argsort(cx[cok], kind="stable")
+                    cxs, cys = cx[cok][co], cy[cok][co]
+                    if layout == LAYOUTS[2]:
+                        cys = cys / next((v for v in cys if v != 0), 1.0)
+                    ax.plot(cxs, cys, marker, ms=5, mfc="none", color=color,
+                            ls=("--", ":", "-.")[ci % 3], lw=0.8, alpha=0.8,
+                            label=f"{label} [{comp['label']}]")
             ylabel = {"hwhm": "width (hwhm)"}.get(g, g)
             if layout == LAYOUTS[2]:
                 ylabel = "relative to first good fit"
@@ -355,7 +478,33 @@ class BatchCore:
             xlabel = f"temperature (K): {xlabel}"
         axes[-1].set_xlabel(xlabel)
         self.fig.tight_layout()
+        self.mark_row(self.selected_row() if hasattr(self, "tw_scans") else None, draw=False)
         self.canvas.draw_idle()
+
+    def mark_row(self, i, draw=True):
+        """Mark scan i in the plot: a ring around its points in every panel and a
+        dashed vertical line at its x (only the line where the point is hidden, e.g.
+        outside the selection).  Only these artists change, no replot."""
+        for a in getattr(self, "_mark_artists", []):
+            try:
+                a.remove()
+            except (ValueError, NotImplementedError):
+                pass
+        self._mark_artists = []
+        if i is not None:
+            ring = matplotlib.rcParams["text.color"]
+            for ax, x, marks in getattr(self, "_mark_data", []):
+                if i >= len(x) or not np.isfinite(x[i]):
+                    continue
+                self._mark_artists.append(ax.axvline(x[i], color="gray", ls="--", lw=0.8,
+                                                     alpha=0.6, zorder=1))
+                for y, show in marks:
+                    if i < len(y) and show[i] and np.isfinite(y[i]):
+                        self._mark_artists += ax.plot(
+                            [x[i]], [y[i]], "o", ms=14, mfc="none", mec=ring, mew=1.5,
+                            zorder=6, scalex=False, scaley=False)
+        if draw and hasattr(self, "canvas"):
+            self.canvas.draw_idle()
 
     def on_pick(self, ev):
         if ev.artist not in self.pick_map or not len(ev.ind):
@@ -391,29 +540,7 @@ class BatchCore:
     def row_intensity(self, i):
         """Intensity shown in the scan list: sum of the peak integrals of a fit, or
         the summation integral."""
-        r = self.rows[i]
-        vals = [v for k, v in r.items() if k.endswith("_integral") and peak_of(k)
-                and isinstance(v, float) and np.isfinite(v)]
-        if vals:
-            return float(sum(vals))
-        return r.get("su_integral", np.nan)
-
-    def row_peak(self, i):
-        """(peak number, center, height, fwhm) of the strongest peak of row i (largest
-        integral, else height) for the scan list; None without a fitted peak."""
-        r = self.rows[i]
-
-        def val(key):
-            v = r.get(key, np.nan)
-            return float(v) if isinstance(v, (int, float)) and np.isfinite(v) else np.nan
-
-        ks = sorted({peak_of(k) for k in r if peak_of(k) and k.endswith("_center")
-                     and np.isfinite(val(k))})
-        if not ks:
-            return None
-        k = max(ks, key=lambda k: (np.nan_to_num(val(f"p{k}_integral"), nan=-np.inf),
-                                   np.nan_to_num(val(f"p{k}_height"), nan=-np.inf)))
-        return k, val(f"p{k}_center"), val(f"p{k}_height"), 2 * abs(val(f"p{k}_hwhm"))
+        return self.rows[i].get("intensity", np.nan)
 
     def replace_row(self, i, row):
         """Batch results with row i replaced by a new fit (see set_rows)."""
@@ -532,7 +659,8 @@ class BatchCore:
                          if self.has_fit and self.has_sum else None),
                 "other": set(self.other_sel), "layout": self.cb_layout.get(),
                 "opts": {k: getattr(self, k).get() for k in self.VIEW_OPTS},
-                "sort": (self.sort_key, self.sort_desc), "geometry": self.window_geometry()}
+                "sort": (self.sort_key, self.sort_desc), "geometry": self.window_geometry(),
+                "filter": self.row_filter, "compare": list(self.compare)}
 
     VIEW_OPTS = ("var_err", "var_line", "var_logy", "var_failed", "var_xerr", "var_fluct",
                  "var_strong")
@@ -565,6 +693,11 @@ class BatchCore:
         for k, on in st["opts"].items():
             getattr(self, k).set(on)
         self.set_sort_state(*st["sort"])
+        self.row_filter = st.get("filter")
+        self.compare = list(st.get("compare") or [])
+        self.show_filter()
+        self.fill_scan_list()
+        self.update_info()
         if st.get("geometry") is not None:
             self.set_window_geometry(st["geometry"])
 
@@ -593,8 +726,10 @@ class BatchCore:
                 cols[k + "_err"] = err
         # shown first: the quantity with the most values (other ones are columns too)
         main = max(keys, key=lambda k: int(np.isfinite(cols[k]).sum()))
-        if with_scan and xk != "scan_number" and "scan_number" in self.numeric:
-            cols["scan_number"] = self.column("scan_number")[keep][order]
+        if with_scan:  # Write fit results: also the total intensity and the scan number
+            for k in ("intensity", "intensity_err", "scan_number"):
+                if k not in cols and k != xk and k in self.keys:
+                    cols[k] = self.column(k)[keep][order]
         return xk, cols, main
 
     def send_to_main(self):
@@ -631,8 +766,9 @@ class BatchCore:
             if not path:
                 return None
         order = [xk, main] + ([main + "_err"] if main + "_err" in cols else [])
-        order += [k for k in cols if k not in order and k != "scan_number"]
-        order += ["scan_number"] if "scan_number" in cols else []
+        tail = [k for k in ("intensity", "intensity_err", "scan_number")
+                if k in cols and k not in order]
+        order += [k for k in cols if k not in order and k not in tail] + tail
         names = [re.sub(r"\s+", "_", k.strip()) for k in order]
         data = np.column_stack([cols[k] for k in order])
         header = (f"pydiffit fit results: {self.window_title()}\n"
@@ -672,7 +808,7 @@ class BatchCore:
         def rank(k):
             base = k[:-4] if k.endswith("_err") else k
             err = k.endswith("_err")
-            front = ("scan", "scan_number", "ok", "peaks", "redchi", "chi2")
+            front = ("scan", "scan_number", "ok", "peaks", "redchi", "chi2", "intensity")
             if base in front:
                 return (0, front.index(base), 0, err)
             pk = peak_of(base)
