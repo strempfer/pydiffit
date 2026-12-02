@@ -2,6 +2,8 @@
 
     python -m pydiffit [file or folder]
     python -m pydiffit --info                  version, Python, Qt and display checks
+    python -m pydiffit --run p63.json DATA [--scans 1,20,1] [--out DIR]
+                                               run a saved procedure without a window
     python -m pydiffit --install-desktop       Linux: application menu entry and icon
     python -m pydiffit --uninstall-desktop     Linux: remove them again
 """
@@ -153,6 +155,10 @@ def main():
     if "--info" in sys.argv or "--version" in sys.argv:
         info()
         return
+    if len(sys.argv) > 1 and sys.argv[1] == "--run":
+        from .procedure import run_cli
+
+        sys.exit(run_cli(sys.argv[2:]))
     if "--install-desktop" in sys.argv or "--uninstall-desktop" in sys.argv:
         sys.exit(install_desktop(uninstall="--uninstall-desktop" in sys.argv))
     try:

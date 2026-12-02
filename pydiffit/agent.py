@@ -704,7 +704,7 @@ class GuiTools:
                 "npts": 0 if a.x is None else len(a.x)}
 
     # -- files
-    SAVE_KINDS = ("session", "parameters", "data_fit", "report",
+    SAVE_KINDS = ("session", "parameters", "data_fit", "report", "procedure",
                   "batch_results", "batch_table", "batch_plot", "fit_results", "plot")
 
     def save_file(self, kind: str, path: str, overwrite: bool = False):
@@ -716,6 +716,8 @@ class GuiTools:
         batch_results  the batch results with their fitted models, .json (load_file)
         batch_table    the batch results table as CSV
         batch_plot     the plot of the batch results window (.png, .pdf, .svg)
+        procedure      model, data settings and the last batch settings, .json
+                       (run_procedure repeats it on other scans or data)
         fit_results    the plotted batch quantities against x, with errors, as a column
                        file that opens like a scan (diffit FITRES), .dat
         plot           the main plot (.png, .pdf, .svg)
@@ -741,6 +743,8 @@ class GuiTools:
             a.export_curve()
         elif kind == "report":
             a.save_report()
+        elif kind == "procedure":
+            a.save_procedure(path)
         elif kind == "plot":
             a.fig.savefig(path, dpi=200)
         else:
@@ -752,10 +756,23 @@ class GuiTools:
             raise RuntimeError(f"{path} was not written")
         return {"written": path}
 
+    def run_procedure(self, path: str, scans: str = "", average_groups: str = ""):
+        """Apply a saved procedure (save_file kind "procedure") to the open data and run
+        its batch (fit, summation or simultaneous fit) on `scans` (numbers as in
+        select_scans; "" = the procedure's scans).  Results go to the batch results."""
+        a = self.app
+        p = os.path.abspath(os.path.expanduser(path))
+        st = a.read_procedure(p)
+        rows = a.run_procedure_on(st, scans or None, average_groups or None)
+        return {"scans": len(rows), "good": sum(bool(r.get("ok")) for r in rows),
+                "run": st.get("batch", {}).get("run"),
+                "peaks": st["model"].get("peaks"), "range": st["model"].get("range")}
+
     def load_file(self, kind: str, path: str):
         """Read a file written by save_file: kind "parameters" (model onto the shown
-        scan), "batch_results" (into the batch results window) or "session" (as
-        File > Open session)."""
+        scan), "batch_results" (into the batch results window), "session" (as
+        File > Open session) or "procedure" (model and settings into the window, batch
+        settings as the defaults of the next batch run; nothing is run)."""
         a = self.app
         path = os.path.abspath(os.path.expanduser(path))
         if not os.path.exists(path):
@@ -769,7 +786,14 @@ class GuiTools:
         if kind == "session":
             a.open_session(path)
             return self.status()
-        raise ValueError('kind must be "parameters", "batch_results" or "session"')
+        if kind == "procedure":
+            st = a.load_procedure(path)
+            if st is None:
+                raise ValueError(f"{path} could not be loaded as a procedure")
+            return {"peaks": list(a.model.peaks), "range": a.get_range(),
+                    "batch": st.get("batch", {})}
+        raise ValueError('kind must be "parameters", "batch_results", "session" or '
+                         '"procedure"')
 
     # -- plot
     def plot_options(self, log_y: Optional[bool] = None, log_x: Optional[bool] = None,
@@ -811,7 +835,7 @@ class GuiTools:
              "remove_points", "clear_exclusions", "transform_data", "peak_types",
              "estimate", "add_peak", "remove_peak", "reorder_peaks", "clear_model",
              "set_parameter", "cancel_constraints", "set_user_function", "set_corrections",
-             "absorption_from_fluorescence",
+             "absorption_from_fluorescence", "run_procedure",
              "fit", "report", "summation", "add_to_results", "batch_fit", "results_table",
              "results_edit", "results_plot", "results_to_main", "plot_options",
              "save_file", "load_file", "undo", "status")

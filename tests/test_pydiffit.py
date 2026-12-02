@@ -713,6 +713,11 @@ def test_globalfit_shared_width():
     assert len(stats) == 12 and all(n == len(x) for _, n in stats)
     with pytest.raises(ValueError):
         globalfit.expand_shared(["p9_hwhm"], list(starts[0]))
+    # wildcards for parameters the peaks do not have are skipped (Gaussians: no shape)
+    assert globalfit.expand_shared(["p*_hwhm", "p*_shape"], list(starts[0])) == \
+        ["p1_hwhm", "p2_hwhm"]
+    with pytest.raises(ValueError, match="no parameter 'p1_shape'"):
+        globalfit.expand_shared(["p1_shape"], list(starts[0]))
 
 
 def test_simultaneous_batch_run(monkeypatch):
@@ -740,6 +745,75 @@ def test_simultaneous_batch_run(monkeypatch):
         assert len({r["p1_hwhm"] for r in out["rows"]}) == 1
     finally:
         w.close()
+
+
+def test_procedure_save_run_and_cli(monkeypatch, tmp_path):
+    """Recorded procedure: model, fit range and batch settings saved as p<scan>.json,
+    repeated in a fresh window, by Ask Claude and without a window (--run)."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    import shutil
+
+    from pydiffit import common
+    from pydiffit.agent import AgentBackend, GuiTools
+    from pydiffit.gui_qt import make_app
+    from pydiffit.procedure import run_cli
+
+    data = tmp_path / "series.h5"
+    shutil.copy(EXAMPLE_H5, data)
+    w = make_app()
+    backend = AgentBackend(common._Backend.impl)
+    monkeypatch.setattr(common._Backend, "impl", backend)
+    try:
+        w.open_path(str(data))
+        w.show_scan_index(0)
+        w.var_xmin.set("28")
+        w.var_xmax.set("30.56")
+        w.range_user = True
+        w.change_range()
+        w.estimate(quiet=True, n=1)
+        w.do_fit(quiet=True)
+        w.last_batch = {"run": w.BATCH_RUN[0], "start": w.BATCH_START[0], "npeaks": 0,
+                        "keep_model": True, "shared": "", "su": [5, 5], "scans": "1,10",
+                        "groups": ""}
+        names = {}
+        backend.asksaveasfilename = lambda **kw: (names.update(kw), str(tmp_path / "p1.json"))[1]
+        proc = w.save_procedure()
+        assert names["initialfile"] == "p1.json" and os.path.exists(proc)
+    finally:
+        w.close()
+    w = make_app()
+    try:
+        w.open_path(str(data))
+        rows = w.run_procedure_on(w.read_procedure(proc), "2,6")
+        assert len(rows) == 5 and {r["peaks"] for r in rows} == {"gauss"}
+        assert w.get_range() == (28.0, 30.56)
+        assert GuiTools(w).run_procedure(proc, scans="1,3")["scans"] == 3
+    finally:
+        w.close()
+    w = make_app()  # Load procedure: settings into the window, the dialog uses them
+    try:
+        w.open_path(str(data))
+        w.show_scan_index(4)
+        st = w.load_procedure(proc)
+        assert st is not None and w.model.peaks == ["gauss"]
+        assert w.get_range() == (28.0, 30.56) and w.batch_scans == "1,10"
+        assert w.last_batch["start"] == w.BATCH_START[0]
+        seen = {}
+
+        def form(master, title, fields, note=""):
+            seen.update({f[0]: f[1] for f in fields})
+            return None  # cancelled
+        monkeypatch.setattr(common._Backend.impl, "form", form, raising=False)
+        w._batch_fit()
+        assert seen["fit: start each fit from"][0] == w.BATCH_START[0]
+        assert seen["fit: keep the current model"][0] == w.BATCH_MODEL[1]
+        assert GuiTools(w).load_file("procedure", proc)["peaks"] == ["gauss"]
+    finally:
+        w.close()
+    assert run_cli([proc, str(data), "--scans", "3,8", "--out", str(tmp_path / "out")]) == 0
+    assert sorted(os.listdir(tmp_path / "out")) == [
+        "series_p1.csv", "series_p1_batch.json", "series_p1_fitres.dat"]
 
 
 def test_batch_results_save_load_reconnect(monkeypatch, tmp_path):

@@ -399,6 +399,22 @@ scans together.</p>
       every row. &chi;&sup2;<sub>red</sub> per scan; the status bar shows the global value.</li>
 </ul>
 
+<h3 id="procedure">Procedures: repeat an analysis</h3>
+<p><i>Fit &gt; Save procedure</i> saves the analysis of a series as a file, named <code>p&lt;scan number&gt;.json</code>
+after the shown scan by default: columns, monitor and weights, data operations and corrections, the model with
+parameters, constraints, bounds, fit range and exclusions, and the settings of the last <i>Batch run</i> (run type,
+start mode, number of peaks, keep model, shared parameters, summation points, scans, average groups). Run Batch run
+once before saving to record them.</p>
+<p><i>Fit &gt; Load procedure</i> puts it back into the window without running anything: columns, settings, data
+operations and the model on the shown scan, and the batch settings as the defaults of the next <i>Batch run</i>
+dialog (which otherwise starts from the settings of the last run). Adjust and run from there.</p>
+<p><i>Fit &gt; Run procedure on scans</i> applies a procedure to the open data and runs its batch on the marked scans
+(or the scans given), e.g. on the next temperature series or another sample. Without a window, for example overnight
+or in a script:</p>
+<pre>pydiffit --run p63.json /data/sample2 --scans 100,180,2 --out /data/results</pre>
+<p>writes <code>&lt;data&gt;_&lt;procedure&gt;_batch.json</code> (reopen with <i>Load results</i>), the table as
+<code>.csv</code> and <code>_fitres.dat</code> (<i>Write fit results</i>).</p>
+
 <h2 id="batchwin">Batch results window</h2>
 <ul>
   <li><b>Opening and placing.</b> The window opens with the first batch run or <i>Add to results</i>. <i>Fit &gt; Batch results window</i> opens it also before that, empty, so it can be placed on the screen. <i>Clear</i> and removing the last scan empty it but keep it open, and pydiffit remembers its position for the next start.</li>

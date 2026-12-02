@@ -87,6 +87,13 @@ If the window does not open, `pydiffit --info` checks the display. Usual reasons
 Large scan folders (thousands of files, also on NFS) open at once: the file names
 are listed first and the files are read in the background while you work.
 
+### Procedures without a window
+
+*Fit > Save procedure* stores model, fit range, data settings and the batch settings
+(`p<scan>.json`); repeat them on other data without the GUI:
+
+    pydiffit --run p63.json /data/sample2 --scans 100,180,2 --out /data/results
+
 ### Without conda, and checks
 
 `python -m pip install -r requirements.txt` in the unpacked or cloned directory

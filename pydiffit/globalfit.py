@@ -19,17 +19,22 @@ from types import SimpleNamespace
 
 def expand_shared(patterns, names):
     """Parameter names matched by `patterns` (wildcards, e.g. 'p*_hwhm'; 'bg' for
-    all background terms).  Raises ValueError for a pattern that matches nothing."""
+    all background terms).  A wildcard that matches nothing is skipped (e.g.
+    'p*_shape' with Gaussians only); an exact name that does not exist raises
+    ValueError, as does a list that matches nothing at all."""
     out = []
-    for pat in patterns:
-        pat = pat.strip()
-        if not pat:
-            continue
+    pats = [p.strip() for p in patterns if p.strip()]
+    for pat in pats:
+        wild = pat == "bg" or any(ch in pat for ch in "*?[")
         pat = "bg*" if pat == "bg" else pat
         hit = [n for n in names if fnmatch.fnmatchcase(n, pat)]
-        if not hit:
-            raise ValueError(f"no parameter matches {pat!r} (parameters: {', '.join(names)})")
+        if not hit and not wild:
+            raise ValueError(f"There is no parameter {pat!r} in this model. Parameters: "
+                             f"{', '.join(names)}")
         out += [n for n in hit if n not in out]
+    if pats and not out:
+        raise ValueError(f"None of {', '.join(pats)} is a parameter of this model. "
+                         f"Parameters: {', '.join(names)}")
     return out
 
 

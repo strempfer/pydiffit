@@ -52,6 +52,7 @@ from .common import (
 )
 from .follow import FollowMixin
 from .results import BatchCore, batch_rows, merge_row, same_scan, sort_raw  # noqa: F401  (tests)
+from .procedure import ProcedureMixin
 from .session import SessionMixin
 from .dataops import (COMBINE_OPS, average, average_scans, combine, mu_from_fluorescence,
                       tabulated_mu, transform)
@@ -113,7 +114,7 @@ FROM_FILE = "from file..."
 THICK, THIN = "thick (self-absorption, A.7)", "thin / dilute (no self-absorption)"
 
 
-class Core(SessionMixin, FollowMixin):
+class Core(SessionMixin, FollowMixin, ProcedureMixin):
     """State and logic of the main window (see module docstring)."""
 
     def init_state(self):
@@ -2480,17 +2481,27 @@ class Core(SessionMixin, FollowMixin):
         if len(sel) > 1:  # marked scans pre-fill the scans field
             self.batch_scans = format_ranges(scan_number(self.scans[i], i) for i in sel)
         count_choices = ["as found in each scan"] + [f"always {k}" for k in range(1, 11)]
+        last = getattr(self, "last_batch", None) or {}  # last run or a loaded procedure
+
+        def pick(key, choices, default):
+            return last.get(key) if last.get(key) in choices else default
+
+        npk = int(last.get("npeaks", 0) or 0)
         d = FormDialog(self, "Batch run", [
-            ("run", (self.BATCH_RUN[0], list(self.BATCH_RUN))),
-            ("fit: start each fit from", (self.BATCH_START[2], list(self.BATCH_START))),
-            ("fit: number of peaks (estimates)", (count_choices[0], count_choices)),
+            ("run", (pick("run", self.BATCH_RUN, self.BATCH_RUN[0]), list(self.BATCH_RUN))),
+            ("fit: start each fit from", (pick("start", self.BATCH_START, self.BATCH_START[2]),
+                                          list(self.BATCH_START))),
+            ("fit: number of peaks (estimates)",
+             (count_choices[npk] if 0 < npk <= 10 else count_choices[0], count_choices)),
             ("summation: background points left, right",
              f"{self.var_su_left.get()}, {self.var_su_right.get()}"),
             ("scans: start1,end1,step1,start2,... (empty = the marked scans)",
              self.batch_scans),
             ("average groups: N, or start1,end1,step1,start2,... (empty = single scans)",
              self.batch_groups),
-            ("fit: keep the current model", (self.BATCH_MODEL[0], list(self.BATCH_MODEL))),
+            ("fit: keep the current model",
+             (self.BATCH_MODEL[1] if last.get("keep_model") else self.BATCH_MODEL[0],
+              list(self.BATCH_MODEL))),
             ("simultaneous: shared parameters (e.g. p*_hwhm, p1_shape, bg)",
              self.batch_shared)],
             note="• previous result: each fit starts from the last one (slowly changing "
@@ -2525,6 +2536,14 @@ class Core(SessionMixin, FollowMixin):
         units = self.batch_units(sel, self.batch_groups)
         if units is None:
             return
+        su_txt = [v for v in re.split(r"[,\s]+", d.result[3].strip()) if v]
+        shared_txt = d.result[7].strip() if len(d.result) > 7 else self.batch_shared
+        self.last_batch = {  # recorded by Save procedure
+            "run": d.result[0], "start": d.result[1],
+            "npeaks": 0 if d.result[2] == count_choices[0] else int(d.result[2].split()[1]),
+            "keep_model": d.result[6] == self.BATCH_MODEL[1], "shared": shared_txt,
+            "su": su_txt[:1] + su_txt[-1:] if su_txt else [5, 5],
+            "scans": self.batch_scans, "groups": self.batch_groups}
         if d.result[0] == self.BATCH_RUN[1]:
             try:
                 parts = [int(v) for v in re.split(r"[,\s]+", d.result[3].strip()) if v]
@@ -2536,7 +2555,7 @@ class Core(SessionMixin, FollowMixin):
             self.batch_summation(units, su)
             return
         if d.result[0] == self.BATCH_RUN[2]:
-            self.batch_shared = d.result[7].strip()
+            self.batch_shared = shared_txt
             try:
                 self.run_global(sel, units, self.batch_shared)
             except ValueError as exc:
