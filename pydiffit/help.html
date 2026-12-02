@@ -160,6 +160,10 @@ Each <code>#S</code> block is one scan, listed in the same style:</p>
 #S 74   hklscan H  (201 pts)</pre>
 <p>An aborted scan shows measured out of planned points. For an hklscan, the index that actually
 moves is shown and used as X, even though SPEC always writes H first.</p>
+<p>Files are recognized by their content, whatever the extension (also none, as at NSLS-II 4-ID). Temperatures
+come from columns such as <code>T-DegK</code> or <code>Temp_sa</code> (columns that are all zero are ignored) and from
+the <code>#X</code> header line (<code>#X Control: 41K Sample: 41.1K</code>, or a bare value as at NSLS-II 4-ID); scans
+aborted before the first point are skipped.</p>
 <h3>Folder of FIO files (SPECTRA, HASYLAB)</h3>
 <p>Each <code>.fio</code> file is one scan, so FIO files open with <i>Open folder...</i> like HDF5 scans, or with
 <i>Open file...</i> on any one of them. A folder can hold both kinds. Files are sorted by number, so
@@ -173,7 +177,7 @@ moves is shown and used as X, even though SPEC always writes H first.</p>
 </ul>
 <h3>Other formats</h3>
 <ul>
-  <li><b>NeXus or HDF5 files with several entries:</b> each top-level group is one scan. The NeXus attributes <code>@default</code>, <code>@signal</code> and <code>@axes</code> pick X and Y.</li>
+  <li><b>NeXus or HDF5 files with several entries:</b> each top-level group is one scan (extensions <code>.nxs</code>, <code>.nx5</code>, <code>.h5</code>, <code>.hdf5</code>, <code>.hdf</code>; also in a folder of scans). The NeXus attributes <code>@default</code>, <code>@signal</code> and <code>@axes</code> pick X and Y (without <code>@default</code> the NXdata group is used); the data of an NXmonitor group is the monitor, and the NXsample temperature is a temperature for the batch results.</li>
   <li><b>ASCII columns:</b> whitespace, comma or semicolon separated, <code>#</code> comments, an optional header line with column names. A third column is offered as the error column.</li>
 </ul>
 <p><i>File &gt; HDF5 tree</i> shows the structure of the current HDF5 file. <i>Prev</i> and <i>Next</i> step through the list, by the number of scans set in <i>step</i> (default 1).</p>
@@ -392,7 +396,7 @@ pick the detector by hand before starting, so that all scans are fitted with the
           3&times; their spread during a scan, or (8 scans or more) only scatter randomly from scan to scan;</li>
       <li><i>show all</i>: every value that varies.</li>
     </ul>
-    Energies count from 0.001&nbsp;%, values below 1 are compared with 1, and settings at a few levels (e.g. a field
+    Data columns (averages of the scan's columns, <code>&lt;...&gt;</code>) that vary between the scans are always listed. Energies count from 0.001&nbsp;%, values below 1 are compared with 1, and settings at a few levels (e.g. a field
     switched between &minus;2, 0 and 2&nbsp;T) are always listed.</li>
   <li><b>Layouts.</b> One panel per quantity, all in one plot, or one plot normalized to the first good fit.</li>
   <li><b>Options.</b> Error bars, lines, log y, and failed fits drawn as open symbols or hidden.</li>
@@ -401,7 +405,7 @@ pick the detector by hand before starting, so that all scans are fitted with the
   <li><b>Click a point</b> or a scan in the list to show that scan in the main window with the model it was fitted with.</li>
   <li><b>Output.</b> <i>Table</i>, <i>Save CSV</i> and <i>Save plot</i> as PNG, PDF or SVG.</li>
   <li><b>Send to main window</b> puts the plotted quantities of the good fits against the current x, with their errors, as a new entry at the end of the main window's scan list, for example the integral against temperature. Fit it there like a scan, for example with <code>powerbelow</code> to get T<sub>c</sub> and the exponent. The quantity with the most values is shown first; the others can be chosen as y. Reload or opening data removes the entry again.</li>
-  <li><b>Write fit results</b> (diffit FITRES) writes the same quantities as <i>Send to main window</i> to a column file: x, the main quantity and its error, then the other quantities, the total intensity (sum of the peak integrals, or the summation integral) with its error and the scan number, with a <code>#</code> header line. The table and <i>Save CSV</i> list the total intensity after &chi;&sup2;. <i>File &gt; Open file</i> opens it like a scan, also in a later session, for example to fit the integral against temperature.</li>
+  <li><b>Write fit results</b> (diffit FITRES) writes the same quantities as <i>Send to main window</i> to a column file: x, the main quantity and its error, the x error (spread during the scan, with <i>x error bars</i> ticked), then the other quantities, the total intensity (sum of the peak integrals, or the summation integral) with its error and the scan number, with a <code>#</code> header line. The table and <i>Save CSV</i> list the total intensity after &chi;&sup2;. <i>File &gt; Open file</i> opens it like a scan, also in a later session, for example to fit the integral against temperature.</li>
   <li><b>Select scans and compare</b> (diffit FITRES). Choose a quantity (&chi;&sup2;, a temperature, a peak parameter or metadata), give min and/or max and press <i>Select</i>: only scans in that range are plotted, sent to the main window and written; the others stay in the list, greyed, and <i>All</i> brings them back. For example &chi;&sup2; below 5, or 10&ndash;50&nbsp;K. <i>Compare with...</i> draws saved batch results of another run (<i>Save results</i>) in the same plot with open symbols and dashed lines, e.g. the other field direction; several runs can be added, <i>Clear compare</i> removes them.</li>
   <li><b>Save and load results.</b> <i>Save results</i> writes all rows with their fitted models to a JSON file in the data folder. <i>Load results</i>, here or in <i>Fit &gt; Load batch results</i>, adds such a file to the results window, with its sort order if the window is new. If none of its scans is loaded, the data file or folder it came from is opened. Scans are found again by name, so clicking a point and re-fitting work as after a batch run.</li>
   <li><b>Re-fit a scan.</b> After a click on a point or a scan, fitting that scan again in the main window, for example with more peaks, replaces its row in the batch results, wherever it is in the list. <i>Add to results</i> in the main window adds other scans.</li>

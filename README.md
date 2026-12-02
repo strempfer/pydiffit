@@ -113,8 +113,9 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
   `%p` parameters as metadata, temperature columns for batch plots; files without data skipped.
 * **SPEC files**, including the `.dat` files written by Bluesky: *Open file...*;
   one scan per `#S`, labels from `#L`, X/Y/monitor from `#MD hints` when present.
-* Multi-entry HDF5 / NeXus files: each top-level group is a scan; NeXus
-  `@default/@signal/@axes` pick x and y. *File > HDF5 tree* shows the file layout.
+* Multi-entry HDF5 / NeXus files (`.nxs`, `.nx5`, `.h5`, ...): each top-level group is a
+  scan; NeXus `@default/@signal/@axes` pick x and y (else the NXdata group), an NXmonitor
+  is the monitor, the NXsample temperature a temperature. *File > HDF5 tree* shows the file layout.
 * ASCII columns, optional header; a 3rd column is offered as the error.
 * Prev / Next step through the scans; the *step* field sets by how many (default 1).
 * Optional monitor normalization (y/mon*norm). Errors default to sqrt(counts).

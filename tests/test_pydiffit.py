@@ -93,6 +93,24 @@ def test_spec(tmp_path, xy):
     assert np.allclose(yy, 2 * y)
 
 
+def test_spec_nsls2_4id(tmp_path):
+    """NSLS-II 4-ID SPEC (fourc): temperature column T-DegK, an empty Temp_sa column
+    (all zero, ignored), a bare '#X 7.4861' header; aborted scans without points."""
+    from pydiffit.readers import temperature_columns
+
+    lines = ["#F test", "#E 1707528474", "", "#S 1  ascan  tth 37.9 38.3  4 0.2", "#X 7.4861",
+             "#N 5", "#L VTTH  T-DegK  Seconds  Temp_sa  EigerROI1"]
+    lines += [f"{37.9 + 0.1 * i:.2f} {7.36 - 0.01 * i:.3f} 0.2 0 {10 + i}" for i in range(5)]
+    lines += ["", "#S 2  hklscan  1 1  0.2 0.26  7 7  60 1", "#X 7.0608", "#N 3",
+              "#L H  T-DegK  Seconds", "#C Fri Feb 09 20:39:59 2024.  Scan aborted after 0 points."]
+    (tmp_path / "PM4-1").write_text("\n".join(lines) + "\n")
+    scans = read_file(str(tmp_path / "PM4-1"))
+    assert len(scans) == 1
+    s = scans[0]
+    assert (s.default_x, s.default_y, s.default_mon) == ("VTTH", "EigerROI1", "Seconds")
+    assert temperature_columns(s) == ["T-DegK"] and s.meta["T_X (header)"] == 7.4861
+
+
 def test_hdf5_nexus(tmp_path, xy):
     x, y = xy
     f = tmp_path / "n.h5"
@@ -116,6 +134,37 @@ def test_hdf5_nexus(tmp_path, xy):
     assert s.default_x == "data/two_theta" and s.default_y == "data/intensity"
     assert s.default_mon == "data/I0"
     assert s.meta["title"] == "scan 1"
+
+
+def test_nexus_nxs_signal_axes_monitor_sample(tmp_path):
+    """.nxs NeXus files from other sources: NXdata found without a 'default'
+    attribute, signal/axes as plain strings, NXmonitor as monitor, NXsample
+    temperature as metadata; the same in a scan folder."""
+    import h5py
+
+    from pydiffit.readers import read_folder
+
+    with h5py.File(tmp_path / "a.nxs", "w") as f:
+        for n in (1, 2):
+            e = f.create_group(f"entry{n}")
+            e.attrs["NX_class"] = "NXentry"
+            g = e.create_group("data")
+            g.attrs.update(NX_class="NXdata", signal="I", axes="q")
+            g["q"] = np.linspace(1, 2, 50)
+            g["I"] = np.arange(50.0) * n
+            m = e.create_group("mon")
+            m.attrs["NX_class"] = "NXmonitor"
+            m["data"] = np.full(50, 1e5)
+            smp = e.create_group("sample")
+            smp.attrs["NX_class"] = "NXsample"
+            smp["temperature"] = 10.0 * n
+    scans = read_file(str(tmp_path / "a.nxs"))
+    assert len(scans) == 2
+    s = scans[1]
+    assert (s.default_x, s.default_y, s.default_mon) == ("data/q", "data/I", "mon/data")
+    assert s.meta["T_sample (NXsample)"] == 20.0
+    folder = read_folder(str(tmp_path))
+    assert [x.default_x for x in folder] == ["data/q", "data/q"]
 
 
 def test_hdf5_plain(tmp_path, xy):
@@ -543,12 +592,14 @@ def test_fluctuating_metadata_hidden(monkeypatch):
              "md:steps": float(i // 10), "md:const": 2.0,
              "md:field": [-2.0, 0.0, 2.0][i % 3] + 1e-5 * rng.standard_normal(),  # every scan
              "md:encoder": 89.0 + 3e-5 * rng.standard_normal(),  # last digits only
-             "md:mu": 55.0 + 1e-3 * rng.standard_normal(), "md:mu_err": 2.4}  # < spread in scan
+             "md:mu": 55.0 + 1e-3 * rng.standard_normal(), "md:mu_err": 2.4,  # < spread in scan
+             "<APD>": 1.0 + 1e-4 * rng.standard_normal()}  # data column: always offered
             for i in range(1, 31)]
     w = make_app()
     try:
         bw = w.merge_rows(rows)
         assert bw.var_strong.get()  # default: only strong changes
+        assert "<APD>" in bw.others and "<APD>" in bw.cx["values"]
         assert {"md:ramp", "md:steps", "md:field"} <= set(bw.others)
         assert not {"md:noise", "md:encoder", "md:mu"} & set(bw.others)
         bw.var_strong.set(False)
@@ -589,8 +640,8 @@ def test_results_select_range_and_compare(monkeypatch, tmp_path):
     from pydiffit.gui_qt import make_app
 
     rows = [{"scan": f"scan{i:03d}", "scan_number": i, "ok": True, "peaks": "gauss",
-             "p1_height": 10.0 - i, "p1_center": 1.0, "redchi": float(i % 4)}
-            for i in range(1, 11)]
+             "p1_height": 10.0 - i, "p1_center": 1.0, "redchi": float(i % 4),
+             "<T>": 10.0 * i, "<T>_err": 0.5} for i in range(1, 11)]
     w = make_app()
     try:
         bw = w.merge_rows(rows)
@@ -598,6 +649,15 @@ def test_results_select_range_and_compare(monkeypatch, tmp_path):
         lines = [a for a in bw._mark_artists if a.get_marker() == "o"]
         assert len(lines) == 1 and lines[0].get_xdata()[0] == bw.column(bw.xkey())[2]
         assert len(bw._mark_artists) == 2
+        bw.var_xmode.set("temp")  # x error bars (spread during the scan) are written
+        bw.ct.set("<T>")
+        sc = read_file(bw.write_fit_results(str(tmp_path / "xe.dat")))[0]
+        assert list(sc.columns)[:2] == ["<T>", "p1_height"] and "<T>_err" in sc.columns
+        assert sc.meta.get("error_column") != "<T>_err"  # no y error: not in the 3rd column
+        bw.var_xerr.set(False)
+        assert "<T>_err" not in read_file(bw.write_fit_results(str(tmp_path / "xe2.dat")))[0].columns
+        bw.var_xerr.set(True)
+        bw.var_xmode.set("scan")
         assert bw.set_row_filter("redchi", None, 1.5) == 5  # redchi 0 or 1
         bw.select_list_row(2)  # redchi 3: outside, only the vertical line
         assert len(bw._mark_artists) == 1
@@ -761,6 +821,11 @@ def test_single_results_window_merge_and_sort(monkeypatch, tmp_path):
         w.results_window.remove_row()
         assert "scan003" not in names() and len(names()) == 6
         assert w.results_window.selected_row() == 1
+        rw = w.results_window  # Table: one window, refreshed when pressed again
+        rw.show_table()
+        first = rw._table
+        rw.show_table()
+        assert rw._table is first and rw._table_widget.rowCount() == len(rw.rows)
         tk = w.results_window.table_keys()  # table / CSV: fit results first
         assert tk[:4] == ["scan", "scan_number", "ok", "peaks"]
         assert tk[4:8] == ["redchi", "intensity", "intensity_err", "p1_height"]

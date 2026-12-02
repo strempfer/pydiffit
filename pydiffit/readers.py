@@ -79,7 +79,9 @@ def read_ascii(path):
         names = [f"col{i + 1}" for i in range(ncol)]
     cols = {names[i]: data[:, i] for i in range(ncol)}
     scan = Scan(os.path.basename(path), cols, names[0], names[1] if ncol > 1 else names[0])
-    if ncol >= 3:
+    # 3rd column: error of y, unless the header names it the error of another column
+    # (e.g. 'T_err' after 'p1_integral', from Write fit results)
+    if ncol >= 3 and not (names[2].endswith("_err") and names[2] != names[1] + "_err"):
         scan.meta["error_column"] = names[2]
     return [_defaults(scan)]
 
@@ -309,6 +311,9 @@ def read_spec(path):
                 for name, val in re.findall(r"(\w+):\s*([-+\d.]+)\s*K\b", line[3:]):
                     if float(val) != 0:
                         cur["temps"][f"T_{name} (header)"] = float(val)
+                bare = re.fullmatch(r"#X\s+([-+]?\d[\d.eE+-]*)\s*", line.rstrip())
+                if bare and float(bare.group(1)) != 0:  # '#X 7.4861' (NSLS-II 4-ID)
+                    cur["temps"]["T_X (header)"] = float(bare.group(1))
                 # user values, e.g. '#U Energy: 2.8387', '#U AMI_Field: 0.000 kG'
                 m = re.match(r"#U\s+([^:]+):\s*([-+]?\d[\d.eE+-]*)(\s|$)", line)
                 if m:
@@ -334,8 +339,8 @@ def read_spec(path):
 
 # ---------------------------------------------------------------- HDF5
 HDF5_EXT = (".h5", ".hdf5", ".hdf", ".nxs", ".nx5", ".he5")
-TEMP_PATTERN = re.compile(r"temp|samp.?k$|cont.?k$|^t$|_t$|^t_?sample|kelvin|lakeshore|cryo",
-                          re.I)
+TEMP_PATTERN = re.compile(r"temp|samp.?k$|cont.?k$|^t$|_t$|^t_?sample|kelvin|lakeshore|cryo"
+                          r"|deg.?k$", re.I)  # T-DegK: NSLS-II 4-ID SPEC
 BASELINE_TEMP = re.compile(r"temp|lakeshore|kelvin|cryo", re.I)
 
 
@@ -383,7 +388,14 @@ def _nexus_defaults(group):
     g, rel = group, ""
     for _ in range(4):
         d = _attr_str(g, "default")
-        if isinstance(d, str) and d in g and isinstance(g[d], h5py.Group):
+        if not (isinstance(d, str) and d in g and isinstance(g[d], h5py.Group)):
+            if isinstance(_attr_str(g, "signal"), str):
+                break
+            # no 'default': the (first) NXdata group, as NeXus readers do
+            d = next((k for k, v in g.items() if isinstance(v, h5py.Group)
+                      and (_attr_str(v, "NX_class") == "NXdata"
+                           or isinstance(_attr_str(v, "signal"), str))), None)
+        if d is not None:
             g = g[d]
             rel = f"{rel}/{d}" if rel else d
             continue
@@ -399,6 +411,30 @@ def _nexus_defaults(group):
     return join(sig), (join(ax) if ax else None)
 
 
+def _nexus_monitor_and_sample(group, scan):
+    """NeXus extras: the data of an NXmonitor group as default monitor, numbers of
+    the NXsample group as metadata (temperature as 'T_sample (NXsample)')."""
+    import h5py
+
+    found = []
+    group.visititems(lambda n, o: found.append((n, o)) if isinstance(o, h5py.Group) and
+                     _attr_str(o, "NX_class") in ("NXmonitor", "NXsample") else None)
+    for path, g in found:
+        if _attr_str(g, "NX_class") == "NXmonitor":
+            mon = f"{path}/data"
+            if mon in scan.columns and not scan.default_mon:
+                scan.default_mon = mon
+            continue
+        for key, d in g.items():
+            if not isinstance(d, h5py.Dataset) or d.dtype.kind not in "iuf" or d.size == 0:
+                continue
+            v = float(np.nanmean(np.asarray(d[()], float)))
+            if key.lower() == "temperature":
+                scan.meta["T_sample (NXsample)"] = v
+            else:
+                scan.meta[f"md:sample/{key}"] = v
+
+
 def _scan_from_group(name, group):
     dsets = _collect_1d(group)
     if not dsets:
@@ -412,6 +448,7 @@ def _scan_from_group(name, group):
         scan.default_y = sig
     if ax in cols:
         scan.default_x = ax
+    _nexus_monitor_and_sample(group, scan)
     title = group.get("title")
     if title is not None:
         try:
@@ -736,6 +773,9 @@ def probe_scan_file(path):
             prim = entry.get("instrument/bluesky/streams/primary")
             if prim is not None:
                 keys += [k for k in prim.keys() if k not in keys]
+            elif any(isinstance(v, h5py.Group) and _attr_str(v, "NX_class")
+                     in ("NXmonitor", "NXsample") for v in entry.values()):
+                return None  # plain NeXus with monitor / sample: read fully (read_hdf5)
             if not keys:
                 return EMPTY  # scan file without data (e.g. aborted before the first point)
             meta = {}
@@ -754,6 +794,10 @@ def probe_scan_file(path):
             sig = _attr_str(data, "signal")
             if hy not in keys and isinstance(sig, str):
                 hy = sig
+            axes = _attr_str(data, "axes")
+            axes = [axes] if isinstance(axes, str) else (axes or [])
+            if hx not in keys and axes and axes[0] in keys:
+                hx = axes[0]
             plan = mdv("plan_name") or ""
             npts = mdv("num_points")
             title = _decode(entry["title"][()]) if "title" in entry else ""
@@ -763,7 +807,9 @@ def probe_scan_file(path):
                 if val:
                     meta[key] = str(val)
             stem = os.path.splitext(os.path.basename(path))[0].replace("_master", "")
-            label = f"{stem}  " + short_label(plan, hx, num=int(npts) if npts else None)
+            desc = (short_label(plan, hx, num=int(npts) if npts else None) if plan
+                    else str(title or ""))
+            label = f"{stem}  {desc}".strip()
             return LazyHDF5Scan(path, label, hx if hx in keys else "", hy if hy in keys else "",
                                 hm if hm in keys else "", meta, f"{ename}/{dname}")
     except (OSError, KeyError):
@@ -902,5 +948,12 @@ def get_xy(scan, xcol, ycol, moncol=None, errcol=None, mon_norm=1.0, wa=1.0, wb=
 
 
 def temperature_columns(scan):
-    """Column names that look like temperatures (base name of HDF5 paths)."""
-    return [c for c in scan.columns if TEMP_PATTERN.search(c.split("/")[-1])]
+    """Column names that look like temperatures (base name of HDF5 paths); columns
+    that are all zero (no sensor connected) are left out."""
+    out = []
+    for c in scan.columns:
+        if TEMP_PATTERN.search(c.split("/")[-1]):
+            v = np.asarray(scan.columns[c], float)
+            if np.any(np.isfinite(v) & (v != 0)):
+                out.append(c)
+    return out

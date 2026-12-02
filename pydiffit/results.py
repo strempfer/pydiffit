@@ -125,7 +125,8 @@ class BatchCore:
                            and k not in ("scan_number", "list_index", "list_position", SUM_KEY)
                            and (self.varies(k) or not k.startswith(("md:", "<", "T_")))]
         cand = [k for k in set(self.x_choices) | set(self.all_others)
-                if k not in ("scan_number", "list_index")]
+                if k not in ("scan_number", "list_index") and not k.startswith("<")]
+        # data columns (<col>: averages of the scan's columns) are always offered
         self.fluct = {k for k in cand if self.fluctuates(k)}
         self.weak = {k for k in cand if self.fluctuates(k, strict=True)}  # incl. fluct
         self.other_sel = set()
@@ -718,6 +719,10 @@ class BatchCore:
         x = x_all[keep]
         order = np.argsort(x, kind="stable")
         cols = {xk: x[order]}
+        if self.var_xerr.get():  # x error bars (spread during the scan), where known
+            xe = self.column(xk + "_err")[keep][order]
+            if np.isfinite(xe).any():
+                cols[xk + "_err"] = xe
         for k in keys:
             m = used[k][keep]
             cols[k] = np.where(m, self.column(k)[keep], np.nan)[order]
@@ -749,8 +754,8 @@ class BatchCore:
     def write_fit_results(self, path=None):
         """diffit FITRES: the quantities plotted now against the current x, with
         their errors, as a column file that opens like a scan (File > Open file):
-        x, the main quantity, its error, then the other quantities and the scan
-        number."""
+        x, the main quantity, its error, the x error (with 'x error bars'), then
+        the other quantities, the total intensity and the scan number."""
         got = self.result_columns("Write fit results", with_scan=True)
         if got is None:
             return None
@@ -766,7 +771,9 @@ class BatchCore:
             if not path:
                 return None
         order = [xk, main] + ([main + "_err"] if main + "_err" in cols else [])
-        tail = [k for k in ("intensity", "intensity_err", "scan_number")
+        if xk + "_err" in cols and len(order) == 3:  # never in the 3rd column (y error)
+            order.append(xk + "_err")
+        tail = [k for k in (xk + "_err", "intensity", "intensity_err", "scan_number")
                 if k in cols and k not in order]
         order += [k for k in cols if k not in order and k not in tail] + tail
         names = [re.sub(r"\s+", "_", k.strip()) for k in order]

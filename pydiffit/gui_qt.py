@@ -1402,7 +1402,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
         st.setToolTip("list only metadata that change by more than 10 % of their value "
                       "(energies 0.001 %) and by more than 100 x their noise (the spread "
                       "during a scan or the scatter from scan to scan); settings at a few "
-                      "levels stay")
+                      "levels and the data columns <...> that vary always stay")
         st.setChecked(True)  # default: only metadata that really change
         self.var_strong = CheckVar(st)
         # one of three levels: strong (default), both off (moderate), all
@@ -1661,6 +1661,8 @@ class BatchWindowQt(BatchCore, W.QWidget):
                 self.tw_scans.addTopLevelItem(it)
             for c in range(4):
                 self.tw_scans.resizeColumnToContents(c)
+            if getattr(self, "_table", None) is not None and self._table.isVisible():
+                self.refresh_table()
         finally:
             self._quiet_list = False
 
@@ -1727,11 +1729,31 @@ class BatchWindowQt(BatchCore, W.QWidget):
         self.deleteLater()
 
     def show_table(self):
+        """The one table window of these results: created once, then refreshed and
+        raised (it also follows changes of the results while it is open)."""
+        w = getattr(self, "_table", None)
+        if w is None or not w.isVisible():
+            w = W.QWidget(self, Qt.Window)
+            w.setWindowTitle("Batch results table")
+            w.resize(1100, 600)
+            self._table_widget = W.QTableWidget()
+            QtWidgets.QVBoxLayout(w).addWidget(self._table_widget)
+            self._table = w
+        self.refresh_table()
+        w.show()
+        w.raise_()
+        w.activateWindow()
+
+    def refresh_table(self):
+        """Fill the table window, if it is open (also after the results changed)."""
+        if getattr(self, "_table", None) is None:
+            return
+        t = self._table_widget
         cols = [k for k in self.table_keys() if k != "scan"]
-        w = W.QWidget(self, Qt.Window)
-        w.setWindowTitle("Batch results table")
-        w.resize(1100, 600)
-        t = W.QTableWidget(len(self.rows), len(cols))
+        inside = self.inside()
+        t.clear()
+        t.setRowCount(len(self.rows))
+        t.setColumnCount(len(cols))
         t.setHorizontalHeaderLabels(cols)
         t.setVerticalHeaderLabels([r["scan"] for r in self.rows])
         for i, r in enumerate(self.rows):
@@ -1739,16 +1761,37 @@ class BatchWindowQt(BatchCore, W.QWidget):
                 v = r.get(c, "")
                 it = W.QTableWidgetItem(fmt(v) if isinstance(v, float) else str(v))
                 it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if not r.get("ok", True):
+                    it.setForeground(QtGui.QColor("firebrick"))
+                elif not inside[i]:
+                    it.setForeground(QtGui.QColor("gray"))
                 t.setItem(i, j, it)
-        QtWidgets.QVBoxLayout(w).addWidget(t)
-        w.show()
-        self._table = w
 
 
 # ====================================================================== start
+class HomeEndFilter(QtCore.QObject):
+    """macOS: Home / End move to the start / end of a text field (Shift: select), as
+    on Linux; the macOS convention only scrolls."""
+
+    def eventFilter(self, obj, ev):  # noqa: N802
+        if ev.type() != QtCore.QEvent.KeyPress or ev.key() not in (Qt.Key_Home, Qt.Key_End) \
+                or ev.modifiers() & ~(Qt.ShiftModifier | Qt.KeypadModifier):
+            return False
+        if isinstance(obj, (W.QComboBox, W.QAbstractSpinBox)):
+            obj = obj.lineEdit()  # the focus is on the box, keys go on to its field
+        if not isinstance(obj, W.QLineEdit):
+            return False
+        mark = bool(ev.modifiers() & Qt.ShiftModifier)
+        obj.home(mark) if ev.key() == Qt.Key_Home else obj.end(mark)
+        return True
+
+
 def make_app(path=None):
     """Create the QApplication (once) and the main window; returns the window."""
     qapp = W.QApplication.instance() or W.QApplication(sys.argv[:1])
+    if IS_MAC and not hasattr(qapp, "_home_end"):
+        qapp._home_end = HomeEndFilter(qapp)
+        qapp.installEventFilter(qapp._home_end)
     qapp.setApplicationName("pydiffit")
     qapp.setDesktopFileName("pydiffit")  # Linux/Wayland: icon of the menu entry
     qapp.setWindowIcon(QtGui.QIcon(os.path.join(os.path.dirname(__file__), "icon.png")))
