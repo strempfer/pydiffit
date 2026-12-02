@@ -383,6 +383,22 @@ peaks and constraints never change.</p>
 <div class="note">A batch uses each scan's default detector. If the scans used different detectors,
 pick the detector by hand before starting, so that all scans are fitted with the same one.</div>
 
+<h3 id="global">Simultaneous fit (shared parameters)</h3>
+<p>Run type <i>simultaneous fit (shared parameters)</i> in the Batch run dialog fits all scans together with the
+current model. The parameters listed under <i>shared parameters</i> get one common value for all scans; all others
+are fitted per scan. Use it when a parameter is physically the same in every scan, typically the width set by the
+resolution (<code>p*_hwhm</code>), the line shape (<code>p1_shape</code>) or the background (<code>bg</code>):
+weak or overlapping peaks then give more stable heights and integrals, and the shared value is determined by all
+scans together.</p>
+<ul>
+  <li>Fit the model on one scan first; constraints, fixed parameters and bounds are kept in every scan.</li>
+  <li>Names as in the parameter table; <code>*</code> stands for any peak number (<code>p*_hwhm</code> = the widths of
+      all peaks), <code>bg</code> for all background terms.</li>
+  <li>Each scan is first fitted alone (starting from the previous one) for the start values, then all together.</li>
+  <li>The results go to the batch results window as usual; a shared parameter shows the same value and error in
+      every row. &chi;&sup2;<sub>red</sub> per scan; the status bar shows the global value.</li>
+</ul>
+
 <h2 id="batchwin">Batch results window</h2>
 <ul>
   <li><b>Opening and placing.</b> The window opens with the first batch run or <i>Add to results</i>. <i>Fit &gt; Batch results window</i> opens it also before that, empty, so it can be placed on the screen. <i>Clear</i> and removing the last scan empty it but keep it open, and pydiffit remembers its position for the next start.</li>
@@ -468,7 +484,6 @@ fitting files without the window, for Claude Code or other MCP clients:</p>
   <tr><td>File &gt; Load parameters</td><td>Restores such a file. Its range is kept for the following scans.</td></tr>
   <tr><td>File &gt; Write data + fit</td><td>Text file with x, y, error, fit, background and every peak, headed by the report.</td></tr>
   <tr><td>File &gt; Append report to file</td><td>Adds the report to a text file.</td></tr>
-  <tr><td>File &gt; Append to results table</td><td>Adds one line per fit to a CSV table, for later plotting.</td></tr>
   <tr><td>Batch window &gt; Save CSV</td><td>All batch results with matched peak numbers.</td></tr>
 </table>
 
@@ -520,7 +535,7 @@ high-resolution support. PySide6 is required; <code>pydiffit --info</code> shows
   <tr><td><code>HE</code></td><td>help</td><td>Help menu</td></tr>
   <tr><td><code>HW</code></td><td>resolution, user parameters</td><td>Resolution HWHM; Model &gt; User function</td></tr>
   <tr><td><code>LC</code>, <code>LC CAN</code></td><td>linear constraints</td><td>expr column; Model &gt; Cancel all constraints</td></tr>
-  <tr><td><code>LR SS</code>, <code>LR SL</code>, <code>LR FS</code>, <code>LR RE</code></td><td>list results</td><td>Report panel; Fit &gt; Long listing; File &gt; Append report; File &gt; Append to results table</td></tr>
+  <tr><td><code>LR SS</code>, <code>LR SL</code>, <code>LR FS</code>, <code>LR RE</code></td><td>list results</td><td>Report panel; Fit &gt; Long listing; File &gt; Append report; <code>LR RE</code>: <i>Add to results</i>, then <i>Write fit results</i> or <i>Save CSV</i> in the batch results window</td></tr>
   <tr><td><code>FITRES</code> (separate program)</td><td>plot and write fit results</td><td>Batch results window: plot against any quantity, <i>Select scans</i> by range, <i>Compare with</i> other runs; <i>Write fit results</i> writes a column file that opens like a scan</td></tr>
   <tr><td><code>LS</code></td><td>least-squares fit</td><td>FIT; method; max evals</td></tr>
   <tr><td><code>NX</code>, <code>NY</code>, <code>TI</code></td><td>labels, title</td><td>Plot &gt; Labels and title</td></tr>

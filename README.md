@@ -167,7 +167,7 @@ xl = left edge of the fit range. Up to 10 peaks, each with its own type.
 | FF A | Model > Bose / form factor (Brown <j0> coefficients, x = Q, s or 2theta) |
 | LS urf,ll,n | FIT; method least squares or max. likelihood (Poisson, raw counts only); max evals |
 | LR SS/FS | report panel (chi2, Rw, errors, integrals, strong correlations); File > Append report |
-| LR RE | File > Append to results table (CSV, one row per fit) |
+| LR RE | Add to results (fit panel), then Write fit results / Save CSV in the batch results window |
 | SU | Fit > Summation |
 | GP / WP | File > Load / Save parameters (JSON) |
 | WD | File > Write data + fit |

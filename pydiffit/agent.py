@@ -426,13 +426,16 @@ class GuiTools:
 
     # -- batch
     def batch_fit(self, scans: str, start: str = "estimate before each fit", npeaks: int = 0,
-                  keep_model: bool = False, average_groups: str = ""):
+                  keep_model: bool = False, average_groups: str = "", shared: str = ""):
         """Fit many scans (numbers as in select_scans, e.g. "260,344"), results go to
         the batch results window.  start: "previous result", "same starting
         parameters", "estimate before each fit", "estimate first scan, then previous
         result", "estimate first scan, then same starting parameters".  npeaks: peaks
         per estimate (0 = as found); the peak type is the one of the last estimate.
-        Set the model on one scan first (estimate/fit) to use keep_model=True."""
+        Set the model on one scan first (estimate/fit) to use keep_model=True.
+        shared (e.g. "p*_hwhm, p1_shape", "bg"): a simultaneous fit of all scans with
+        the current model, these parameters with one common value (start is then
+        ignored; set the model on one scan first)."""
         a = self.app
         if start not in a.BATCH_START:
             raise ValueError(f"start must be one of {a.BATCH_START}")
@@ -446,7 +449,10 @@ class GuiTools:
             units = a.batch_units(sel, average_groups)
             if units is None:
                 raise ValueError("average groups not understood")
-            rows = a.run_batch(sel, units, start, int(npeaks), keep_model)
+            if shared.strip():
+                rows = a.run_global(sel, units, shared)
+            else:
+                rows = a.run_batch(sel, units, start, int(npeaks), keep_model)
         finally:
             a.ops["avg_scans"] = avg
         rows, tracks, _ = match_peaks(rows)
@@ -698,7 +704,7 @@ class GuiTools:
                 "npts": 0 if a.x is None else len(a.x)}
 
     # -- files
-    SAVE_KINDS = ("session", "parameters", "data_fit", "report", "results_line",
+    SAVE_KINDS = ("session", "parameters", "data_fit", "report",
                   "batch_results", "batch_table", "batch_plot", "fit_results", "plot")
 
     def save_file(self, kind: str, path: str, overwrite: bool = False):
@@ -707,7 +713,6 @@ class GuiTools:
         parameters     the model of the shown scan, .json (load_file reads it)
         data_fit       x, y, err, fit, background and each peak in the fit range, .dat
         report         fit report, appended to a text file
-        results_line   one CSV line with the fit of the shown scan, appended
         batch_results  the batch results with their fitted models, .json (load_file)
         batch_table    the batch results table as CSV
         batch_plot     the plot of the batch results window (.png, .pdf, .svg)
@@ -720,12 +725,12 @@ class GuiTools:
         if kind not in self.SAVE_KINDS:
             raise ValueError(f"kind must be one of {self.SAVE_KINDS}")
         path = os.path.abspath(os.path.expanduser(path))
-        append = kind in ("report", "results_line")
+        append = kind == "report"
         if os.path.exists(path) and not append and not overwrite:
             raise FileExistsError(f"{path} exists; use overwrite=True to replace it")
         if not os.path.isdir(os.path.dirname(path)):
             raise FileNotFoundError(f"no folder {os.path.dirname(path)}")
-        if kind in ("parameters", "data_fit", "report", "results_line") and a.x is None:
+        if kind in ("parameters", "data_fit", "report") and a.x is None:
             raise RuntimeError("no scan shown")
         common._Backend.impl.path = path
         if kind == "session":
@@ -736,9 +741,6 @@ class GuiTools:
             a.export_curve()
         elif kind == "report":
             a.save_report()
-        elif kind == "results_line":
-            a.results_path = path
-            a.append_results()
         elif kind == "plot":
             a.fig.savefig(path, dpi=200)
         else:

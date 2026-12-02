@@ -593,7 +593,6 @@ class App(Core, W.QMainWindow):
         m.addSeparator()
         self._action(m, "Write data + fit...", self.export_curve)
         self._action(m, "Append report to file...", self.save_report)
-        self._action(m, "Append to results table...", self.append_results)
         m.addSeparator()
         self._action(m, "Quit", self.close, QtGui.QKeySequence.Quit)
 

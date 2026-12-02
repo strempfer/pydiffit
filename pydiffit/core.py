@@ -22,7 +22,6 @@ Message boxes, file dialogs, forms and extra windows go through ``set_backend``.
 """
 
 import copy
-import csv
 import datetime
 import json
 import os
@@ -135,9 +134,9 @@ class Core(SessionMixin, FollowMixin):
         self.ops = {"xexpr": "x", "yexpr": "y", "avg": 0, "op": "none", "other": None}
         self.batch_scans = ""
         self.batch_groups = ""
+        self.batch_shared = "p*_hwhm, p*_shape"  # simultaneous fit: shared parameters
         self.corr_to_data = False
         self.labels = {"x": "", "y": "", "title": ""}
-        self.results_path = None
         self.range_user = False  # True once the user set the fit range explicitly
         self.folder_mode = False  # True: one scan file per scan, path is the folder
         self.show_model = False  # model curve hidden until estimate / add / fit / load
@@ -2353,26 +2352,6 @@ class Core(SessionMixin, FollowMixin):
         self.set_status(f"Showing batch result for {row['scan']}: {len(self.model.peaks)} peak(s) "
                         f"(chi2_red = {row['redchi']:.4g}{'' if row['ok'] else ', FAILED'})")
 
-    def append_results(self):
-        """diffit LR RE: one line per fit in a CSV results table."""
-        if self.scan is None:
-            return
-        if self.results_path is None:
-            p = filedialog.asksaveasfilename(defaultextension=".csv",
-                                             title="Results table (appended to)",
-                                             confirmoverwrite=False)
-            if not p:
-                return
-            self.results_path = p
-        row = self.result_row(self.scan, self.scans.index(self.scan))
-        new = not os.path.exists(self.results_path)
-        with open(self.results_path, "a", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=list(row))
-            if new:
-                w.writeheader()
-            w.writerow(row)
-        self.set_status(f"Appended to {self.results_path}")
-
     BATCH_START = ("previous result", "same starting parameters", "estimate before each fit",
                    "estimate first scan, then previous result",
                    "estimate first scan, then same starting parameters")
@@ -2480,7 +2459,7 @@ class Core(SessionMixin, FollowMixin):
         self.set_status(f"showing the average of {len(sel)} scans; mark fewer than two "
                         "and press 'Average marked' again to switch it off")
 
-    BATCH_RUN = ("fit", "summation")
+    BATCH_RUN = ("fit", "summation", "simultaneous fit (shared parameters)")
     BATCH_MODEL = ("no: estimates may change the model",
                    "yes: keep current model, constraints, fixed parameters and bounds")
 
@@ -2511,7 +2490,9 @@ class Core(SessionMixin, FollowMixin):
              self.batch_scans),
             ("average groups: N, or start1,end1,step1,start2,... (empty = single scans)",
              self.batch_groups),
-            ("fit: keep the current model", (self.BATCH_MODEL[0], list(self.BATCH_MODEL)))],
+            ("fit: keep the current model", (self.BATCH_MODEL[0], list(self.BATCH_MODEL))),
+            ("simultaneous: shared parameters (e.g. p*_hwhm, p1_shape, bg)",
+             self.batch_shared)],
             note="• previous result: each fit starts from the last one (slowly changing "
                  "series)\n"
                  "• same starting parameters: every fit starts from the current model\n"
@@ -2519,6 +2500,8 @@ class Core(SessionMixin, FollowMixin):
                  "• keep the current model: peaks, fixed parameters and constraints stay\n"
                  "• summation: no fit, integral above a straight background\n"
                  "• average groups: N consecutive scans, or one group per range\n"
+                 "• simultaneous: all scans fitted together, the shared parameters with "
+                 "one common value\n"
                  "Details: Help > Batch fitting.")
         if not d.result:
             return
@@ -2551,6 +2534,13 @@ class Core(SessionMixin, FollowMixin):
                                      "e.g. '5, 5'.")
                 return
             self.batch_summation(units, su)
+            return
+        if d.result[0] == self.BATCH_RUN[2]:
+            self.batch_shared = d.result[7].strip()
+            try:
+                self.run_global(sel, units, self.batch_shared)
+            except ValueError as exc:
+                messagebox.showerror("Simultaneous fit", str(exc))
             return
         nfix = 0 if d.result[2] == count_choices[0] else int(d.result[2].split()[1])
         self.run_batch(sel, units, d.result[1], nfix, d.result[6] == self.BATCH_MODEL[1])
@@ -2610,6 +2600,89 @@ class Core(SessionMixin, FollowMixin):
         nok = sum(bool(r["ok"]) for r in rows)
         self.set_status(f"Batch fit: {nok} of {len(rows)} fits converged"
                         + (" (stopped)" if self.stop_batch else ""))
+        return rows
+
+    def run_global(self, sel, units, shared):
+        """Simultaneous fit of the scans of `units` with the current model: the
+        parameters matching `shared` (comma separated, wildcards, 'bg') get one common
+        value, the others one per scan (globalfit).  Each scan is first fitted alone,
+        starting from the previous one, for the start values.  Returns the rows."""
+        from types import SimpleNamespace
+
+        from . import globalfit
+
+        if not self.model.peaks:
+            raise ValueError("Define and fit a model on one scan first.")
+        names = [n for n in self.params
+                 if not (n.startswith("bg") and int(n[2]) > self.model.bg_order)]
+        shared = globalfit.expand_shared(re.split(r"[,;\s]+", shared or ""), names)
+        if not shared:
+            raise ValueError("Give the parameters to share, e.g. p*_hwhm.")
+        if len(units) < 2:
+            raise ValueError("A simultaneous fit needs at least two scans.")
+        self.stop_batch = False
+        start = copy.deepcopy(self.params)
+        peaks = list(self.model.peaks)
+        starts, sets, done, prev = [], [], [], None
+        for i, group in units:  # start values: each scan alone, as 'previous result'
+            self.ops["avg_scans"] = group
+            self.lst.selection_clear(0, END)
+            self.lst.selection_set(i)
+            self.select_scan()
+            if self.x is None:
+                continue
+            self.model.peaks = list(peaks)
+            self.params = copy.deepcopy(prev if prev is not None else start)
+            res = self.do_fit(quiet=True)
+            if res is None or not res.success:
+                self.params = copy.deepcopy(start)
+            else:
+                prev = copy.deepcopy(self.params)
+            m = self.mask()
+            sets.append((self.x[m], self.y[m], self.e[m],
+                         None if self.counts is None else self.counts[m]))
+            starts.append(copy.deepcopy(self.params))
+            done.append((i, group))
+            self.set_status(f"Simultaneous fit: start values {len(done)} of {len(units)}")
+            self.process_events()
+            if self.stop_batch:
+                return []
+        method = METHODS[self.cb_method.get()]
+        if method == "poisson" and any(s[3] is None for s in sets):
+            method = "leastsq"
+        self.set_status(f"Simultaneous fit of {len(done)} scans ...")
+        self.process_events()
+        params = globalfit.build_params(starts, shared)
+        res, stats = globalfit.fit(self.model, sets, params, start, method,
+                                   self._float(self.var_maxfev, 2000) * len(done))
+        # free parameters per scan: its own plus its share of the shared ones
+        own = sum(p.vary and not p.expr for n, p in start.items() if n not in shared
+                  and n in names)
+        common = sum(start[n].vary and not start[n].expr for n in shared)
+        rows = []
+        for j, (i, group) in enumerate(done):
+            self.ops["avg_scans"] = group
+            self.lst.selection_clear(0, END)
+            self.lst.selection_set(i)
+            self.select_scan()
+            self.model.peaks = list(peaks)
+            self.params = globalfit.split_params(res.params, j, start)
+            chi2, n = stats[j]
+            self.result = SimpleNamespace(success=res.success,
+                                          redchi=chi2 / max(n - own - common / len(done), 1))
+            row = self.result_row(self.scans[i], i)
+            row.update(_global=True, _shared=shared, _max_peaks=len(peaks))
+            rows.append(row)
+        self.result = None
+        self.lst.selection_clear(0, END)
+        for i in sel:
+            self.lst.selection_set(i)
+        self.refresh_tree()
+        self.redraw(rescale_y=True)
+        self.merge_rows(rows)
+        self.set_status(f"Simultaneous fit of {len(done)} scans "
+                        f"{'converged' if res.success else 'FAILED: ' + str(res.message)}; "
+                        f"shared: {', '.join(shared)}; global chi2_red = {res.redchi:.4g}")
         return rows
 
     def batch_units(self, sel, groups):

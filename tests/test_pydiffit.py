@@ -677,6 +677,71 @@ def test_results_select_range_and_compare(monkeypatch, tmp_path):
         w.close()
 
 
+def test_globalfit_shared_width():
+    """Simultaneous fit: one common width for a series of weak peaks, closer to the
+    truth and with a smaller error than the scatter of independent fits; a
+    constraint of the model (p2_center = p1_center) holds in every scan."""
+    from pydiffit import globalfit
+
+    rng = np.random.default_rng(3)
+    model = FitModel(peaks=["gauss", "gauss"], bg_order=0)
+    x = np.linspace(-1, 1, 121)
+    w_true = 0.08
+    sets, starts = [], []
+    for j in range(12):
+        c = 0.01 * j
+        y = 5 + (20 + j) * np.exp(-np.log(2) * ((x - c) / w_true) ** 2) \
+            + 8 * np.exp(-np.log(2) * ((x - c) / 0.3) ** 2)
+        y = rng.poisson(y).astype(float)
+        e = np.sqrt(np.clip(y, 1, None))
+        p = model.make_params()
+        p["bg0"].value, p["p1_height"].value, p["p1_center"].value = 5, 20 + j, c
+        p["p1_hwhm"].value, p["p2_height"].value, p["p2_hwhm"].value = 0.1, 8, 0.3
+        p["p2_center"].set(expr="p1_center")
+        starts.append(model.fit(p, x, y, e).params)
+        sets.append((x, y, e, None))
+    indep = np.array([s["p1_hwhm"].value for s in starts])
+    params = globalfit.build_params(starts, globalfit.expand_shared(["p1_hwhm"], list(starts[0])))
+    res, stats = globalfit.fit(model, sets, params, starts[0])
+    g = res.params["g_p1_hwhm"]
+    assert res.success and abs(g.value - w_true) < 3 * g.stderr
+    assert g.stderr < np.std(indep)
+    for j in range(12):
+        sj = globalfit.split_params(res.params, j, starts[0])
+        assert sj["p1_hwhm"].value == g.value and sj["p2_center"].value == sj["p1_center"].value
+        assert np.isfinite(model.integrals(sj)[0][1])
+    assert len(stats) == 12 and all(n == len(x) for _, n in stats)
+    with pytest.raises(ValueError):
+        globalfit.expand_shared(["p9_hwhm"], list(starts[0]))
+
+
+def test_simultaneous_batch_run(monkeypatch):
+    """Batch run 'simultaneous fit' on the example series: one row per scan in the
+    batch results, the shared width identical in all; also from Ask Claude."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit.agent import GuiTools
+    from pydiffit.gui_qt import make_app
+
+    w = make_app()
+    try:
+        w.open_path(EXAMPLE_H5)
+        w.show_scan_index(0)
+        w.estimate(quiet=True, n=2)
+        w.do_fit(quiet=True)
+        units = [(i, []) for i in range(10)]
+        rows = w.run_global(list(range(10)), units, "p*_hwhm")
+        assert len(rows) == 10 and all(r["ok"] and r["_global"] for r in rows)
+        assert len({r["p1_hwhm"] for r in rows}) == 1 and len({r["p1_height"] for r in rows}) == 10
+        assert len(w.results_window.raw_rows) == 10
+        with pytest.raises(ValueError):
+            w.run_global(list(range(10)), units, "nothing_*")
+        out = GuiTools(w).batch_fit("1,4", shared="p1_hwhm")
+        assert len({r["p1_hwhm"] for r in out["rows"]}) == 1
+    finally:
+        w.close()
+
+
 def test_batch_results_save_load_reconnect(monkeypatch, tmp_path):
     """Saved batch results reopen in a new main window with no data: the data file
     is opened, values are the same, and a click shows the scan with its model."""
@@ -1521,7 +1586,6 @@ def test_ask_gui_tools(monkeypatch, tmp_path):
         t.save_file("data_fit", str(tmp_path / "d.dat"))
         t.save_file("report", str(tmp_path / "r.txt"))
         t.save_file("report", str(tmp_path / "r.txt"))
-        t.save_file("results_line", str(tmp_path / "l.csv"))
         for kind, name in (("batch_results", "b.json"), ("batch_table", "b.csv"),
                            ("batch_plot", "b.png")):
             t.save_file(kind, str(tmp_path / name))
