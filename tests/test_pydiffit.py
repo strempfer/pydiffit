@@ -880,6 +880,14 @@ def test_follow_new_scans(monkeypatch, tmp_path):
         (tmp_path / "scan_000003_master.hdf").write_bytes(data)
         w.follow_tick()
         assert len(w.scans) == 3 and w.scans.index(w.scan) == 2 and not w._follow_retry
+        # with 'auto estimate' a new scan is estimated before the fit
+        calls = []
+        orig = w.estimate
+        monkeypatch.setattr(w, "estimate", lambda *a, **k: (calls.append(1), orig(*a, **k))[1])
+        w.var_auto_est.set(True)
+        _bluesky_file(tmp_path / "scan_000004_master.hdf", "huber_euler_mu", 41, 40.0)
+        w.follow_tick()
+        assert len(w.scans) == 4 and calls == [1] and len(w.results_window.raw_rows) == 3
         w.var_follow.set(False)
         assert not w._follow_timer.isActive()
     finally:

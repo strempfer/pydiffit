@@ -77,8 +77,9 @@ class FollowMixin:
         return changed
 
     def follow_tick(self):
-        """Show the newest new scan and, with 'fit + add', fit it with the current
-        model (estimated if there is none) and add it to the batch results."""
+        """Show the newest new scan and, with 'fit + add', fit it and add it to the
+        batch results: estimated first with 'auto estimate' (or without a model),
+        else fitted from the current model."""
         if not self.path:
             return
         before = {_key(s) for s in self.scans if not getattr(s, "pending", False)}
@@ -105,7 +106,7 @@ class FollowMixin:
             self._no_auto = False
         msg = f"New scan {self.scan.name}"
         if self.var_follow_fit.get() and self.x is not None:
-            if not self.model.peaks:
+            if self.var_auto_est.get() or not self.model.peaks:
                 self.estimate(quiet=True)
             res = self.do_fit(quiet=True) if self.model.peaks else None
             if res is not None and res.success:

@@ -701,8 +701,9 @@ class App(Core, W.QMainWindow):
         fol = W.QCheckBox("Follow new scans")
         fol.setToolTip("check the file or folder every 3 s; show each new scan")
         fit = W.QCheckBox("fit + add to results")
-        fit.setToolTip("fit each new scan with the current model (estimate if there is "
-                       "none) and add it to the batch results")
+        fit.setToolTip("fit each new scan and add it to the batch results; with 'auto "
+                       "estimate' (fit panel) it is estimated first, else fitted from the "
+                       "current model")
         self.var_follow, self.var_follow_fit = CheckVar(fol), CheckVar(fit)
         self._follow_timer = QtCore.QTimer(self)
         self._follow_timer.setInterval(3000)

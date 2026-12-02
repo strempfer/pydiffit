@@ -150,7 +150,7 @@ pydiffit [file or folder]</pre>
   <li>Data are read only when a scan is shown or fitted, so folders with hundreds of scans open in about a second.</li>
   <li><i>Reload</i> (<kbd>Cmd</kbd>+<kbd>R</kbd>) picks up scans written since the folder was opened and keeps the current scan selected.</li>
   <li>Large folders open at once: the scan files are listed first, under their file names, and read in the background while you work, the rows on screen and the newest scans first. A scan you select is read right away. Files without data yet are marked <i>(no data yet)</i>; files that are no scan files are left out.</li>
-  <li><i>Follow new scans</i> does this by itself during the experiment: every 3 s it checks the file or folder and shows each new scan. With <i>fit + add to results</i> the new scan is also fitted with the current model (estimated first if there is none) and, if the fit succeeds, added to the batch results. Read errors appear in the status bar.</li>
+  <li><i>Follow new scans</i> does this by itself during the experiment: every 3 s it checks the file or folder and shows each new scan. With <i>fit + add to results</i> the new scan is also fitted and, if the fit succeeds, added to the batch results. With <i>auto estimate</i> (fit panel) it is estimated first; otherwise the fit starts from the current model (estimated if there is none). Read errors appear in the status bar.</li>
 </ul>
 <h3>SPEC files</h3>
 <p>SPEC files written by SPEC itself and the <code>.dat</code> files written by Bluesky are both supported.
