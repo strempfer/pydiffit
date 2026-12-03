@@ -11,7 +11,8 @@ import numpy as np
 
 from . import __version__
 from .batch import match_peaks
-from .common import END, LAYOUTS, MARKERS, QUANTITIES, BatchWindow, filedialog, messagebox, peak_of
+from .common import (END, LAYOUTS, MARKERS, QUANTITIES, BatchWindow, TextWindow, filedialog,
+                     messagebox, peak_of)
 from .readers import TEMP_PATTERN, Scan
 
 
@@ -100,6 +101,7 @@ class BatchCore:
             self.sort_key, self.sort_desc = "scan_number", False
         self.row_filter = getattr(self, "row_filter", None)  # (key, lo, hi): Select scans
         self.compare = getattr(self, "compare", [])  # other runs drawn for comparison
+        self.stokes = getattr(self, "stokes", None)  # last Stokes fit: x, key, result
         for r in rows:
             add_intensity(r)
         self.rows = rows
@@ -464,6 +466,17 @@ class BatchCore:
                     ax.plot(cxs, cys, marker, ms=5, mfc="none", color=color,
                             ls=("--", ":", "-.")[ci % 3], lw=0.8, alpha=0.8,
                             label=f"{label} [{comp['label']}]")
+            st = self.stokes
+            if st and st["x"] == xk and st["key"] in gkeys and layout != LAYOUTS[2]:
+                xs = np.linspace(np.nanmin(x), np.nanmax(x), 400)
+                ax.plot(xs, st["res"]["curve"](xs), "--", color="black", lw=1,
+                        label="Stokes fit")
+                r = st["res"]
+                ax.text(0.02, 0.97, "P1 = {:.3f} ± {:.2g}\nP2 = {:.3f} ± {:.2g}\n"
+                        "|P3| = {:.4f} ± {:.2g}".format(r["P1"], r["P1_err"], r["P2"],
+                                                         r["P2_err"], r["P3"], r["P3_err"]),
+                        transform=ax.transAxes, va="top", fontsize=8,
+                        bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "gray"})
             ylabel = {"hwhm": "width (hwhm)"}.get(g, g)
             if layout == LAYOUTS[2]:
                 ylabel = "relative to first good fit"
@@ -750,6 +763,35 @@ class BatchCore:
         scan = Scan(name, cols, default_x=xk, default_y=main,
                     meta={"error_column": err_col} if err_col else {})
         self.master_app.add_derived_scan(scan)
+
+    def stokes_fit(self, show=True, ask=True):
+        """Polarization analysis: fit I(η′) = I0 (1 + P1 cos 2η′ + P2 sin 2η′) to the main
+        plotted quantity against the current x (η′ in degrees, e.g. the analyzer
+        rotation md:huber_euler_ana_eta); P1, P2, |P3| = sqrt(1 − P1² − P2²) with
+        errors.  The curve is drawn in the plot.  Returns the result dict or None."""
+        from .stokes import report, stokes_fit
+
+        got = self.result_columns("Stokes fit")
+        if got is None:
+            return None
+        xk, cols, main = got
+        if ask and "eta" not in xk.lower() and not messagebox.askyesno(
+                "Stokes fit", f"x is {xk!r}, not an η′ (analyzer rotation) column.\n"
+                "Use it as η′ in degrees anyway?", parent=self):
+            return None
+        try:
+            res = stokes_fit(cols[xk], cols[main], cols.get(main + "_err"))
+        except ValueError as exc:
+            messagebox.showerror("Stokes fit", str(exc), parent=self)
+            return None
+        self.stokes = {"x": xk, "key": main, "res": res}
+        self.plot()
+        text = report(res, xk.strip("<>"), main)
+        self.master_app.set_status(f"Stokes fit: P1 = {res['P1']:.4g}, P2 = {res['P2']:.4g}, "
+                                   f"|P3| = {res['P3']:.4g}")
+        if show:
+            TextWindow(self, "Stokes fit", text)
+        return res
 
     def write_fit_results(self, path=None):
         """diffit FITRES: the quantities plotted now against the current x, with

@@ -473,6 +473,11 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         the time back; stops when another folder was opened (gen)."""
         if gen != getattr(self, "_fill_gen", None):
             return
+        if getattr(self, "_batch_running", False):
+            # a batch run selects scans by list position: reading on could remove
+            # entries (files that are no scans) and shift them; wait until it is done
+            self.schedule(lambda: self.fill_slice(gen))
+            return
         t0 = time.monotonic()
         visible = self.visible_rows()  # once per slice: asking the widget is not free
         while time.monotonic() - t0 < budget:
@@ -1798,6 +1803,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         ax.tick_params(labelbottom=not self.var_resid.get())
         ax.set_title(self.labels["title"] or (f"average of {avg}" if avg else
                                               self.scan.name if self.scan else ""), fontsize=10)
+        st = getattr(self, "stokes_main", None)
+        if st and self.scan is not None and st["scan"] == self.scan.name and self.x is not None:
+            xs = np.linspace(np.nanmin(self.x), np.nanmax(self.x), 400)
+            ax.plot(xs, st["res"]["curve"](xs), "--", color="black", lw=1, label="Stokes fit")
         if self.var_logy.get():
             ax.set_yscale("log")
         if self.var_logx.get():
@@ -2139,6 +2148,31 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             messagebox.showerror("Summation", "Background points left and right must be "
                                  "whole numbers of at least 1.")
             return None
+
+    def stokes_fit_shown(self, show=True):
+        """Fit > Stokes fit (η′ scan): I(η′) = I0 (1 + P1 cos 2η′ + P2 sin 2η′) fitted to
+        the shown data (x = η′ in degrees; fit range and exclusions apply), e.g. data
+        sent from the batch results window.  Returns the result dict or None."""
+        from .stokes import report, stokes_fit
+
+        if self.x is None:
+            messagebox.showinfo("Stokes fit", "Show the η′ data first.")
+            return None
+        m = self.mask()
+        try:
+            res = stokes_fit(self.x[m], self.y[m], self.e[m])
+        except ValueError as exc:
+            messagebox.showerror("Stokes fit", str(exc))
+            return None
+        self.stokes_main = {"scan": self.scan.name, "res": res}
+        self.redraw()
+        xc, yc = self.current_columns()[:2]
+        text = report(res, xc, yc)
+        self.set_status(f"Stokes fit: P1 = {res['P1']:.4g}, P2 = {res['P2']:.4g}, "
+                        f"|P3| = {res['P3']:.4g}")
+        if show:
+            TextWindow(self, f"Stokes fit: {self.scan.name}", text)
+        return res
 
     def summation_dialog(self):
         """Fit > Summation: the SU row's values; asks for short or long listing."""
@@ -2570,6 +2604,19 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.run_batch(sel, units, d.result[1], nfix, d.result[6] == self.BATCH_MODEL[1])
 
     def run_batch(self, sel, units, mode, nfix=0, keep_model=False):
+        """See _run_batch; reading the folder in the background pauses meanwhile (it could
+        remove list entries and shift the scans of the run); all scans are fitted with
+        the columns (x, y, monitor, error) shown at the start."""
+        self._batch_running = True
+        user_cols = set(self.user_cols)
+        self.user_cols = {"x", "y", "mon", "err"}  # every scan with the columns shown now
+        try:
+            return self._run_batch(sel, units, mode, nfix, keep_model)
+        finally:
+            self._batch_running = False
+            self.user_cols = user_cols
+
+    def _run_batch(self, sel, units, mode, nfix=0, keep_model=False):
         """Fit run of the batch dialog without the dialog: `units` from batch_units,
         `mode` one of BATCH_START, `nfix` peaks per estimate (0 = as found).  Returns
         the result rows; `stop_batch` set to True ends the run after the current scan."""
@@ -2627,6 +2674,19 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         return rows
 
     def run_global(self, sel, units, shared):
+        """See _run_global; reading the folder in the background pauses meanwhile (it could
+        remove list entries and shift the scans of the run); all scans are fitted with
+        the columns (x, y, monitor, error) shown at the start."""
+        self._batch_running = True
+        user_cols = set(self.user_cols)
+        self.user_cols = {"x", "y", "mon", "err"}  # every scan with the columns shown now
+        try:
+            return self._run_global(sel, units, shared)
+        finally:
+            self._batch_running = False
+            self.user_cols = user_cols
+
+    def _run_global(self, sel, units, shared):
         """Simultaneous fit of the scans of `units` with the current model: the
         parameters matching `shared` (comma separated, wildcards, 'bg') get one common
         value, the others one per scan (globalfit).  Each scan is first fitted alone,
@@ -2743,6 +2803,19 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         return units
 
     def batch_summation(self, units, su):
+        """See _batch_summation; reading the folder in the background pauses meanwhile (it could
+        remove list entries and shift the scans of the run); all scans are fitted with
+        the columns (x, y, monitor, error) shown at the start."""
+        self._batch_running = True
+        user_cols = set(self.user_cols)
+        self.user_cols = {"x", "y", "mon", "err"}  # every scan with the columns shown now
+        try:
+            return self._batch_summation(units, su)
+        finally:
+            self._batch_running = False
+            self.user_cols = user_cols
+
+    def _batch_summation(self, units, su):
         """Batch run of SU: integral above a straight background for every scan
         (or group of averaged scans), using the fit range (or the full range)."""
         rows = []

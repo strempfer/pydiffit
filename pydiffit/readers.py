@@ -520,8 +520,11 @@ def is_fio(path):
 
 
 def _fio_default_y(cols, x):
-    """First column after x that is a detector: not constant and not a copy of
-    the scanned motor; names like DETECTOR, COUNTS, APD, LAMBDA preferred."""
+    """Detector column: not constant and not a copy of the scanned motor; among
+    names like DETECTOR, COUNTS, APD, LAMBDA, C01 (counter) the one with the
+    clearest peak (max above the median in units of the median absolute deviation),
+    else the first candidate.  Monitors
+    such as P09's exp_vfc01 hardly vary and lose against the counter exp_c01."""
     names = list(cols)
     xv = cols[x]
     cand = []
@@ -534,10 +537,20 @@ def _fio_default_y(cols, x):
         cand.append(n)
     if not cand:
         return names[1] if len(names) > 1 else x
-    for n in cand:
-        if re.search(r"detector|counts?$|apd|lambda|c0?1\b|point", n, re.I):
-            return n
-    return cand[0]
+    def contrast(n):
+        v = np.asarray(cols[n], float)
+        v = v[np.isfinite(v)]
+        if not len(v):
+            return -np.inf
+        if len(v) >= 3:  # 3-point running median: a single spike is no peak
+            v = np.median(np.stack([v[:-2], v[1:-1], v[2:]]), axis=0)
+        med = np.median(v)  # peak height in units of the typical scatter (robust)
+        mad = 1.4826 * np.median(np.abs(v - med))
+        return (v.max() - med) / (mad + 1e-12 * (abs(med) + 1))
+
+    named = [n for n in cand
+             if re.search(r"detector|counts?$|apd|lambda|(^|[_/])c0?1$|point", n, re.I)]
+    return max(named, key=contrast) if named else cand[0]
 
 
 def read_fio(path):

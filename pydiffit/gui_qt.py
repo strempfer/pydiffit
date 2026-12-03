@@ -618,6 +618,8 @@ class App(Core, W.QMainWindow):
         self._action(m, "Batch results window", self.show_results_window)
         self._action(m, "Load batch results...", self.load_batch_results)
         self._action(m, "Summation integral...", self.summation_dialog)
+        self._action(m, "Stokes fit (η′ scan of the polarization analyzer)",
+                     self.stokes_fit_shown)
         self._action(m, "Save procedure (model + batch settings)...", self.save_procedure)
         self._action(m, "Load procedure (settings into the window)...", self.load_procedure)
         self._action(m, "Run procedure on scans...", self.run_procedure)
@@ -1546,7 +1548,11 @@ class BatchWindowQt(BatchCore, W.QWidget):
                          button("Table", self.show_table),
                          button("Write fit results", self.write_fit_results,
                                 tip="the plotted quantities against x, with errors, as a "
-                                    "column file that opens like a scan (diffit FITRES)")))
+                                    "column file that opens like a scan (diffit FITRES)"),
+                         button("Stokes fit", self.stokes_fit,
+                                tip="polarization analysis: I0 (1 + P1 cos 2η′ + P2 sin 2η′) "
+                                    "fitted to the plotted quantity against x = η′ "
+                                    "(analyzer rotation, degrees); P1, P2, |P3|")))
         L.addWidget(hbox(button("Save results", self.save_results),
                          button("Load results", self.master_app.load_batch_results),
                          button("Send to main window", self.send_to_main,

@@ -533,6 +533,22 @@ class GuiTools:
                              '"compare"')
         return {"scans": [r.get("scan") for r in self._win().raw_rows]}
 
+    def stokes_fit(self, where: str = "results"):
+        """Polarization analysis: fit I(η′) = I0 (1 + P1 cos 2η′ + P2 sin 2η′) and give
+        P1, P2, P_lin, psi and |P3| = sqrt(1 − P1² − P2²) with errors.  where "results":
+        the main plotted quantity of the batch results window against its x (first
+        results_plot(x="<...ana_eta...>", y=["p1_integral"]), the η′ in degrees);
+        "main": the shown data of the main window (x = η′)."""
+        if where == "main":
+            res = self.app.stokes_fit_shown(show=False)
+        elif where == "results":
+            res = self._win().stokes_fit(show=False, ask=False)
+        else:
+            raise ValueError('where must be "results" or "main"')
+        if res is None:
+            raise RuntimeError("Stokes fit not possible (see the messages)")
+        return {k: v for k, v in res.items() if k != "curve"}
+
     def results_plot(self, x: str, y: list[str]):
         """Plot quantities of the results window (e.g. ["p1_integral"]) against x
         (one of x_choices, e.g. "<phi>", "scan_number", a temperature key)."""
@@ -835,7 +851,7 @@ class GuiTools:
              "remove_points", "clear_exclusions", "transform_data", "peak_types",
              "estimate", "add_peak", "remove_peak", "reorder_peaks", "clear_model",
              "set_parameter", "cancel_constraints", "set_user_function", "set_corrections",
-             "absorption_from_fluorescence", "run_procedure",
+             "absorption_from_fluorescence", "run_procedure", "stokes_fit",
              "fit", "report", "summation", "add_to_results", "batch_fit", "results_table",
              "results_edit", "results_plot", "results_to_main", "plot_options",
              "save_file", "load_file", "undo", "status")

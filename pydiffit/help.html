@@ -385,8 +385,8 @@ scan with the most peaks (with a fixed number: N), matched between scans.</p>
 then run with <i>same starting parameters</i> or <i>previous result</i> so every fit starts from that
 fit. With the estimate modes the estimate then only refreshes the start values of the free peaks; the
 peaks and constraints never change.</p>
-<div class="note">A batch uses each scan's default detector. If the scans used different detectors,
-pick the detector by hand before starting, so that all scans are fitted with the same one.</div>
+<div class="note">A batch fits every scan with the columns (X, Y, monitor, error) shown when it starts, so all
+scans use the same detector, even if a scan's own default would be another one.</div>
 
 <h3 id="global">Simultaneous fit (shared parameters)</h3>
 <p>Run type <i>simultaneous fit (shared parameters)</i> in the Batch run dialog fits all scans together with the
@@ -419,6 +419,22 @@ or in a script:</p>
 <pre>pydiffit --run p63.json /data/sample2 --scans 100,180,2 --out /data/results</pre>
 <p>writes <code>&lt;data&gt;_&lt;procedure&gt;_batch.json</code> (reopen with <i>Load results</i>), the table as
 <code>.csv</code> and <code>_fitres.dat</code> (<i>Write fit results</i>).</p>
+
+<h3 id="stokes">Polarization analysis (Stokes parameters)</h3>
+<p>The analyzer crystal is rocked (pth, e.g. <code>huber_euler_ana_th</code> scans) at a series of analyzer rotations
+&eta;&prime;. The integrated intensity against &eta;&prime; follows</p>
+<pre>I(&eta;&prime;) = I0 (1 + P1 cos 2&eta;&prime; + P2 sin 2&eta;&prime;)</pre>
+<ol>
+  <li>Batch-fit the pth scans (one peak).</li>
+  <li>In the batch results window choose x = <i>other / metadata</i> <code>md:huber_euler_ana_eta</code> (or
+      <code>md:huber_hp_ana_eta</code>) and plot the integral.</li>
+  <li>Press <i>Stokes fit</i>: the curve is drawn with P1, P2 and |P3|, and a report gives I0, P1, P2,
+      P<sub>lin</sub> = &radic;(P1&sup2;+P2&sup2;), the angle &psi; = &frac12;&nbsp;atan2(P2, P1), |P3| = &radic;(1 &minus; P1&sup2; &minus; P2&sup2;)
+      and &chi;&sup2;<sub>red</sub>, with errors (including the P1&ndash;P2 correlation).</li>
+</ol>
+<p>&eta;&prime; is in degrees; at least three different &eta;&prime; values (modulo 180&deg;) are needed, e.g. 0, 45, 90,
+135&deg;. |P3| assumes a fully polarized beam; its sign is not measured. <i>Select scans</i> and failed fits are
+respected. The same fit is under <i>Fit &gt; Stokes fit</i> for data shown in the main window (e.g. sent there).</p>
 
 <h2 id="batchwin">Batch results window</h2>
 <ul>

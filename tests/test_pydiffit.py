@@ -845,6 +845,119 @@ def test_procedure_save_run_and_cli(monkeypatch, tmp_path):
         "series_p1.csv", "series_p1_batch.json", "series_p1_fitres.dat"]
 
 
+def test_fio_detector_choice_p09(tmp_path):
+    """P09 FIO: the counter exp_c01 with the analyzer peak is the default detector, not
+    the monitor exp_vfc01 (name ending in c01 too) nor a summed monitor with a spike."""
+    from pydiffit.readers import read_fio
+
+    x = 44.36 + 0.01 * np.arange(51)
+    peak = 3000 + 4e5 * np.exp(-np.log(2) * ((x - 44.613) / 0.025) ** 2)
+    mon = 26000 + 50 * np.sin(np.arange(51))
+    summ = 27000 + 40 * np.cos(np.arange(51))
+    summ[30] = 40000  # single spike
+    lines = ["!", "%c", " dscan pth -0.25 0.25 50 1.0", "!", "%p", "peta = -90", "!", "%d",
+             " Col 1 pth DOUBLE", " Col 2 exp_vfc01 DOUBLE", " Col 3 sumvfcs_counts DOUBLE",
+             " Col 4 exp_c01 DOUBLE"]
+    lines += [f" {a:.4f} {b:.1f} {c:.1f} {d:.1f}" for a, b, c, d in zip(x, mon, summ, peak)]
+    (tmp_path / "xmcd_00224.fio").write_text("\n".join(lines) + "\n")
+    s = read_fio(str(tmp_path / "xmcd_00224.fio"))
+    assert (s.default_x, s.default_y) == ("pth", "exp_c01") and s.meta["md:peta"] == -90
+
+
+def test_batch_keeps_columns_for_all_scans(monkeypatch):
+    """A batch run fits every scan with the columns shown at its start, also scans
+    whose own default detector differs; hand-picked columns are restored after."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit.gui_qt import make_app
+
+    w = make_app()
+    try:
+        w.open_path(EXAMPLE_H5)
+        w.scans[2].default_y = "data/monitor"  # this scan alone would use another column
+        w.show_scan_index(0)
+        w.estimate(quiet=True, n=1)
+        w.do_fit(quiet=True)
+        ycol = w.current_columns()[1]
+        seen = []
+        orig = w.do_fit
+        monkeypatch.setattr(w, "do_fit", lambda *a, **k: (seen.append(w.current_columns()[1]),
+                                                          orig(*a, **k))[1])
+        w.run_batch(list(range(4)), [(i, []) for i in range(4)], w.BATCH_START[0],
+                    keep_model=True)
+        assert seen == [ycol] * 4 and w.user_cols == set()
+    finally:
+        w.close()
+
+
+def test_stokes_fit_formula():
+    """I(η′) = I0 (1 + P1 cos 2η′ + P2 sin 2η′): exact data give the exact Stokes
+    parameters; with noise within 3σ; |P3| = sqrt(1 − P1² − P2²); edge cases."""
+    from pydiffit.stokes import report, stokes_fit
+
+    eta = np.arange(0, 180, 15.0)
+    t = np.radians(2 * eta)
+    ideal = 1000 * (1 + 0.6 * np.cos(t) - 0.3 * np.sin(t))
+    r = stokes_fit(eta, ideal, np.sqrt(ideal))
+    assert r["P1"] == pytest.approx(0.6) and r["P2"] == pytest.approx(-0.3)
+    assert r["P3"] == pytest.approx(np.sqrt(1 - 0.45)) and r["I0"] == pytest.approx(1000)
+    assert r["psi"] == pytest.approx(np.degrees(0.5 * np.arctan2(-0.3, 0.6)))
+    y = np.random.default_rng(1).poisson(ideal).astype(float)
+    r = stokes_fit(eta, y, np.sqrt(y))
+    for k, true in (("P1", 0.6), ("P2", -0.3), ("P3", np.sqrt(0.55))):
+        assert abs(r[k] - true) < 3 * r[k + "_err"]
+    assert "|P3|" in report(r)
+    over = 1000 * (1 + 0.9 * np.cos(t) + 0.6 * np.sin(t))  # P1² + P2² > 1
+    r = stokes_fit(eta, over)
+    assert r["P3"] == 0 and r["note"]
+    with pytest.raises(ValueError):
+        stokes_fit(eta[:3], ideal[:3])
+    with pytest.raises(ValueError):
+        stokes_fit(np.full(6, 30.0), ideal[:6])
+    with pytest.raises(ValueError, match="3 different"):  # only 0° and 90°: no P2
+        stokes_fit([0, 90, 0, 90, 180], [3, 1, 3, 1, 3])
+
+
+def test_stokes_fit_results_window(monkeypatch):
+    """Stokes fit in the batch results window: the plotted integral against the
+    analyzer rotation md:huber_euler_ana_eta; curve and text box drawn; Select scans
+    is respected; main window and Ask Claude give the same."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import common
+    from pydiffit.agent import AgentBackend, GuiTools
+    from pydiffit.gui_qt import make_app
+
+    eta = np.arange(0, 180, 15.0)
+    t = np.radians(2 * eta)
+    integ = 50 * (1 + 0.4 * np.cos(t) + 0.2 * np.sin(t))
+    rows = [{"scan": f"scan{i:03d}", "scan_number": i + 1, "ok": True, "peaks": "gauss",
+             "p1_height": 1.0, "p1_center": 0.0, "p1_integral": float(v),
+             "p1_integral_err": 0.5, "md:huber_euler_ana_eta": float(e)}
+            for i, (e, v) in enumerate(zip(eta, integ))]
+    rows.append(dict(rows[0], scan="bad", scan_number=99, p1_integral=500.0,
+                     **{"md:huber_euler_ana_eta": 7.0}))
+    w = make_app()
+    monkeypatch.setattr(common._Backend, "impl", AgentBackend(common._Backend.impl))
+    try:
+        bw = w.merge_rows(rows)
+        t_ = GuiTools(w)
+        t_.results_plot("md:huber_euler_ana_eta", ["p1_integral"])
+        bw = w.results_window
+        bw.set_row_filter("scan_number", None, 50)  # leaves out the outlier
+        r = bw.stokes_fit(show=False)
+        assert r["P1"] == pytest.approx(0.4) and r["P2"] == pytest.approx(0.2)
+        texts = [x.get_text() for x in bw.fig.axes[0].texts]
+        assert any("P1 = 0.400 ±" in x for x in texts)
+        assert any(line.get_label() == "Stokes fit" for line in bw.fig.axes[0].lines)
+        assert t_.stokes_fit()["P3"] == pytest.approx(np.sqrt(1 - 0.2))
+        bw.send_to_main()  # main window: same result on the data sent there
+        assert w.stokes_fit_shown(show=False)["P1"] == pytest.approx(0.4)
+        assert t_.stokes_fit(where="main")["P2"] == pytest.approx(0.2)
+    finally:
+        w.close()
+
+
 def test_batch_results_save_load_reconnect(monkeypatch, tmp_path):
     """Saved batch results reopen in a new main window with no data: the data file
     is opened, values are the same, and a click shows the scan with its model."""
