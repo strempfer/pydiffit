@@ -17,7 +17,16 @@ pydiffit is on GitHub: <https://github.com/strempfer/pydiffit> (public, no GitHu
 account needed). Released versions are tagged, e.g. `v0.9.0`.
 Leave out `@v0.9.0` below to get the newest version on `main`.
 
-### 1. Clone with git and use conda (recommended)
+### pip install from PyPI (simplest)
+
+    python -m pip install pydiffit                # or "pydiffit[all]": also mcp, xraydb
+    pydiffit [file or folder]
+
+Python 3.9 or newer; pip also installs PySide6 (Qt) and the other dependencies.
+Update with `python -m pip install --upgrade pydiffit`. In a conda environment,
+create it from `environment.yml` first (see 1.) and then run pip.
+
+### 1. Clone with git and use conda (recommended for development)
 
     git clone https://github.com/strempfer/pydiffit.git
     cd pydiffit
@@ -47,7 +56,7 @@ Examples and tests are not installed.
 
 ### 3. One conda command
 
-[`environment-git.yml`](environment-git.yml) creates an environment named
+[`environment-git.yml`](https://github.com/strempfer/pydiffit/blob/main/environment-git.yml) creates an environment named
 `pydiffit` with all dependencies and pydiffit itself (from GitHub, via pip). Download
 that single file and run:
 
@@ -190,4 +199,4 @@ commands (CY, FN, FE, DF, LI, SP, ZE, TP, FL).
 Copyright (c) 2026, Jörg Strempfer.
 pydiffit is licensed under the [Creative Commons Attribution 4.0 International
 Public License](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0), see
-[`LICENSE`](LICENSE).
+[`LICENSE`](https://github.com/strempfer/pydiffit/blob/main/LICENSE).

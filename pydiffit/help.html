@@ -98,7 +98,12 @@ Anthropic's AI coding assistant: Claude wrote the code following J&ouml;rg Strem
 The repository is public; no GitHub account is needed. It runs on macOS and Linux with Python 3.9 or newer.</p>
 <p><b>A conda environment is not required</b>, but recommended: it installs PySide6 (Qt) and the other packages cleanly,
 separate from the system Python, and <code>pydiffit.sh</code> finds an environment named <code>pydiffit</code> by itself.</p>
-<h3>With git and conda (recommended)</h3>
+<h3>pip (simplest)</h3>
+<pre>python -m pip install pydiffit          # or "pydiffit[all]": also mcp and xraydb
+pydiffit [file or folder]</pre>
+<p>Update with <code>python -m pip install --upgrade pydiffit</code>. In a conda environment, create it from
+<code>environment.yml</code> first and then run pip.</p>
+<h3>With git and conda (for development)</h3>
 <pre>git clone https://github.com/strempfer/pydiffit.git
 cd pydiffit
 conda env create -f environment.yml      # once
