@@ -8,8 +8,8 @@ pydiffit, including its Qt interface, was developed with
 the code was written by Claude following Jörg Strempfer's design, requests and
 testing. Commits made this way carry a `Co-Authored-By: Claude` line.
 
-Full documentation: `pydiffit/help.html`, also under *Help* in the program menu bar, together
-with the version history.
+**Full documentation:** <https://strempfer.github.io/pydiffit/pydiffit/help.html>
+(also under *Help* in the program menu bar, together with the version history).
 
 ## Installation
 

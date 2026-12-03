@@ -35,7 +35,7 @@ all = ["mcp>=1.2", "xraydb"]
 [project.urls]
 Homepage = "https://github.com/strempfer/pydiffit"
 Source = "https://github.com/strempfer/pydiffit"
-Documentation = "https://github.com/strempfer/pydiffit#readme"
+Documentation = "https://strempfer.github.io/pydiffit/pydiffit/help.html"
 Issues = "https://github.com/strempfer/pydiffit/issues"
 
 [project.gui-scripts]
