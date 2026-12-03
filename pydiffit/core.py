@@ -1835,8 +1835,23 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 ax.set_ylim(ylim)
         if (autoscale or rescale_y) and not deriv:
             self.scale_y_to_data()
-        self.fig.subplots_adjust(left=0.1, right=0.98, top=0.95, bottom=0.08)
+        self.fit_left_margin()
         self.canvas.draw_idle()
+
+    def fit_left_margin(self):
+        """Left margin wide enough for the y tick labels and the y label (long numbers
+        such as 34000 were cut off with a fixed margin in a narrow plot pane)."""
+        left = 0.1
+        try:
+            self.fig.subplots_adjust(left=left, right=0.98, top=0.95, bottom=0.08)
+            renderer = self.canvas.get_renderer()
+            width = self.fig.bbox.width
+            need = max(a.bbox.x0 - a.get_tightbbox(renderer).x0
+                       for a in (self.ax, self.axr) if a.get_visible())
+            left = min(max((need + 6) / width, 0.06), 0.3)
+        except Exception:  # no renderer yet (window not shown): keep the default
+            pass
+        self.fig.subplots_adjust(left=left, right=0.98, top=0.95, bottom=0.08)
 
     def derivative_view(self):
         var = getattr(self, "var_deriv", None)
