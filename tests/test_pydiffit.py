@@ -720,6 +720,35 @@ def test_globalfit_shared_width():
         globalfit.expand_shared(["p1_shape"], list(starts[0]))
 
 
+def test_marked_scans_written_to_select_field(monkeypatch):
+    """Marked scans go into the select field only when Batch run is pressed (not on
+    every click, which would disturb the field and its history)."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from PySide6 import QtCore, QtTest, QtWidgets
+
+    from pydiffit import core as core_mod
+    from pydiffit.gui_qt import make_app
+
+    w = make_app()
+    try:
+        w.open_path(EXAMPLE_H5)
+        lw = w.findChild(QtWidgets.QListWidget)
+
+        def click(row, mod=QtCore.Qt.NoModifier):
+            r = lw.visualItemRect(lw.item(row))
+            QtTest.QTest.mouseClick(lw.viewport(), QtCore.Qt.LeftButton, mod, r.center())
+
+        click(1)
+        click(5, QtCore.Qt.ShiftModifier)
+        assert w.var_rsel.get() == ""  # clicks leave the field alone
+        monkeypatch.setattr(core_mod, "FormDialog", lambda *a, **k: core_mod._FormResult(None))
+        w._batch_fit()  # Batch run (dialog cancelled): the marked scans are written
+        assert w.var_rsel.get() == "2,6,1"
+    finally:
+        w.close()
+
+
 def test_simultaneous_batch_run(monkeypatch):
     """Batch run 'simultaneous fit' on the example series: one row per scan in the
     batch results, the shared width identical in all; also from Ask Claude."""

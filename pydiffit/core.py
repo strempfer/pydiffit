@@ -2478,8 +2478,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
     def _batch_fit(self):
         self.batch_link = None  # fits of this run must not change an older window
         sel = list(self.lst.curselection())
-        if len(sel) > 1:  # marked scans pre-fill the scans field
+        if len(sel) > 1:  # marked scans pre-fill the scans field, and the select field
             self.batch_scans = format_ranges(scan_number(self.scans[i], i) for i in sel)
+            self.var_rsel.set(self.batch_scans)
         count_choices = ["as found in each scan"] + [f"always {k}" for k in range(1, 11)]
         last = getattr(self, "last_batch", None) or {}  # last run or a loaded procedure
 
