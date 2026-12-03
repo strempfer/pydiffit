@@ -13,12 +13,12 @@ def estimate_background(x, y, frac=0.1):
     return yl - slope * xl, slope  # intercept, slope (absolute x)
 
 
-def edge_guess(x, y, center=None):
+def edge_guess(x, y, center=None, rise=1.1456):
     """Start values for a knife-edge step (models.edge): (left level, step height,
     center, hwhm).  Levels from the outer fifth of the points on each side; center
     where the step crosses half height (or ``center``); hwhm from the 25 %–75 %
-    rise, which is 1.1456 w for the error function, but at least half the point
-    spacing so that the fit can still change it."""
+    rise, which is `rise` w (1.1456 for the error function, 2 for the arctan), but
+    at least half the point spacing so that the fit can still change it."""
     order = np.argsort(x)
     x, y = np.asarray(x, float)[order], np.asarray(y, float)[order]
     n = len(x)
@@ -44,7 +44,7 @@ def edge_guess(x, y, center=None):
     if c is None:
         c = float(x[steep] + x[steep + 1]) / 2
     x25, x75 = crossing(0.25), crossing(0.75)
-    w = abs(x75 - x25) / 1.1456 if x25 is not None and x75 is not None else 2 * dx
+    w = abs(x75 - x25) / rise if x25 is not None and x75 is not None else 2 * dx
     return lo, h, c, max(w, 0.5 * abs(dx))
 
 
@@ -59,7 +59,7 @@ def _crossings(x, f, level, near):
     return float(x[i] + (level - f[i]) * (x[i + 1] - x[i]) / (f[i + 1] - f[i]))
 
 
-def edge_guesses(x, y, nedges=0, err=None):
+def edge_guesses(x, y, nedges=0, err=None, rise=1.1456):
     """Start values for a sum of knife edges (models.edge), e.g. a slit, a wire or
     a gap scanned through the beam: (left level, [(height, center, hwhm), ...]).
 
@@ -67,7 +67,8 @@ def edge_guesses(x, y, nedges=0, err=None):
     exceeds 10 % of the data span and 3 error bars; small runs in between (noise)
     are bridged.  nedges = 0: all such edges, else the nedges largest.  Height is
     the signed step, center the half-height crossing, hwhm from the 25 %-75 % rise
-    (1.1456 w for the error function), at least half the point spacing."""
+    (`rise` w: 1.1456 for the error function, 2 for the arctan), at least half the
+    point spacing."""
     order = np.argsort(x)
     x, y = np.asarray(x, float)[order], np.asarray(y, float)[order]
     n = len(x)
@@ -108,7 +109,7 @@ def edge_guesses(x, y, nedges=0, err=None):
         c = _crossings(seg_x, f, 0.5, steep)
         c = float(seg_x[steep] + seg_x[steep + 1]) / 2 if c is None else c
         x25, x75 = _crossings(seg_x, f, 0.25, steep), _crossings(seg_x, f, 0.75, steep)
-        w = abs(x75 - x25) / 1.1456 if x25 is not None and x75 is not None else dx
+        w = abs(x75 - x25) / rise if x25 is not None and x75 is not None else dx
         out.append((h, c, max(w, 0.5 * abs(dx))))
     # nedges larger than the edges found: split the largest edge into components
     while 0 < len(out) < nedges:

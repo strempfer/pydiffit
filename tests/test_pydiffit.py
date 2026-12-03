@@ -890,6 +890,59 @@ def test_batch_keeps_columns_for_all_scans(monkeypatch):
         w.close()
 
 
+def test_atan_step_xas(monkeypatch):
+    """Peak type 'atan': arctan step (XAS edge, Lorentzian broadening).  Estimate
+    finds the step, the fit returns height, edge energy and hwhm, the 'integral' is
+    the step height, and the derivative is a Lorentzian of that area."""
+    from scipy.integrate import trapezoid
+
+    from pydiffit.estimate import edge_guess
+    from pydiffit.models import PEAK_TYPES, atan_derivative, atan_step
+
+    e = np.linspace(7.08, 7.15, 281)  # keV
+    y = 0.1 + 0.5 * (e - 7.08) + atan_step(e, 1.0, 7.112, 0.0015)
+    y += np.random.default_rng(2).normal(0, 0.005, e.size)
+    lo, h, c, w = edge_guess(e, y, rise=2.0)
+    assert abs(c - 7.112) < 0.001 and 0.0008 < w < 0.003 and 0.8 < h < 1.2
+    assert "atan" in PEAK_TYPES
+    assert trapezoid(atan_derivative(e, 1.0, 7.112, 0.0015), e) == pytest.approx(
+        atan_step(e[-1], 1.0, 7.112, 0.0015) - atan_step(e[0], 1.0, 7.112, 0.0015))
+    model = FitModel(peaks=["atan"], bg_order=1, xl=7.08)
+    p = model.make_params()
+    p["bg0"].value, p["p1_height"].value, p["p1_center"].value, p["p1_hwhm"].value = lo, h, c, w
+    r = model.fit(p, e, y, np.full(e.size, 0.005))
+    P = r.params
+    assert P["p1_height"].value == pytest.approx(1.0, abs=0.03)
+    assert P["p1_center"].value == pytest.approx(7.112, abs=1e-4)
+    assert P["p1_hwhm"].value == pytest.approx(0.0015, rel=0.1)
+    integ, err = model.integrals(P)[0]
+    assert integ == pytest.approx(abs(P["p1_height"].value)) and err == P["p1_height"].stderr
+
+
+def test_atan_estimate_in_window(monkeypatch):
+    """In the main window, type 'atan' + Estimate gives one step on an XAS edge."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit.gui_qt import make_app
+    from pydiffit.models import atan_step
+    from pydiffit.readers import Scan
+
+    e = np.linspace(7.08, 7.15, 141)
+    y = 200 + 1000 * atan_step(e, 1.0, 7.112, 0.0015)
+    w = make_app()
+    try:
+        w.add_derived_scan(Scan("xas", {"energy": e, "mu": y}, default_x="energy",
+                                default_y="mu"))
+        w.cb_type.set("atan")
+        w.estimate(quiet=True)
+        assert w.model.peaks == ["atan"]
+        assert abs(w.params["p1_center"].value - 7.112) < 0.001
+        res = w.do_fit(quiet=True)
+        assert res.success and w.params["p1_height"].value == pytest.approx(1000, rel=0.02)
+    finally:
+        w.close()
+
+
 def test_stokes_fit_formula():
     """I(η′) = I0 (1 + P1 cos 2η′ + P2 sin 2η′): exact data give the exact Stokes
     parameters; with noise within 3σ; |P3| = sqrt(1 − P1² − P2²); edge cases."""

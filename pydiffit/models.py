@@ -58,6 +58,17 @@ def edge(x, h, c, w):
     return 0.5 * h * (1 + erf(np.sqrt(LN2) * (x - c) / w))
 
 
+def atan_step(x, h, c, w):
+    """Arctan step of height h at c, e.g. an XAS absorption edge: the integral of a
+    Lorentzian of HWHM w (core-hole lifetime broadening); h < 0 for a falling step."""
+    return h * (0.5 + np.arctan((x - c) / w) / np.pi)
+
+
+def atan_derivative(x, h, c, w):
+    """Derivative of atan_step: a Lorentzian of area h and HWHM w."""
+    return h * w / (np.pi * ((x - c) ** 2 + w ** 2))
+
+
 def edge_derivative(x, h, c, w):
     """Derivative of edge(): the Gaussian beam profile (area h, HWHM w)."""
     return h * np.sqrt(LN2 / np.pi) / w * np.exp(-LN2 * (x - c) ** 2 / w**2)
@@ -133,6 +144,7 @@ PEAK_TYPES = {
     "splitgauss": ("Split Gaussian, asymmetry (shape)", split_gauss, False,
                    lambda h, w, s: h * w * np.sqrt(np.pi / LN2)),
     "edge": ("Knife edge: erf step, beam FWHM = 2 hwhm", edge, False, lambda h, w: abs(h)),
+    "atan": ("Arctan step (XAS edge), Lorentzian hwhm", atan_step, False, lambda h, w: abs(h)),
     "uf": ("User function (expression)", None, False, None),
 }
 
@@ -143,6 +155,10 @@ DIFFIT_CODES = {
 }
 
 PARAM_SUFFIXES = ("height", "center", "hwhm")
+
+# steps: 'integral' is the step height; estimated as steps (estimate.edge_guesses)
+STEP_TYPES = ("edge", "atan")
+STEP_RISE = {"edge": 1.1456, "atan": 2.0}  # 25 %-75 % rise in units of hwhm
 
 # types with a 4th parameter p<k>_shape: name, start value, min, max
 SHAPE_PARAMS = {
@@ -398,7 +414,7 @@ class FitModel:
                 continue
             val = integ(h.value, w.value, params[pre + "shape"].value) \
                 if kind in SHAPE_PARAMS else integ(h.value, w.value)
-            if kind == "edge":  # integral = step height
+            if kind in STEP_TYPES:  # integral = step height
                 out.append((val, h.stderr if h.stderr else np.nan))
                 continue
             rel = 0.0

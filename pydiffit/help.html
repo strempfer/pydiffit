@@ -245,6 +245,7 @@ height <i>h</i>, center <i>c</i> and width <i>w</i>, the half width at half maxi
   <tr><td><code>pearson7</code></td><td>Pearson VII h/[1 + ((x−c)/w)²·(2^(1/m) − 1)]^m with m = <code>shape</code>; m = 1 Lorentzian, large m Gaussian</td><td>closed form</td></tr>
   <tr><td><code>splitgauss</code></td><td>asymmetric Gaussian, half width w·(1 − a) left and w·(1 + a) right of c, a = <code>shape</code> (−0.9 … 0.9); w is the mean half width</td><td>as Gaussian</td></tr>
   <tr><td><code>edge</code></td><td>knife-edge scan: error-function step h/2·[1 + erf(√ln2·(x−c)/w)], the integral of a Gaussian beam of half width w; h &lt; 0 for a falling edge</td><td>|h|, the step</td></tr>
+  <tr><td><code>atan</code></td><td>arctan step h·[½ + arctan((x−c)/w)/&pi;], e.g. an XAS absorption edge: the integral of a Lorentzian of half width w (core-hole lifetime); h &lt; 0 for a falling step</td><td>|h|, the step</td></tr>
 </table>
 <p>The last three types have a fourth parameter <code>p<i>k</i>_shape</code> in the parameter table and the
 report; it can be fixed, bounded and plotted in the batch window like the others.</p>
@@ -256,6 +257,11 @@ at the level left of the first edge. If <i>N</i> is larger than the number of st
 edge model estimate each scan the same way.
 After the fit, <i>center</i> is the beam position and the <i>full width</i> in the report (2w) is the beam
 FWHM, assuming a Gaussian beam profile (σ = FWHM / 2.355).</p>
+<p><b>XAS edges.</b> Choose type <code>atan</code> (Lorentzian broadening) or <code>edge</code> (Gaussian broadening)
+and press <i>Estimate</i>: the step height is the edge jump, the center the edge energy. Add a <code>lorentz</code> or
+<code>pvoigt</code> peak for the white line (its center can be tied to the edge), and use the background for the
+pre-edge slope. In the batch results the "integral" of a step is its height, so the edge jump can be followed against
+temperature, field or energy.</p>
 <p>The report gives the integrated intensity with its error, including the height-width correlation,
 for every type that has an integral.</p>
 

@@ -57,7 +57,8 @@ from .session import SessionMixin
 from .dataops import (COMBINE_OPS, average, average_scans, combine, mu_from_fluorescence,
                       tabulated_mu, transform)
 from .estimate import edge_guess, edge_guesses, find_peak_guesses, power_guess
-from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, FitModel, compile_user_function, edge_derivative,
+from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, STEP_RISE, STEP_TYPES, FitModel,
+                     atan_derivative, compile_user_function, edge_derivative,
                      peak_suffixes, summation)
 from .readers import (
     EMPTY,
@@ -1032,7 +1033,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.params[f"p{k}_height"].value = height if height is not None else ytop - bg
         self.params[f"p{k}_center"].value = center
         self.params[f"p{k}_hwhm"].value = hwhm
-        if kind == "edge" and height is None and self.x is not None:
+        if kind in STEP_TYPES and height is None and self.x is not None:
             self.edge_start(k, center)
         if kind in ("power", "powerbelow") and height is None and self.x is not None:
             self.apply_power_guess(k, center)
@@ -1055,7 +1056,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         m = self.mask()
         if m.sum() < 3:
             return
-        lo, h, c, w = edge_guess(self.x[m], self.y[m], center)
+        lo, h, c, w = edge_guess(self.x[m], self.y[m], center,
+                                 STEP_RISE.get(self.model.peaks[k - 1], 1.1456))
         vals = {f"p{k}_height": h, f"p{k}_center": c, f"p{k}_hwhm": w}
         if len(self.model.peaks) == 1:
             vals.update(bg0=lo, bg1=0.0, bg2=0.0)
@@ -1236,12 +1238,13 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             if not self.apply_power_guess(1):
                 self.set_status("Estimate: no power law found (needs 3 positive points).")
                 return
-        elif kind == "edge":  # knife-edge scan: steps, estimated as steps
-            lo, guesses = edge_guesses(self.x[m], self.y[m], n, err=self.e[m])
+        elif kind in STEP_TYPES:  # knife-edge scan, XAS edge: estimated as steps
+            lo, guesses = edge_guesses(self.x[m], self.y[m], n, err=self.e[m],
+                                       rise=STEP_RISE[kind])
             if not guesses:
                 self.set_status("Estimate: no edge found.")
                 return
-            self.model.peaks = ["edge"] * min(len(guesses), 10)
+            self.model.peaks = [kind] * min(len(guesses), 10)
             self.params = self.model.make_params()
             self.params["bg0"].value = lo
             for k, (h, c, w) in enumerate(guesses[:10], start=1):
@@ -1875,10 +1878,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         its Gaussian beam profile."""
         kind = self.model.peaks[k]
         P = self.params
-        if kind == "edge":
+        if kind in STEP_TYPES:
             h, c, w = (P[f"p{k + 1}_{s}"].value for s in PARAM_SUFFIXES)
             if deriv:
-                return edge_derivative(xf, h, c, w)
+                return (edge_derivative if kind == "edge" else atan_derivative)(xf, h, c, w)
             base = float(self.model.evaluate(P, np.array([c]))[0]) - h / 2
             return base + self.model.peak_curve(k, P, xf)
         curve = self.model.peak_curve(k, P, xf)
@@ -2464,13 +2467,15 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             return
         self.params = copy.deepcopy(start)
         self.model.peaks = list(start_peaks)
-        edges = set(start_peaks) == {"edge"} if start_peaks else self.cb_type.get() == "edge"
-        if edges:  # knife-edge series: count and estimate steps, not peaks
-            lo, guesses = edge_guesses(self.x[m], self.y[m], nfix, err=self.e[m])
+        kinds = set(start_peaks) if start_peaks else {self.cb_type.get()}
+        step = next(iter(kinds)) if len(kinds) == 1 and kinds <= set(STEP_TYPES) else None
+        if step:  # knife-edge or XAS series: count and estimate steps, not peaks
+            lo, guesses = edge_guesses(self.x[m], self.y[m], nfix, err=self.e[m],
+                                       rise=STEP_RISE[step])
             if not guesses:
                 return
-            if len(guesses) != len(start_peaks):  # other number: fresh model of edges
-                self.model.peaks = ["edge"] * min(len(guesses), 10)
+            if len(guesses) != len(start_peaks):  # other number: fresh model of steps
+                self.model.peaks = [step] * min(len(guesses), 10)
                 self.params = self.model.make_params()
             vals = {"bg0": lo, "bg1": 0.0, "bg2": 0.0}
             for k, (h, c, w) in enumerate(guesses[:10], start=1):
