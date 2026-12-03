@@ -210,6 +210,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "other runs, Write fit results (FITRES), selected scan marked, fit "
                      "results first in the table; Follow retries files being written; "
                      "NeXus and NSLS-II SPEC improvements."),
+        ("Dec 2026", "pydiffit 0.9.0: simultaneous fit of a series with shared "
+                     "parameters; procedures (save, load, run, also pydiffit --run without "
+                     "a window); Append to results table removed."),
     ]
 
     def open_help(self, anchor=""):
