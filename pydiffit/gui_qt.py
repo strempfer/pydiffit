@@ -1548,11 +1548,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
                          button("Table", self.show_table),
                          button("Write fit results", self.write_fit_results,
                                 tip="the plotted quantities against x, with errors, as a "
-                                    "column file that opens like a scan (diffit FITRES)"),
-                         button("Stokes fit", self.stokes_fit,
-                                tip="polarization analysis: I0 (1 + P1 cos 2η′ + P2 sin 2η′) "
-                                    "fitted to the plotted quantity against x = η′ "
-                                    "(analyzer rotation, degrees); P1, P2, |P3|")))
+                                    "column file that opens like a scan (diffit FITRES)")))
         L.addWidget(hbox(button("Save results", self.save_results),
                          button("Load results", self.master_app.load_batch_results),
                          button("Send to main window", self.send_to_main,

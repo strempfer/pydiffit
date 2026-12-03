@@ -918,10 +918,10 @@ def test_stokes_fit_formula():
         stokes_fit([0, 90, 0, 90, 180], [3, 1, 3, 1, 3])
 
 
-def test_stokes_fit_results_window(monkeypatch):
-    """Stokes fit in the batch results window: the plotted integral against the
-    analyzer rotation md:huber_euler_ana_eta; curve and text box drawn; Select scans
-    is respected; main window and Ask Claude give the same."""
+def test_stokes_fit_main_window(monkeypatch):
+    """Stokes fit in the main window on the integral against the analyzer rotation
+    md:huber_euler_ana_eta sent from the batch results (Select scans respected); the
+    curve is drawn; Ask Claude gives the same."""
     pytest.importorskip("PySide6")
     monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
     from pydiffit import common
@@ -945,15 +945,12 @@ def test_stokes_fit_results_window(monkeypatch):
         t_.results_plot("md:huber_euler_ana_eta", ["p1_integral"])
         bw = w.results_window
         bw.set_row_filter("scan_number", None, 50)  # leaves out the outlier
-        r = bw.stokes_fit(show=False)
+        bw.send_to_main()
+        r = w.stokes_fit_shown(show=False)
         assert r["P1"] == pytest.approx(0.4) and r["P2"] == pytest.approx(0.2)
-        texts = [x.get_text() for x in bw.fig.axes[0].texts]
-        assert any("P1 = 0.400 ±" in x for x in texts)
-        assert any(line.get_label() == "Stokes fit" for line in bw.fig.axes[0].lines)
+        assert any(line.get_label() == "Stokes fit" for line in w.ax.lines)
         assert t_.stokes_fit()["P3"] == pytest.approx(np.sqrt(1 - 0.2))
-        bw.send_to_main()  # main window: same result on the data sent there
-        assert w.stokes_fit_shown(show=False)["P1"] == pytest.approx(0.4)
-        assert t_.stokes_fit(where="main")["P2"] == pytest.approx(0.2)
+        assert not hasattr(bw, "stokes_fit")  # no Stokes fit in the batch results window
     finally:
         w.close()
 

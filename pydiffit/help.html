@@ -428,13 +428,15 @@ or in a script:</p>
   <li>Batch-fit the pth scans (one peak).</li>
   <li>In the batch results window choose x = <i>other / metadata</i> <code>md:huber_euler_ana_eta</code> (or
       <code>md:huber_hp_ana_eta</code>) and plot the integral.</li>
-  <li>Press <i>Stokes fit</i>: the curve is drawn with P1, P2 and |P3|, and a report gives I0, P1, P2,
+  <li><i>Send to main window</i>, then <i>Fit &gt; Stokes fit (&eta;&prime; scan of the polarization analyzer)</i>:
+      the curve is drawn, and a report gives I0, P1, P2,
       P<sub>lin</sub> = &radic;(P1&sup2;+P2&sup2;), the angle &psi; = &frac12;&nbsp;atan2(P2, P1), |P3| = &radic;(1 &minus; P1&sup2; &minus; P2&sup2;)
       and &chi;&sup2;<sub>red</sub>, with errors (including the P1&ndash;P2 correlation).</li>
 </ol>
 <p>&eta;&prime; is in degrees; at least three different &eta;&prime; values (modulo 180&deg;) are needed, e.g. 0, 45, 90,
-135&deg;. |P3| assumes a fully polarized beam; its sign is not measured. <i>Select scans</i> and failed fits are
-respected. The same fit is under <i>Fit &gt; Stokes fit</i> for data shown in the main window (e.g. sent there).</p>
+135&deg;. |P3| assumes a fully polarized beam; its sign is not measured. Only the good fits, and with <i>Select
+scans</i> only the selected ones, are sent; the fit range and exclusions of the main window apply. An &eta;&prime; scan
+measured at the peak can be fitted the same way directly.</p>
 
 <h2 id="batchwin">Batch results window</h2>
 <ul>
