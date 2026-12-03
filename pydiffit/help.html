@@ -81,7 +81,7 @@ ol li, ul li { margin: 3px 0; }
 <h1>pydiffit</h1>
 <p class="sub">Peak fitting and display of diffraction scans. A Python port of DIFFIT
 by Thomas Brückel and Mary Vrtis, extended for SPEC and Bluesky HDF5 data by Jörg Strempfer,
-Argonne National Laboratory. Version 0.9.0.</p>
+Argonne National Laboratory. Version 0.9.1.</p>
 
 <h2 id="overview">Overview</h2>
 <p>pydiffit fits up to ten peaks at a time on a polynomial background. It reads SPEC files, folders of Bluesky HDF5 scans from APS POLAR,
@@ -110,7 +110,7 @@ conda env create -f environment.yml      # once
 conda activate pydiffit
 python -m pip install -e .               # optional: a 'pydiffit' command
 ./pydiffit.sh [file or folder]           # or: pydiffit [file or folder]</pre>
-<p>Update with <code>git pull</code>. <code>git checkout v0.9.0</code> gives a released version.
+<p>Update with <code>git pull</code>. <code>git checkout v0.9.1</code> gives a released version.
 Without git, download a ZIP on the GitHub page (<i>Code &gt; Download ZIP</i>), unpack it and continue with <code>conda env create</code>.
 <code>environment-git.yml</code> creates the environment with pydiffit in one command:
 <code>conda env create -f environment-git.yml</code>.</p>
@@ -622,6 +622,7 @@ It comes as is, without warranty. The full text is in the file <code>LICENSE</co
   <tr><td>Dec 2026</td><td>pydiffit 0.8.4: the batch results window lists only metadata with strong changes by default; <i>show all</i> or both boxes off (moderate) list more, fluctuating encoder readbacks are left out; after <i>Remove</i> the next fit is shown in the main window; shorter notes in the Batch run dialog.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.8.5: batch results window: <i>Select scans</i> by the range of any quantity, <i>Compare with</i> saved results of other runs, <i>Write fit results</i> (diffit FITRES: a column file that opens like a scan, with x errors), the selected scan marked in the plot, &chi;&sup2;<sub>red</sub> in the scan list, total intensity and fit results first in the table, one table window; data columns always offered as x; batch peak matching starts new peaks only for scans with several peaks; <i>Follow new scans</i> retries files still being written, <i>fit + add</i> estimates first with <i>auto estimate</i>; NeXus (.nxs) and NSLS-II 4-ID SPEC files: signal/axes, monitor and temperatures; Home/End in text fields on macOS.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.0: <a href="#global">simultaneous fit</a> of a series with shared parameters (e.g. a common width for all scans) as a Batch run type; <a href="#procedure">procedures</a>: save the analysis of a series (model, fit range, data settings, batch settings) as <code>p&lt;scan&gt;.json</code>, load it back into the window or run it on other scans, also without a window (<code>pydiffit --run</code>); the Batch run dialog starts from the last settings and writes the marked scans into the select field; <i>Append to results table</i> removed (use <i>Write fit results</i> or <i>Save CSV</i>).</td></tr>
+  <tr><td>Dec 2026</td><td>pydiffit 0.9.1: on PyPI, installed with <code>python -m pip install pydiffit</code>.</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
 corrections, so results can be compared with fits made with the Fortran program.</p>

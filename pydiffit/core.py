@@ -213,6 +213,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         ("Dec 2026", "pydiffit 0.9.0: simultaneous fit of a series with shared "
                      "parameters; procedures (save, load, run, also pydiffit --run without "
                      "a window); Append to results table removed."),
+        ("Dec 2026", "pydiffit 0.9.1: on PyPI: python -m pip install pydiffit."),
     ]
 
     def open_help(self, anchor=""):
