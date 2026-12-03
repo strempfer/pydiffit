@@ -30,7 +30,8 @@ dependencies = ["numpy>=1.22", "scipy>=1.8", "matplotlib>=3.5", "lmfit>=1.2", "h
 test = ["pytest"]
 mcp = ["mcp>=1.2"]
 xraydb = ["xraydb"]
-all = ["mcp>=1.2", "xraydb"]
+images = ["pyqtgraph>=0.13", "hdf5plugin>=4"]
+all = ["mcp>=1.2", "xraydb", "pyqtgraph>=0.13", "hdf5plugin>=4"]
 
 [project.urls]
 Homepage = "https://github.com/strempfer/pydiffit"
