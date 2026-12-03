@@ -68,7 +68,8 @@ class _Backend:
     """Set by the GUI with set_backend(): showerror/showinfo(title, msg),
     askopenfilename/asksaveasfilename/askdirectory(**kw), askstring(title, prompt,
     initialvalue=, parent=), form(master, title, fields, note) -> list or None,
-    text_window(master, title, text), batch_window(master, rows, peaks, **kw)."""
+    text_window(master, title, text), batch_window(master, rows, peaks, **kw),
+    image_window(master, scan, path)."""
 
     impl = None
 
@@ -104,3 +105,7 @@ def BatchWindow(master, rows, peaks=None, raw_rows=None, assignments=None,  # no
                 title="Batch fit results"):
     return _Backend.impl.batch_window(master, rows, peaks, raw_rows=raw_rows,
                                       assignments=assignments, title=title)
+
+
+def ImageWindow(master, scan, path):  # noqa: N802
+    return _Backend.impl.image_window(master, scan, path)

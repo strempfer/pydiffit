@@ -41,6 +41,7 @@ from .common import (
     NONE,
     BatchWindow,
     FormDialog,
+    ImageWindow,
     TextWindow,
     filedialog,
     fmt,
@@ -124,6 +125,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.path = None
         self.batch_link = None  # (batch window, row dict) shown via a click in batch results
         self.results_window = None  # the one batch fit results window
+        self.image_window = None  # the detector image window, while it is open
         self.x = self.y = self.e = self.counts = None
         self.model = FitModel(peaks=[], bg_order=1)
         self.params = self.model.make_params()
@@ -215,6 +217,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "parameters; procedures (save, load, run, also pydiffit --run without "
                      "a window); Append to results table removed."),
         ("Dec 2026", "pydiffit 0.9.1: on PyPI: python -m pip install pydiffit."),
+        ("Dec 2026", "pydiffit 0.9.2: detector images (ROI): the area-detector frames beside "
+                     "a Bluesky scan, with a frame slider and an ROI whose sum becomes a "
+                     "column of the scan, so the intensity can be re-made with an ROI of "
+                     "your own instead of the one the beamline summed over."),
     ]
 
     def open_help(self, anchor=""):
@@ -534,6 +540,86 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             messagebox.showinfo("HDF5 tree", "The current scan is not from an HDF5 file.")
             return
         TextWindow(self, f"HDF5 tree: {os.path.basename(path)}", hdf5_tree(path))
+
+    def open_images(self):
+        """Show the area-detector frames belonging to the current scan.
+
+        The frames are not in the scan file: an areaDetector writer puts them in
+        a file of its own beside it (eiger/scan_000310.h5), and the scan file
+        keeps only the totals the EPICS stats plugins made of them while the scan
+        ran, over an ROI that is recorded nowhere.  The window re-sums the frames
+        over an ROI chosen here instead.
+        """
+        from .images import image_path_for_scan
+
+        path = getattr(self.scan, "path", None) or self.path
+        if not path or not os.path.isfile(path) or not is_hdf5(path):
+            messagebox.showinfo("Detector images", "The current scan is not from an HDF5 file.")
+            return
+        images = image_path_for_scan(path)
+        if not images:
+            messagebox.showinfo(
+                "Detector images",
+                f"No detector file belongs to {os.path.basename(path)}.\n\n"
+                "The scan recorded no area-detector frames, or the file they went "
+                "to was left behind when the data was copied.")
+            return
+        old = self.image_window
+        if old is not None and old.is_open() and old.stack.path == images:
+            old.raise_window()  # already showing these frames
+            return
+        try:
+            win = ImageWindow(self, self.scan, images)
+        except Exception as exc:  # unreadable file, pyqtgraph missing, ...
+            messagebox.showerror("Detector images", str(exc))
+            return
+        self.image_window = win
+        win.raise_window()
+
+    def add_roi_column(self, scan, values, note=""):
+        """Put per-frame ROI sums into ``scan`` as a new column and show them.
+
+        The column goes into the scan's own columns dict, so it is offered in the
+        drop-downs like any other and can be fitted.  It is never written to the
+        file.  It survives Reload, which hands back the cached scan, but not a
+        scan read afresh -- another folder, or the file changing on disk.  A
+        session records the column shown, not its numbers, so it does not bring
+        the column back either; 'Write data + fit' is what keeps the numbers.
+        Returns the name it was given, or None.
+        """
+        values = np.asarray(values, float)
+        n = len(next(iter(scan.columns.values()), ()))
+        if len(values) != n:
+            # 1:1 everywhere seen so far, including dichroic scans, where a
+            # 41-point scan has 82 rows and 82 frames.  Where it is not, the
+            # frames would have to be matched to the points by time.
+            messagebox.showerror(
+                "Detector images",
+                f"The detector file has {len(values)} frames but the scan has {n} "
+                "points, so the ROI sums cannot be used as a column.")
+            return None
+
+        name = "eiger_roi"
+        k = 1
+        while name in scan.columns:
+            k += 1
+            name = f"eiger_roi_{k}"
+        scan.columns[name] = values
+        # Poisson errors of a sum of counts; a sum of 0 would give a zero error
+        # and an infinite weight in the fit, so the floor is one count.
+        scan.columns[name + "_err"] = np.sqrt(np.maximum(values, 1.0))
+        scan.meta["error_column"] = name + "_err"  # the convention select_scan reads
+
+        if scan is self.scan:
+            self.user_cols.discard("y")
+            self.user_cols.discard("err")
+            self.select_scan()
+            self.cb["y"].set(name)
+            self.cb["err"].set(name + "_err")
+            self.column_chosen("y")
+        self.set_status(f"Added column '{name}'{' (' + note + ')' if note else ''}; "
+                        "it is not written to the file")
+        return name
 
     def step_scan(self, d):
         """Prev (d = -1) / Next (d = 1), by the number of scans in the step field."""

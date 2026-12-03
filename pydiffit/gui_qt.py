@@ -521,6 +521,16 @@ class QtBackend:
         self.main._windows.append(w)
         return w
 
+    def image_window(self, master, scan, path):
+        from .gui_images import PYQTGRAPH_HINT, ImageWindowQt
+
+        try:
+            w = ImageWindowQt(self.main, scan, path)
+        except ImportError as exc:  # pyqtgraph is an optional dependency
+            raise RuntimeError(f"{PYQTGRAPH_HINT}\n\n({exc})") from exc
+        self.main._windows.append(w)
+        return w
+
 
 class HistoryLine(W.QLineEdit):
     """Line edit whose Up/Down keys step through earlier entries."""
@@ -584,6 +594,7 @@ class App(Core, W.QMainWindow):
         self.recent_menu = m.addMenu("Open recent")
         self._action(m, "Reload (also finds new scans)", self.reload, "Ctrl+R")
         self._action(m, "HDF5 tree...", self.inspect_hdf5)
+        self._action(m, "Detector images (ROI)...", self.open_images)
         m.addSeparator()
         self._action(m, "Open session...", self.open_session)
         self._action(m, "Save session...", self.save_session, "Ctrl+S")
@@ -645,6 +656,7 @@ class App(Core, W.QMainWindow):
         self._action(m, "pydiffit Help", lambda: self.open_help())
         for label, anchor in (("Installation", "install"), ("Quick start", "quick"),
                               ("Peak types", "model"),
+                              ("Detector images (ROI)", "images"),
                               ("Batch fitting", "batch"),
                               ("Ask Claude", "ask"),
                               ("diffit commands in pydiffit", "commands")):

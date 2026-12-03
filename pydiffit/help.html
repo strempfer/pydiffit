@@ -180,6 +180,40 @@ aborted before the first point are skipped.</p>
   <li>All numeric <code>%p</code> parameters, such as motor positions, Wavelength, Ring current and sample_time, become metadata. Temperature columns such as <code>temperature_s</code> appear in the batch window, with the sample sensor first.</li>
   <li>Files without a <code>%d</code> data section, from aborted scans, are skipped. Processed tables with only a data section are read too.</li>
 </ul>
+<h3 id="images">Detector images: intensity from your own ROI</h3>
+<p>An area detector does not write its frames into the scan file. They go to a file of their own beside
+it, such as <code>eiger/scan_000310.h5</code>, and the scan file keeps only the totals the EPICS stats
+plugins made of them while the scan ran (<code>eiger_stats1_total</code> and so on). Those totals were
+summed over an ROI chosen at the beamline, and that ROI is not recorded anywhere. If it sat in the
+wrong place, or was larger or smaller than the peak deserved, the scan can only be put right by going
+back to the frames.</p>
+<p><i>File &gt; Detector images (ROI)...</i> opens them:</p>
+<ul>
+  <li>The frames are shown one at a time with a slider, which also reads out the scan's X value at that
+  point. <i>log</i> shows log(1 + counts), for a weak feature beside a strong peak.</li>
+  <li>The yellow rectangle is the ROI. Drag or resize it on the image, or type its <i>centre</i> and
+  <i>width</i> in x and y. The two always agree; the pixel range and the pixel count are in the status
+  line.</li>
+  <li>It starts on a rectangle saved in the file if there is one, otherwise 20 × 20 pixels on the beam
+  centre the detector recorded. The beam centre is where the beamline's own ROI usually sits.</li>
+  <li><i>Add column to the scan</i> sums the ROI over every frame and puts the result in the scan as
+  <code>eiger_roi</code>, with <code>eiger_roi_err</code> (square root of the counts) as its error
+  column. Both are selected at once, so the new intensity is plotted and ready to fit.</li>
+  <li>Add a second ROI and it becomes <code>eiger_roi_2</code>, so two ROIs can be compared in one plot
+  instead of replacing each other.</li>
+  <li>Pixels the detector could not measure &mdash; module gaps, masked pixels, written as negative
+  numbers &mdash; count as zero. One gap crossing the ROI would otherwise swamp the signal.</li>
+</ul>
+<div class="note">The new column is never written to the data file. It survives <i>Reload</i>, which
+hands back the scan already read, but not a scan read afresh &mdash; another folder, or the file
+changing on disk. A session records which column was shown, not its numbers, so it does not bring the
+column back either. To keep the numbers, <i>Write data + fit...</i> while it is plotted; otherwise
+just open the images again and re-add the ROI, which takes a second.</div>
+<p>This needs the <code>hdf5plugin</code> and <code>pyqtgraph</code> packages
+(<code>pip install pydiffit[images]</code>, or <code>conda install -c conda-forge hdf5plugin
+pyqtgraph</code>). The frames are compressed with bitshuffle/LZ4, which HDF5 cannot decode without the
+first; the window says which one is missing. The rest of pydiffit works without both.</p>
+
 <h3>Other formats</h3>
 <ul>
   <li><b>NeXus or HDF5 files with several entries:</b> each top-level group is one scan (extensions <code>.nxs</code>, <code>.nx5</code>, <code>.h5</code>, <code>.hdf5</code>, <code>.hdf</code>; also in a folder of scans). The NeXus attributes <code>@default</code>, <code>@signal</code> and <code>@axes</code> pick X and Y (without <code>@default</code> the NXdata group is used); the data of an NXmonitor group is the monitor, and the NXsample temperature is a temperature for the batch results.</li>

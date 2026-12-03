@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 
 import h5py
@@ -523,9 +524,8 @@ def test_fio_online_prefixed_columns(tmp_path):
 EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "examples", "temperature_series.h5")
 
 
-def _qt_batch(monkeypatch, path=EXAMPLE, scans=(0, 1, 2), groups=""):
-    """Qt main window (offscreen, dialogs fail the test) with a 1-peak batch fit of
-    `scans`; returns (core module, main window, batch window)."""
+def _qt_app(monkeypatch, path=EXAMPLE, scans=(0,)):
+    """Qt main window (offscreen, dialogs fail the test) showing scans[0] of `path`."""
     pytest.importorskip("PySide6")
     monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
     from pydiffit import core
@@ -543,6 +543,15 @@ def _qt_batch(monkeypatch, path=EXAMPLE, scans=(0, 1, 2), groups=""):
         time.sleep(0.01)
     assert len(w.scans) > max(scans)
     w.show_scan_index(scans[0])
+    return w
+
+
+def _qt_batch(monkeypatch, path=EXAMPLE, scans=(0, 1, 2), groups=""):
+    """Qt main window (offscreen, dialogs fail the test) with a 1-peak batch fit of
+    `scans`; returns (core module, main window, batch window)."""
+    from pydiffit import core
+
+    w = _qt_app(monkeypatch, path, scans)
     w.estimate(quiet=True, n=1)
     monkeypatch.setattr(core, "FormDialog", lambda *a, **k: core._FormResult(
         [w.BATCH_RUN[0], w.BATCH_START[1], "as found in each scan", "5, 5", "", groups, w.BATCH_MODEL[0]]))
@@ -1976,4 +1985,378 @@ def test_terminal_bridge(monkeypatch, tmp_path):
         agent.unpublish(file, url)
         assert not os.path.exists(file)
     finally:
+        w.close()
+
+
+# ====== detector images (ROI sums from the area-detector file)
+def _eiger_file(path, n, ny=40, nx=50, beam=None, rois=None):
+    """A detector file like the one areaDetector writes beside a master.
+
+    Uncompressed on purpose: the real files are bitshuffle/LZ4 and need
+    hdf5plugin, which the tests must not depend on.  The stack counts up so
+    every ROI sum is known in closed form, and frame 0 carries a masked pixel
+    (negative, as the detector writes them) that must not reach the sum.
+    """
+    stack = np.arange(n * ny * nx, dtype=np.int32).reshape(n, ny, nx)
+    stack[0, 0, 0] = -1
+    with h5py.File(path, "w") as f:
+        e = f.create_group("entry")
+        e.attrs["NX_class"] = "NXentry"
+        d = e.create_group("data")
+        d["data"] = stack
+        if beam:
+            nd = e.create_group("instrument/NDAttributes")
+            nd["BeamCenterX"] = np.full(n, float(beam[0]))
+            nd["BeamCenterY"] = np.full(n, float(beam[1]))
+        for name, (x, y, w, h) in (rois or {}).items():
+            ds = d.require_group("rois").create_dataset(name, data=np.zeros(1))
+            ds.attrs.update(x=float(x), y=float(y), w=float(w), h=float(h))
+    return stack
+
+
+def _master_with_images(tmp_path, n=5, recorded="eiger/scan_000001.h5", link=False, **kw):
+    """A Bluesky master plus the detector file it names; returns both paths."""
+    master = tmp_path / "scan_000001_master.hdf"
+    _bluesky_file(master, "huber_euler_mu", n, 10.0)
+    images = tmp_path / "eiger" / "scan_000001.h5"
+    images.parent.mkdir(exist_ok=True)
+    stack = _eiger_file(images, n, **kw)
+    with h5py.File(master, "r+") as f:
+        if recorded is not None:
+            f["entry/instrument/bluesky/metadata/detectors_file_relative_path"] = \
+                f"eiger: {recorded}\n"
+        if link:
+            f["entry/externals/eiger"] = h5py.ExternalLink("eiger/scan_000001.h5",
+                                                           "/entry/instrument")
+    return str(master), str(images), stack
+
+
+def test_image_path_from_recorded_relative_path(tmp_path):
+    from pydiffit.images import image_path_for_scan
+
+    master, images, _ = _master_with_images(tmp_path)
+    assert os.path.samefile(image_path_for_scan(master), images)
+
+
+def test_image_path_from_external_link(tmp_path):
+    from pydiffit.images import image_path_for_scan
+
+    master, images, _ = _master_with_images(tmp_path, recorded=None, link=True)
+    assert os.path.samefile(image_path_for_scan(master), images)
+
+
+def test_image_path_absolute_recorded_path_stays_beside_the_master(tmp_path):
+    """A copied dataset must open its own frames, not the beamline's.
+
+    An absolute path is reduced to its basename, so the file is looked for
+    beside the master; joining it unchanged would quietly reopen the original
+    while that mount is still visible.
+    """
+    from pydiffit.images import image_path_for_scan
+
+    master, images, _ = _master_with_images(tmp_path,
+                                            recorded="/beamline/gone/frames_xyz.h5")
+    beside = os.path.join(tmp_path, "frames_xyz.h5")
+    os.replace(images, beside)  # a name the <stem>.h5 convention cannot guess
+    assert os.path.samefile(image_path_for_scan(master), beside)
+
+
+def test_image_path_none_when_the_scan_wrote_no_frames(tmp_path):
+    """'{}' is what a scan without an area detector records."""
+    from pydiffit.images import image_path_for_scan
+
+    master = tmp_path / "scan_000007_master.hdf"
+    _bluesky_file(master, "huber_euler_mu", 5, 10.0)
+    with h5py.File(master, "r+") as f:
+        f["entry/instrument/bluesky/metadata/detectors_file_relative_path"] = "{}\n"
+    assert image_path_for_scan(str(master)) is None
+
+
+def test_default_roi_is_the_beam_centre(tmp_path):
+    from pydiffit.images import DEFAULT_ROI_WIDTH, ImageStack
+
+    _, images, _ = _master_with_images(tmp_path, beam=(30, 12))
+    stack = ImageStack(images)
+    assert stack.beam_center == (30.0, 12.0)
+    assert stack.default_roi() == (30.0, 12.0, DEFAULT_ROI_WIDTH, DEFAULT_ROI_WIDTH)
+    stack.close()
+
+
+def test_default_roi_falls_back_to_the_frame_centre(tmp_path):
+    from pydiffit.images import ImageStack
+
+    _, images, _ = _master_with_images(tmp_path)  # no beam centre written
+    stack = ImageStack(images)
+    assert stack.beam_center is None
+    assert stack.default_roi()[:2] == (25.0, 20.0)  # nx / 2, ny / 2
+    stack.close()
+
+
+def test_stored_roi_wins_and_becomes_centre_and_width(tmp_path):
+    """areaDetector stores a corner and a size; pydiffit shows a centre."""
+    from pydiffit.images import ImageStack
+
+    _, images, _ = _master_with_images(tmp_path, beam=(30, 12),
+                                       rois={"roi1": (10, 4, 6, 8)})
+    stack = ImageStack(images)
+    assert stack.default_roi() == (13.0, 8.0, 6.0, 8.0)
+    stack.close()
+
+
+def test_roi_sums_match_the_frames(tmp_path):
+    from pydiffit.images import ImageStack
+
+    _, images, stack_data = _master_with_images(tmp_path, n=4)
+    stack = ImageStack(images)
+    cx, cy, w, h = 10.0, 8.0, 6.0, 4.0
+    got = stack.roi_sums(cx, cy, w, h)
+    want = np.maximum(stack_data, 0)[:, 6:10, 7:13].sum(axis=(1, 2))
+    assert np.array_equal(got, want)
+    stack.close()
+
+
+def test_roi_sums_clip_at_the_frame_edge_and_off_the_detector(tmp_path):
+    from pydiffit.images import ImageStack
+
+    _, images, stack_data = _master_with_images(tmp_path, n=3)
+    stack = ImageStack(images)
+    # half the rectangle hangs off the top left corner
+    assert np.array_equal(stack.roi_sums(2, 2, 8, 8),
+                          np.maximum(stack_data, 0)[:, 0:6, 0:6].sum(axis=(1, 2)))
+    # a sum over nothing is zero, not an error
+    assert np.array_equal(stack.roi_sums(-50, -50, 4, 4), np.zeros(3))
+    assert stack.bbox(-50, -50, 4, 4) == (0, 0, 0, 0)
+    stack.close()
+
+
+def test_roi_sums_are_the_same_after_the_roi_moves_out_of_the_cached_crop(tmp_path):
+    """The crop is an optimisation; moving outside it must re-read, not mislead."""
+    from pydiffit import images as im
+
+    _, path, stack_data = _master_with_images(tmp_path, n=3, ny=400, nx=400)
+    stack = im.ImageStack(path)
+    stack.roi_sums(20, 20, 6, 6)                      # caches a crop near the corner
+    got = stack.roi_sums(380, 380, 6, 6)              # far outside it
+    want = np.maximum(stack_data, 0)[:, 377:383, 377:383].sum(axis=(1, 2))
+    assert np.array_equal(got, want)
+    stack.close()
+
+
+def test_frame_clips_negative_pixels(tmp_path):
+    from pydiffit.images import ImageStack
+
+    _, images, _ = _master_with_images(tmp_path, n=2)
+    stack = ImageStack(images)
+    assert stack.frame(0).min() == 0.0  # the masked pixel was -1
+    stack.close()
+
+
+def test_register_filters_accepts_a_plugin_path(tmp_path, monkeypatch):
+    """hdf5plugin is one way to have the filters; HDF5_PLUGIN_PATH is the other."""
+    from pydiffit import images as im
+
+    monkeypatch.setitem(sys.modules, "hdf5plugin", None)  # import raises ImportError
+    monkeypatch.setenv("HDF5_PLUGIN_PATH", str(tmp_path))
+    assert im.register_filters() is True  # the directory exists, so this is enough
+    monkeypatch.setenv("HDF5_PLUGIN_PATH", str(tmp_path / "nope"))
+    assert im.register_filters() is False
+
+
+def test_uncompressed_frames_read_without_the_filters(tmp_path, monkeypatch):
+    """Only a compressed file needs hdf5plugin; refusing without it would lock
+    users out of files that read perfectly well."""
+    from pydiffit import images as im
+
+    monkeypatch.setitem(sys.modules, "hdf5plugin", None)
+    monkeypatch.setenv("HDF5_PLUGIN_PATH", "")
+    assert im.register_filters() is False
+    _, images, stack_data = _master_with_images(tmp_path, n=3)
+    stack = im.ImageStack(images)
+    assert np.array_equal(stack.roi_sums(10, 8, 6, 4),
+                          np.maximum(stack_data, 0)[:, 6:10, 7:13].sum(axis=(1, 2)))
+    stack.close()
+
+
+def test_a_read_failure_without_the_filters_names_hdf5plugin(tmp_path, monkeypatch):
+    """h5py's own OSError names a plugin directory and nothing else."""
+    from pydiffit import images as im
+
+    monkeypatch.setitem(sys.modules, "hdf5plugin", None)
+    monkeypatch.setenv("HDF5_PLUGIN_PATH", "")
+    assert "hdf5plugin" in im._read_error(OSError("can't open directory: /gone"))
+    monkeypatch.setenv("HDF5_PLUGIN_PATH", str(tmp_path))  # filters are there
+    assert "hdf5plugin" not in im._read_error(OSError("something else"))
+
+
+def test_add_roi_column_shows_it_with_its_errors(monkeypatch, tmp_path):
+    from pydiffit import core
+
+    master, _, _ = _master_with_images(tmp_path, n=21)
+    w = _qt_app(monkeypatch, os.path.dirname(master), scans=(0,))
+    try:
+        scan = w.scan
+        sums = np.arange(21, dtype=float) * 100 + 400
+        name = w.add_roi_column(scan, sums)
+        assert name == "eiger_roi"
+        assert w.cb["y"].get() == "eiger_roi" and w.cb["err"].get() == "eiger_roi_err"
+        assert np.allclose(scan.columns["eiger_roi_err"], np.sqrt(sums))
+        # a second ROI gets its own column rather than overwriting the first
+        assert w.add_roi_column(scan, sums * 2) == "eiger_roi_2"
+    finally:
+        w.close()
+    assert core  # imported for the monkeypatched save_settings
+
+
+def test_add_roi_column_refuses_a_length_that_is_not_the_scan_s(monkeypatch, tmp_path):
+    """Frames and points are 1:1 in every scan seen; where they are not, say so."""
+    from pydiffit.gui_qt import QtBackend
+
+    master, _, _ = _master_with_images(tmp_path, n=21)
+    w = _qt_app(monkeypatch, os.path.dirname(master), scans=(0,))
+    said = []  # after _qt_app, which makes every dialog fail the test
+    monkeypatch.setattr(QtBackend, "showerror", lambda self, t, m, **k: said.append(m))
+    try:
+        assert w.add_roi_column(w.scan, np.zeros(5)) is None
+        assert "5 frames" in said[0] and "21 points" in said[0]
+        assert "eiger_roi" not in w.scan.columns
+    finally:
+        w.close()
+
+
+def test_open_images_says_so_when_there_are_no_frames(monkeypatch, tmp_path):
+    from pydiffit.gui_qt import QtBackend
+
+    master = tmp_path / "scan_000001_master.hdf"
+    _bluesky_file(master, "huber_euler_mu", 11, 10.0)
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    said = []  # after _qt_app, which makes every dialog fail the test
+    monkeypatch.setattr(QtBackend, "showinfo", lambda self, t, m, **k: said.append(m))
+    try:
+        w.open_images()
+        assert "No detector file" in said[0]
+        assert w.image_window is None
+    finally:
+        w.close()
+
+
+def test_closing_the_image_window_while_it_reads_does_not_crash(monkeypatch, tmp_path):
+    """Close during the read: the file must not be shut under the reading loop.
+
+    The progress callback runs processEvents so the window stays alive, which
+    also lets the Close click in.
+    """
+    pytest.importorskip("pyqtgraph")
+    master, _, _ = _master_with_images(tmp_path, n=6)
+    w = _qt_app(monkeypatch, os.path.dirname(master), scans=(0,))
+    try:
+        w.open_images()
+        win = w.image_window
+        assert win is not None
+        read = win.stack.roi_sums
+        monkeypatch.setattr(win.stack, "roi_sums",
+                            lambda *a, **k: (win.close(), read(*a, **k))[1])
+        win.add_column()
+        w._qapp.processEvents()
+        assert w.image_window is None          # it closed, once the read was done
+        assert "eiger_roi" not in w.scan.columns  # and added nothing on the way out
+    finally:
+        if w.image_window is not None:
+            w.image_window.close()
+        w.close()
+
+
+def test_image_window_roi_boxes_and_rectangle_stay_in_step(monkeypatch, tmp_path):
+    """Typing a centre moves the rectangle and dragging it fills the boxes."""
+    pytest.importorskip("pyqtgraph")
+    master, _, _ = _master_with_images(tmp_path, n=4, beam=(30, 12))
+    w = _qt_app(monkeypatch, os.path.dirname(master), scans=(0,))
+    try:
+        w.open_images()
+        win = w.image_window
+        assert win.roi_values() == (30, 12, 20, 20)  # beam centre, default width
+
+        win.sp["cx"].setValue(18)                    # typed in
+        assert win.roi.pos().x() == pytest.approx(8.0)   # 18 - 20/2
+
+        win.roi.setPos([4.0, 6.0])                   # dragged
+        win.boxes_from_roi()
+        assert win.roi_values() == (14, 16, 20, 20)
+
+        sums = win.compute()                         # the sums follow the ROI
+        assert np.array_equal(sums, win.stack.roi_sums(14, 16, 20, 20))
+    finally:
+        w.image_window.close()
+        w.close()
+
+
+def test_bbox_is_exactly_the_requested_width(tmp_path):
+    """Rounding the edges outwards would widen every odd width by a pixel."""
+    from pydiffit.images import ImageStack
+
+    _, images, _ = _master_with_images(tmp_path, n=2, ny=40, nx=50)
+    stack = ImageStack(images)
+    for w in (1, 2, 3, 4, 7, 20, 21):
+        x0, x1, y0, y1 = stack.bbox(25, 20, w, w)
+        assert (x1 - x0, y1 - y0) == (w, w), w
+    # widths 1 and 2 must not land on the same box
+    assert stack.bbox(25, 20, 1, 1) != stack.bbox(25, 20, 2, 2)
+    stack.close()
+
+
+def test_a_single_image_file_is_read_as_one_frame(tmp_path):
+    """A 2-D entry/data/data is one frame of a stack; h5py cannot np.newaxis it."""
+    from pydiffit.images import ImageStack
+
+    img = np.arange(30 * 40, dtype=np.int32).reshape(30, 40)
+    img[0, 0] = -5  # a masked pixel, to be clipped like any other
+    path = tmp_path / "single.h5"
+    with h5py.File(path, "w") as f:
+        f.create_group("entry/data")["data"] = img
+    stack = ImageStack(str(path))
+    assert stack.n_frames == 1 and (stack.ny, stack.nx) == (30, 40)
+    assert stack.frame(0).min() == 0.0
+    assert stack.roi_sums(10, 8, 6, 4) == pytest.approx(
+        [np.maximum(img, 0)[6:10, 7:13].sum()])
+    stack.close()
+
+
+def test_a_bad_detector_file_leaves_no_open_handle(tmp_path):
+    """Every retry would otherwise open and abandon another HDF5 handle."""
+    from pydiffit.images import ImageStack
+
+    _, images, _ = _master_with_images(tmp_path, n=3)
+    stack = ImageStack(images)
+    with h5py.File(images, "r+") as f:   # the dataset disappears under it
+        del f["entry/data/data"]
+    for _ in range(3):
+        with pytest.raises(Exception):
+            stack.frame(0)
+    assert stack._file is None           # nothing was left open
+    stack.close()
+
+
+def test_the_drawn_roi_is_the_roi_that_is_summed(monkeypatch, tmp_path):
+    """Centre +/- width/2 is not where the pixels are: it is half a pixel out at
+    an odd width, and anywhere at all once the ROI is dragged off the detector."""
+    pytest.importorskip("pyqtgraph")
+    master, _, _ = _master_with_images(tmp_path, n=3, ny=40, nx=50, beam=(25, 20))
+    w = _qt_app(monkeypatch, os.path.dirname(master), scans=(0,))
+    try:
+        win = w.open_images() or w.image_window
+
+        def drawn_matches_summed():
+            x0, x1, y0, y1 = win.stack.bbox(*win.roi_values())
+            p, s = win.roi.pos(), win.roi.size()
+            return (p.x(), p.y(), s.x(), s.y()) == (x0, y0, x1 - x0, y1 - y0)
+
+        for cx, cy, side in ((25, 20, 20), (12.5, 8.5, 5), (25, 20, 3)):
+            win.set_roi(cx, cy, side, side)
+            assert drawn_matches_summed(), (cx, cy, side)
+
+        win.roi.setPos([-400, -400])      # dragged clean off the detector
+        win.boxes_from_roi()
+        assert drawn_matches_summed()
+        assert win.roi.pos().x() >= 0 and win.roi.pos().y() >= 0
+    finally:
+        w.image_window.close()
         w.close()
