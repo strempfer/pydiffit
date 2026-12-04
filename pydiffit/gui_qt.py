@@ -816,7 +816,7 @@ class App(Core, W.QMainWindow):
         # as its widest child (set_default_panes) and the scan list shares it
         roi = W.QCheckBox("use ROI")
         roi.setToolTip("Y from the detector frames: sum the ROI below over the frames of "
-                       "every scan shown, as the column 'eiger_roi'.\nScans with frames are "
+                       "every scan shown, as eiger_roi or lamb_roi.\nScans with frames are "
                        "blue in the list; File > Detector images (Ctrl+I) places the ROI.")
         roi.toggled.connect(lambda _on: self.roi_changed(retake_y=True))
         self.var_use_roi = CheckVar(roi)

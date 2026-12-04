@@ -313,47 +313,62 @@ def image_path_for_scan(path):
     if not path or not os.path.isfile(path):
         return None
     folder = os.path.dirname(os.path.abspath(path))
-    recorded_paths = []
-    for recorded in _recorded_image_paths(path):
-        if os.path.isabs(recorded):
-            recorded = os.path.basename(recorded)
-        recorded_paths.append(os.path.join(folder, recorded))
-    candidates = list(recorded_paths)
+    recorded = []
+    for rec in _recorded_image_paths(path):
+        if os.path.isabs(rec):
+            rec = os.path.basename(rec)
+        recorded.append(os.path.join(folder, rec))
 
-    # convention, for a master that recorded nothing usable: <stem>.h5 in any
-    # subdirectory (eiger/, lamb/, ...), or beside the master
+    # What the master records, first: the first of those that holds images (it
+    # names its Vortex or pos_stream file just as it names the camera's, and they
+    # sit at the same path inside).  A short scan still shows its frames.
+    for candidate in dict.fromkeys(recorded):
+        if os.path.isfile(candidate) and not os.path.samefile(candidate, path) \
+                and image_file_frames(candidate) is not None:
+            return candidate
+
+    # Failing that, <stem>.h5 in any subdirectory (eiger/, lamb/, ...) or beside
+    # the master -- only now, because listing a folder of thousands of scans on
+    # the beamline disk is the slow part.  Found only by its name, a file must
+    # also have one frame per scan point: in one run here, 32 'lamb/scan_NNNNNN.h5'
+    # were each a single image taken hours away from the scan of that number.
     stem = scan_stem(path)
     try:
         subs = sorted(e.name for e in os.scandir(folder) if e.is_dir())
     except OSError:
         subs = []
+    points = []  # read once, and only if a file has to prove itself by its frames
     for sub in subs + [""]:
         for ext in (".h5", ".hdf5", ".hdf"):
-            candidates.append(os.path.join(folder, sub, stem + ext))
-
-    # The first that holds images: a master names its Vortex or pos_stream file
-    # just as it names the camera's, and they sit at the same path inside.
-    # A file found only by its name must also have one frame per scan point: a
-    # name proves nothing -- in one run here, 32 'lamb/scan_NNNNNN.h5' were each
-    # a single image taken hours away from the scan of that number.
-    seen = set()
-    points = []  # read once, and only if a file has to prove itself by its frames
-    for candidate in candidates:
-        if candidate in seen or not os.path.isfile(candidate):
-            continue
-        seen.add(candidate)
-        if os.path.samefile(candidate, path):
-            continue
-        frames = image_file_frames(candidate)
-        if frames is None:
-            continue
-        if candidate in recorded_paths:
-            return candidate  # the master says so; a short scan still shows its frames
-        if not points:
-            points.append(scan_points(path))
-        if points[0] is None or frames == points[0]:
-            return candidate
+            candidate = os.path.join(folder, sub, stem + ext)
+            if candidate in recorded or not os.path.isfile(candidate) \
+                    or os.path.samefile(candidate, path):
+                continue
+            frames = image_file_frames(candidate)
+            if frames is None:
+                continue
+            if not points:
+                points.append(scan_points(path))
+            if points[0] is None or frames == points[0]:
+                return candidate
     return None
+
+
+def roi_column(images_path, scan_path=None):
+    """Name of the ROI column made from ``images_path``, after its detector:
+    'eiger_roi' for eiger/scan_000310.h5, 'lamb_roi' for lamb/scan_000107.h5.
+
+    The detector folder is named like the detector in the scan file's own
+    record ('eiger: eiger/...', 'lamb: lamb/...').  A file beside the scan file
+    (the pvapy layout) has no such folder, and is 'det_roi'.
+    """
+    import re
+
+    folder = os.path.dirname(os.path.abspath(images_path))
+    if scan_path and folder == os.path.dirname(os.path.abspath(scan_path)):
+        return "det_roi"
+    name = re.sub(r"\W+", "_", os.path.basename(folder)).strip("_").lower()
+    return f"{name or 'det'}_roi"
 
 
 def scan_stem(path):
@@ -362,37 +377,42 @@ def scan_stem(path):
     return stem[: -len("_master")] if stem.endswith("_master") else stem
 
 
-def folder_has_frames(folder):
-    """Stems in ``folder`` that have detector images, from directory listings.
+def image_folders(folder):
+    """{subdirectory path: stems of its files} for the subdirectories of
+    ``folder`` that hold detector images (eiger/, lamb/), not spectra or
+    streams (vortex/, pos_stream/).
 
-    For marking a scan list: image_path_for_scan is the authoritative answer but
-    opens every master to read its external link, which costs 5.5 s for the 1254
-    scans of one run here and would undo the lazy folder listing entirely.  This
-    looks only at the file names, which is 0.001 s for the same folder and gave
-    the same answer for every one of a 150-scan sample.
-
-    A name is not a promise: the file may still be unreadable, and a master that
-    records a detector file under some other name is missed.  Nothing depends on
-    this being exact -- it decides a colour, and the real resolution happens when
-    the frames are opened.
+    A detector writes the same kind of file for every scan, so one file tells
+    what a subdirectory holds: one open per detector, not one per scan.
     """
-    found = set()
     exts = (".h5", ".hdf5", ".hdf")
+    out = {}
     try:
         subs = [e.path for e in os.scandir(folder) if e.is_dir()]
     except OSError:
-        subs = []
+        return out
     for sub in subs:
-        # A detector writes the same kind of file for every scan, so one file
-        # tells whether this subdirectory holds images (eiger/, lamb/) or
-        # spectra and streams (vortex/, pos_stream/): one open per detector,
-        # not one per scan.
         try:
             names = sorted(n for n in os.listdir(sub) if os.path.splitext(n)[1] in exts)
         except OSError:
             continue
         if names and is_image_file(os.path.join(sub, names[-1])):
-            found.update(os.path.splitext(n)[0] for n in names)
+            out[os.path.abspath(sub)] = {os.path.splitext(n)[0] for n in names}
+    return out
+
+
+def folder_has_frames(folder, folders=None):
+    """Stems in ``folder`` that have a detector-image file, from the file names.
+
+    For marking a scan list as it is listed: image_path_for_scan is the full
+    answer but opens every master, 5.5 s for the 1254 scans of one run here,
+    which would undo the lazy listing; this is a few hundredths of a second.  A
+    name is only a first guess -- see frames_confirmed for the check made once a
+    scan has been read.  ``folders``: image_folders(folder), if already known.
+    """
+    found = set()
+    for stems in (image_folders(folder) if folders is None else folders).values():
+        found |= stems
     try:
         for name in os.listdir(folder):
             stem, ext = os.path.splitext(name)
@@ -401,6 +421,23 @@ def folder_has_frames(folder):
     except OSError:
         pass
     return found
+
+
+def frames_confirmed(path, folders):
+    """Whether the scan file ``path`` really has detector frames to use.
+
+    Cheap when the master records its detector file and that file is in one of
+    the image ``folders`` (image_folders): the master's word, about 2 ms, and no
+    need to open the detector file, which costs ~14 ms on the beamline disk.
+    Otherwise -- a file found only by its name -- the full check, which wants
+    one frame per scan point.
+    """
+    base = os.path.dirname(os.path.abspath(path))
+    for rec in _recorded_image_paths(path):
+        candidate = os.path.join(base, os.path.basename(rec) if os.path.isabs(rec) else rec)
+        if os.path.dirname(os.path.abspath(candidate)) in folders and os.path.isfile(candidate):
+            return True
+    return image_path_for_scan(path) is not None
 
 
 # ----------------------------------------------------------------- the stack

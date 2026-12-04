@@ -445,7 +445,10 @@ class ImageWindowQt(W.QWidget):
         if sums is None:
             return
         cx, cy, w, h = self.roi_values()
-        name = self.master_app.add_roi_column(self.scan, sums, f"roi {cx},{cy} {w}x{h}")
+        from .images import roi_column
+
+        name = self.master_app.add_roi_column(self.scan, sums, f"roi {cx},{cy} {w}x{h}",
+                                              base=roi_column(self.path, self.scan.path))
         if name:
             self.status.setText(f"added '{name}' to the scan: ROI {cx},{cy} {w}x{h}")
 

@@ -2196,12 +2196,12 @@ def test_add_roi_column_shows_it_with_its_errors(monkeypatch, tmp_path):
     try:
         scan = w.scan
         sums = np.arange(21, dtype=float) * 100 + 400
-        name = w.add_roi_column(scan, sums)
+        name = w.add_roi_column(scan, sums, base="eiger_roi")  # as the window passes it
         assert name == "eiger_roi"
         assert w.cb["y"].get() == "eiger_roi" and w.cb["err"].get() == "eiger_roi_err"
         assert np.allclose(scan.columns["eiger_roi_err"], np.sqrt(sums))
         # a second ROI gets its own column rather than overwriting the first
-        assert w.add_roi_column(scan, sums * 2) == "eiger_roi_2"
+        assert w.add_roi_column(scan, sums * 2, base="eiger_roi") == "eiger_roi_2"
     finally:
         w.close()
     assert core  # imported for the monkeypatched save_settings
@@ -2826,5 +2826,73 @@ def test_batch_on_the_roi_refuses_a_frame_count_that_differs(monkeypatch, tmp_pa
     try:
         with pytest.raises(ValueError, match=r"scan_000002 \(5 frames, 21 points\)"):
             w.run_with_roi(w.batch_units([0, 1], ""), True, None, lambda: None)
+    finally:
+        w.close()
+
+
+def test_the_roi_column_is_named_after_the_detector(monkeypatch, tmp_path):
+    from pydiffit.images import roi_column
+
+    assert roi_column("/d/eiger/scan_000001.h5", "/d/scan_000001_master.hdf") == "eiger_roi"
+    assert roi_column("/d/lamb/scan_000001.h5", "/d/scan_000001_master.hdf") == "lamb_roi"
+    assert roi_column("/d/pva_scan_000001.h5", "/d/scan_000001_master.hdf") == "det_roi"
+    _scan_with_files(tmp_path, 1, 21, [("lamb", "lamb/scan_000001.h5", _lambda_frames(21))])
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    try:
+        w.var_use_roi.set(True)
+        w.roi_changed(retake_y=True)
+        assert w.cb["y"].get() == "lamb_roi" and w.cb["err"].get() == "lamb_roi_err"
+        assert "eiger_roi" not in w.scan.columns
+    finally:
+        w.close()
+
+
+def test_batch_on_the_roi_refuses_scans_of_different_detectors(monkeypatch, tmp_path):
+    """eiger_roi and lamb_roi are not one quantity, so not one series."""
+    _scan_with_files(tmp_path, 1, 21, [("eiger", "eiger/scan_000001.h5", _lambda_frames(21))])
+    _scan_with_files(tmp_path, 2, 21, [("lamb", "lamb/scan_000002.h5", _lambda_frames(21))])
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0, 1))
+    try:
+        with pytest.raises(ValueError, match="different detectors.*eiger_roi.*lamb_roi"):
+            w.run_with_roi(w.batch_units([0, 1], ""), True, None, lambda: None)
+        units = w.batch_units([1], "")
+        w.run_with_roi(units, True, None, lambda: None)  # one detector alone is fine
+    finally:
+        w.close()
+
+
+def test_without_the_roi_a_batch_refuses_any_detectors_roi_y(monkeypatch, tmp_path):
+    _scan_with_files(tmp_path, 1, 21, [("lamb", "lamb/scan_000001.h5", _lambda_frames(21))])
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    try:
+        w.var_use_roi.set(True)
+        w.roi_changed(retake_y=True)
+        with pytest.raises(ValueError, match="lamb_roi"):
+            w.run_with_roi(w.batch_units([0], ""), False, None, lambda: None)
+    finally:
+        w.close()
+
+
+def test_blue_by_name_is_withdrawn_once_the_scan_is_read(monkeypatch, tmp_path):
+    """Felix_26-2 scan 305: lamb/scan_000305.h5 exists, so the name says blue,
+    but it is a single image from another time and the master records nothing.
+    Once the background reading reaches the scan, the colour must agree with
+    the image window ('no detector file')."""
+    from PySide6.QtGui import QColor
+
+    _scan_with_files(tmp_path, 1, 21, [("lamb", "lamb/scan_000001.h5", _lambda_frames(21))])
+    _scan_with_files(tmp_path, 2, 21, [("lamb", "lamb/scan_000002.h5", _lambda_frames(1)[0])],
+                     record=False)
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0, 1))
+    try:
+        for _ in range(500):
+            w._qapp.processEvents()
+            if not w.pending_count():
+                break
+        blue = QColor(w.FRAME_COLOR)
+        assert w.lst.w.item(0).foreground().color() == blue      # recorded: confirmed
+        assert w.lst.w.item(1).foreground().color() != blue      # name only, 1 frame
+        from pydiffit.images import image_path_for_scan
+        assert image_path_for_scan(w.scans[1].path) is None      # and they agree
     finally:
         w.close()

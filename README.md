@@ -136,17 +136,11 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
   scan; NeXus `@default/@signal/@axes` pick x and y (else the NXdata group), an NXmonitor
   is the monitor, the NXsample temperature a temperature. *File > HDF5 tree* shows the file layout.
 * ASCII columns, optional header; a 3rd column is offered as the error.
-* **Detector images (ROI)**: an area detector (Eiger, Lambda) writes its frames beside the
-  scan file (`eiger/scan_000310.h5`, `lamb/scan_000107.h5`), and the scan keeps only the
-  totals the EPICS stats plugins
-  made of them over an ROI that is recorded nowhere. Scans with frames are **blue** in the
-  list. The ROI (centre and width, starting 20x20 on the recorded beam centre) sits under
-  the weights; tick *use ROI* and every scan shown is re-made from its frames as
-  `eiger_roi` with its errors, ready to fit. *File > Detector images (ROI)...* (Ctrl+I)
-  shows the frames with a slider, the ROI as a rectangle, and follows the scan list. Batch
-  runs can use the ROI too, and refuse to start if a selected scan has no frames (or not one
-  per point) rather than fit it on another column. Hot pixels count as unmeasured. Needs the `images` extra (`pip install pydiffit[images]`:
-  hdf5plugin, pyqtgraph).
+* **Detector images (ROI)** (Eiger, Lambda): re-sum the area-detector frames, which are
+  in their own file beside the scan, over an ROI of your own. Scans with frames are blue;
+  tick *use ROI* (ROI centre and width under the weights) and Y becomes `eiger_roi` or
+  `lamb_roi`. *File > Detector images* (Ctrl+I) shows the frames; batch runs can use the
+  ROI. Needs `pip install pydiffit[images]` (pyqtgraph, hdf5plugin).
 * Prev / Next step through the scans; the *step* field sets by how many (default 1).
 * Optional monitor normalization (y/mon*norm). Errors default to sqrt(counts).
 

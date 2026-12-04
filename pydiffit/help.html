@@ -185,89 +185,26 @@ aborted before the first point are skipped.</p>
   <li>All numeric <code>%p</code> parameters, such as motor positions, Wavelength, Ring current and sample_time, become metadata. Temperature columns such as <code>temperature_s</code> appear in the batch window, with the sample sensor first.</li>
   <li>Files without a <code>%d</code> data section, from aborted scans, are skipped. Processed tables with only a data section are read too.</li>
 </ul>
-<h3 id="images">Detector images: intensity from your own ROI</h3>
-<p>An area detector does not write its frames into the scan file. They go to a file of their own beside
-it, such as <code>eiger/scan_000310.h5</code> (Eiger) or <code>lamb/scan_000107.h5</code> (Lambda),
-and the scan file keeps only the totals the EPICS stats
-plugins made of them while the scan ran (<code>eiger_stats1_total</code> and so on). Those totals were
-summed over an ROI chosen at the beamline, and that ROI is not recorded anywhere. If it sat in the
-wrong place, or was larger or smaller than the peak deserved, the scan can only be put right by going
-back to the frames.</p>
-<p><b>Which scans have frames.</b> Scans whose detector file is on disk are
-<span style="color:#1a6fc4">blue</span> in the scan list (and say so in their tooltip). This is read from the
-file names, with one file opened per detector folder, so a folder of a thousand scans still opens at once.</p>
-<p><b>Which detectors.</b> Any detector writing areaDetector HDF5 files with its frames at
-<code>entry/data/data</code>: the Eiger and the Lambda so far. Detectors are told apart by what their files
-hold, not by name &mdash; a scan file also names its Vortex fluorescence detector or position stream, whose
-files sit at the same place inside but hold spectra and columns, not pictures; those are left alone. The
-file is the one the scan file records; failing that, one with the scan's name in a detector folder, but
-only if it has one frame per scan point &mdash; in one run, files named like the scans were single images
-taken hours away from them.</p>
-<p><b>One ROI for the session.</b> The ROI is given as a <i>centre</i> and a <i>width</i> in detector
-pixels, in the two rows under the weights in the left column. The image window shows the same ROI as a
-rectangle: move either and the other follows. It is saved with a session and with a procedure. Until
-it is set, it starts on a rectangle saved in the detector file if there is one, otherwise 20 × 20
-pixels on the beam centre the detector recorded &mdash; which is where the beamline's own ROI usually
-sits. The Lambda records no beam centre, so its ROI starts in the middle of the detector; place it with
-the rectangle or the fields. <i>reset ROI</i>, beside the tick, goes back to that default for the shown
-scan.
-The ROI the beamline itself summed over for <code>eiger_stats1_total</code> cannot be recovered: the
-files record no geometry for it.</p>
-<p><b>use ROI.</b> Ticked, every scan you show is re-made from its frames: the ROI is summed over each
-frame into the column <code>eiger_roi</code>, with <code>eiger_roi_err</code> (square root of the
-counts) as its errors, and both are selected as Y and Error. Prev/Next recompute as you step; scans
-already visited come back at once, from a cache. A scan without frames keeps its own columns, and the
-status bar says so. Averaging marked scans on the ROI needs frames in every one of them.</p>
-<p><b>The image window</b> (<i>File &gt; Detector images (ROI)...</i>, <kbd>Ctrl</kbd>+<kbd>I</kbd>):</p>
+<h3 id="images">Detector images (Eiger, Lambda)</h3>
+<p>An area detector writes its frames to a file of its own, such as <code>eiger/scan_000310.h5</code> or
+<code>lamb/scan_000107.h5</code>. The scan file keeps only totals summed at the beamline over an ROI that is
+not recorded. pydiffit can re-sum the frames over an ROI of your own:</p>
 <ul>
-  <li>The frames are shown one at a time with a slider, which also reads out the scan's X value at that
-  point. <i>log</i> shows log(1 + counts), for a weak feature beside a strong peak. The colour
-  table is chosen beside it (gray, viridis, inferno, magma, plasma, cividis, turbo, jet) and kept for
-  the next time.</li>
-  <li>The intensity scale is set from the data when the window opens, when <i>log</i> is switched and
-  when another scan is shown, from the pixels that measured anything (the module gaps and empty
-  pixels are left out): up to their 99.9th percentile, so a few bright pixels do not black out the
-  rest. Linear starts at 0; <i>log</i> starts at the 1st percentile, because on a log scale a
-  background is far from zero and starting at 0 would show the detector in one colour &mdash; except
-  on a near-empty detector, where that would be single photons, and the scale starts at 0 so they
-  stay visible. It then stays put while you step through the frames, so a change in brightness is the
-  sample's, not the display's. Drag the handles of the histogram on the right to set it by hand.</li>
-  <li>With <i>follow scan list</i> (on by default) it shows the frames of whichever scan is selected in
-  the main window, keeping the ROI where it is. For a scan without frames it says so rather than leaving
-  the last scan's frames on screen.</li>
-  <li>The yellow rectangle is the ROI. Drag or resize it on the image, or type its centre and width. It
-  is drawn exactly on the pixels that are summed; the pixel range and count are in the status line.</li>
-  <li><i>Add column to the scan</i> is the one-off version of <i>use ROI</i>: it adds the sums to the
-  shown scan only. A second one becomes <code>eiger_roi_2</code>, so two ROIs can be compared in one
-  plot. (<i>use ROI</i> always rewrites <code>eiger_roi</code> instead &mdash; see the batch below.)</li>
-  <li>Pixels the detector could not measure count as zero: module gaps and masked pixels (negative on
-  the Eiger), and <b>hot pixels</b>. The Lambda leaves its defective pixels in the data as ordinary
-  values; in the EuAl4 runs some ten of them, the same in every scan, held nearly all the counts, one
-  4.2 million. A pixel is taken for hot when it is isolated: at least 50 counts and more than ten times
-  its brightest neighbour (and the pixel beside it that a hot one lights up goes too). On the Eiger
-  frames checked this caught nothing, and it leaves a sharp real reflection alone.</li>
+  <li><b>Blue scans</b> have detector frames.</li>
+  <li><b>ROI</b>: centre and width in pixels, under the weights. It starts at 20 &times; 20 on the beam
+  centre (the Lambda records none: the middle of the detector); <i>reset ROI</i> goes back there.</li>
+  <li><b>use ROI</b>: every scan shown gets the ROI sum as Y, in a column named after the detector
+  (<code>eiger_roi</code>, <code>lamb_roi</code>), with &radic;counts errors.</li>
+  <li><b>Image window</b> (<i>File &gt; Detector images</i>, <kbd>Ctrl</kbd>+<kbd>I</kbd>): the frames, with
+  the ROI as a rectangle to drag; log scale and colour tables; follows the scan list. <i>Add column to the
+  scan</i> adds the sum to the shown scan only.</li>
+  <li><b>Batch</b>: <i>detector ROI</i> in the Batch run dialog fits every scan on its ROI sum and records the
+  ROI in a <code>roi</code> column. It refuses scans without frames, with fewer or more frames than
+  points, or from different detectors, rather than fit them on another column.</li>
+  <li>Module gaps, masked and hot pixels count as zero.</li>
 </ul>
-<p><b>Batch runs.</b> The <i>Batch run</i> dialog has a <i>detector ROI</i> choice, set from the
-<i>use ROI</i> tick, and the ROI itself, set from the left column; a run may differ from the tick
-without changing it. With the ROI, every scan is fitted on its own <code>eiger_roi</code> &mdash; for
-fits, summation and simultaneous fits alike &mdash; and every result row records the ROI it was summed
-over in a <code>roi</code> column, such as <code>854,506 20x20</code>.</p>
-<div class="note">A batch on the ROI <b>refuses to start</b> if any of its scans has no detector frames,
-or a different number of frames than points (an interrupted scan), and names them. It is not being fussy: a batch keeps the columns shown at the start for every scan that
-has them, and silently gives the others their own default &mdash; so a scan without frames would be
-fitted on the beamline's <code>eiger_stats1_total</code> next to rows of ROI sums, with nothing in the
-table to tell them apart. For the same reason a run set <i>not</i> to use the ROI refuses while Y is
-<code>eiger_roi</code>, which only the scans already shown carry. Pick the blue scans, or choose
-another Y.</div>
-<div class="note">The new column is never written to the data file. It survives <i>Reload</i>, which
-hands back the scan already read, but not a scan read afresh &mdash; another folder, or the file
-changing on disk. A session records which column was shown, not its numbers, so it does not bring the
-column back either. To keep the numbers, <i>Write data + fit...</i> while it is plotted; otherwise
-just open the images again and re-add the ROI, which takes a second.</div>
-<p>This needs the <code>hdf5plugin</code> and <code>pyqtgraph</code> packages
-(<code>pip install pydiffit[images]</code>, or <code>conda install -c conda-forge hdf5plugin
-pyqtgraph</code>). The frames are compressed with bitshuffle/LZ4, which HDF5 cannot decode without the
-first; the window says which one is missing. The rest of pydiffit works without both.</p>
+<p>The ROI column is not written to the data file (<i>Write data + fit</i> keeps it). Needs
+<code>pyqtgraph</code> and <code>hdf5plugin</code>: <code>pip install pydiffit[images]</code>.</p>
 
 <h3>Other formats</h3>
 <ul>
@@ -737,7 +674,7 @@ It comes as is, without warranty. The full text is in the file <code>LICENSE</co
   <tr><td>Dec 2026</td><td>pydiffit 0.9.0: <a href="#global">simultaneous fit</a> of a series with shared parameters (e.g. a common width for all scans) as a Batch run type; <a href="#procedure">procedures</a>: save the analysis of a series (model, fit range, data settings, batch settings) as <code>p&lt;scan&gt;.json</code>, load it back into the window or run it on other scans, also without a window (<code>pydiffit --run</code>); the Batch run dialog starts from the last settings and writes the marked scans into the select field; <i>Append to results table</i> removed (use <i>Write fit results</i> or <i>Save CSV</i>).</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.1: on PyPI, installed with <code>python -m pip install pydiffit</code>.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.2: <a href="#images">detector images (ROI)</a>: the area-detector frames beside a Bluesky scan, with a frame slider and an ROI whose sum becomes a column of the scan, so the intensity can be re-made with an ROI of your own; optional <code>pyqtgraph</code> and <code>hdf5plugin</code>.</td></tr>
-  <tr><td>Dec 2026</td><td>pydiffit 0.9.4: <a href="#images">Lambda detector images</a>; detectors told apart by what their files hold, so Vortex and position-stream files are never taken for images; hot pixels count as unmeasured; autoscaling from the measured pixels, for near-empty photon-counting frames; a batch on the ROI also refuses scans whose frames and points differ.</td></tr>
+  <tr><td>Dec 2026</td><td>pydiffit 0.9.4: <a href="#images">Lambda detector images</a>, the ROI column named after the detector (<code>eiger_roi</code>, <code>lamb_roi</code>); blue scans checked once read; detectors told apart by what their files hold, so Vortex and position-stream files are never taken for images; hot pixels count as unmeasured; autoscaling from the measured pixels, for near-empty photon-counting frames; a batch on the ROI also refuses scans whose frames and points differ.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.3: scans with detector frames blue in the list; one ROI for the session with <i>use ROI</i> and <i>reset ROI</i>; batch runs on the ROI (refused if a scan has no frames); the image window follows the scan list, with a choice of colour tables; <kbd>Ctrl</kbd>+<kbd>I</kbd>.</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
