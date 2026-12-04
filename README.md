@@ -183,6 +183,22 @@ integral against `md:huber_euler_ana_eta` (or `md:huber_hp_ana_eta`), *Send to m
 window*, then *Fit > Stokes fit*: I(eta') = I0 (1 + P1 cos 2eta' + P2 sin 2eta') gives
 I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
 
+## Beyond diffit
+* **Average of marked scans** (*Average marked*): the average is shown and fitted like
+  a scan, errors propagated through the interpolation; batch runs can fit groups of
+  averaged scans.
+* **Simultaneous fit** of a scan series with shared parameters (e.g. the resolution
+  width `p*_hwhm`, a line shape or the background): one value for all scans, the rest
+  per scan; weak or overlapping peaks give more stable heights.
+* **Absorption from fluorescence** (*Model > Absorption from fluorescence*;
+  Brückel et al. 2001), with tabulated coefficients when `xraydb` is installed.
+* **Knife-edge scans**: type `edge`, *Estimate* finds every step, *Plot > Derivative*
+  shows the beam profile.
+* **Ask Claude** (*Fit > Ask Claude*, Ctrl+K; needs `mcp`): requests in plain language,
+  e.g. "fit two Lorentzians to scans 260-344 and plot the intensity against phi",
+  carried out in the window with the same functions as the buttons. Claude in a
+  terminal can work in the open window through `pydiffit.mcp_server --gui`.
+
 ## diffit command to GUI
 | diffit | pydiffit |
 |---|---|
@@ -200,9 +216,11 @@ I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
 | BO A / BO D | Model > Bose / form factor; Data dialog "apply corrections to data" |
 | FF A | Model > Bose / form factor (Brown <j0> coefficients, x = Q, s or 2theta) |
 | LS urf,ll,n | FIT; method least squares or max. likelihood (Poisson, raw counts only); max evals |
-| LR SS/FS | report panel (chi2, Rw, errors, integrals, strong correlations); File > Append report |
+| LR SS/SL/FS | report panel (chi2, Rw, errors, integrals, strong correlations); Fit > Long listing; File > Append report |
 | LR RE | Add to results (fit panel), then Write fit results / Save CSV in the batch results window |
-| SU | Fit > Summation |
+| SU | Fit > Summation; summation run in Batch run |
+| FITRES (separate program) | Batch results window: plot against any quantity, select scans by range, compare with other runs; Write fit results writes a column file that opens like a scan |
+| TP | temperatures in batch results |
 | GP / WP | File > Load / Save parameters (JSON) |
 | WD | File > Write data + fit |
 | AF | Batch fit selected scans (start from previous result, same start values, a fresh estimate for every scan, or an estimate of the first scan followed by previous result or same start values). Results window: tick height/center/width/integral per peak in a grid (row and column "all" toggles), plus background, chi2 and column means; layouts: one panel per quantity, single plot, or normalized single plot; peaks matched between scans by position and width and numbered left to right; x = scan number, temperature (auto-detected sensor columns or SPEC #X header, with spread as x error bars) or any column; click a point to show that fit; table, CSV, save plot |
@@ -210,7 +228,7 @@ I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
 
 Not ported: the Dorner kf^3 cot(theta) resolution-volume factor of BO (neutron
 triple-axis only), the form-factor table file (FF L/P/D), and VMS/ILL-specific
-commands (CY, FN, FE, DF, LI, SP, ZE, TP, FL).
+commands (CY, FN, FE, DF, LI, SP, FL), not needed with HDF5 folders and the scan list.
 
 ## License
 
