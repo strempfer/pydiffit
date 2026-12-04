@@ -343,7 +343,7 @@ usual numpy functions, <code>erf</code> and <code>erfc</code> are available.</p>
 
 <h3 id="absorption">Absorption from fluorescence</h3>
 <p><i>Model &gt; Absorption from fluorescence</i> turns the shown fluorescence energy scan I<sub>F</sub>(E) into the
-absorption coefficient &mu;(E) (Eur. Phys. J. B <b>19</b>, 475 (2001), Appendix A; see <a href="#history">credits</a>):</p>
+absorption coefficient &mu;(E) (Th. Br&uuml;ckel et al., Eur. Phys. J. B <b>19</b>, 475 (2001), Appendix A):</p>
 <ul>
   <li>&mu;(E) = &mu;(E1)&middot;f(E) + &mu;<sub>X</sub>(E) with f = (E1/E)&sup3;; E1 lies below and E2 above the edge.</li>
   <li>I<sub>F</sub> = (C1 f + C2 &mu;<sub>X</sub>) / (&mu;(E1) f + &mu;<sub>X</sub> + &mu;(EF) sin&alpha;/sin&beta;), with
@@ -480,8 +480,7 @@ measured at the peak can be fitted the same way directly.</p>
 <p>The <i>Ask Claude</i> panel (<i>Fit &gt; Ask Claude</i>, <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>; it can be
 undocked) takes requests in plain language and carries them out in the window with the same functions as the buttons,
 for example:</p>
-<pre>open ~/Data/polar/2026-3/data/xrd, fit two Lorentzians to the usable energy scans
-260-344, plot the intensity against phi and fit sin^2(phi)</pre>
+<pre>fit two Lorentzians to the usable energy scans 260-344, plot the intensity against phi and fit sin^2(phi)</pre>
 <ul>
   <li><b>What it does:</b> almost anything the window does &mdash; open data (also by name from <i>Open recent</i>),
       inspect scans, choose columns and ranges, build and fit models, run and edit batch fits, plot and save. It checks
@@ -581,7 +580,7 @@ reset.</p>
   <tr><td><code>DF</code></td><td>FIO file format</td><td>not needed; FIO columns are read from the file</td></tr>
   <tr><td><code>CY</code>, <code>FE</code>, <code>FN</code>, <code>LI</code>, <code>FL</code>, <code>SP</code></td><td>ILL and VMS specific</td><td>not needed; HDF5 folders and the scan list replace file name patterns</td></tr>
 </table>
-<p>Not ported: the resolution-volume factor of <code>BO</code> for triple-axis data, and the form factor table file
+<p>Not ported: the Dorner resolution-volume factor of <code>BO</code> for triple-axis data, and the form factor table file
 of <code>FF L</code>, <code>FF P</code> and <code>FF D</code>.</p>
 
 <h2 id="license">License</h2>

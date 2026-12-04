@@ -189,8 +189,8 @@ I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
 * **Simultaneous fit** of a scan series with shared parameters (e.g. the resolution
   width `p*_hwhm`, a line shape or the background): one value for all scans, the rest
   per scan; weak or overlapping peaks give more stable heights.
-* **Absorption from fluorescence** (*Model > Absorption from fluorescence*),
-  with tabulated coefficients when `xraydb` is installed.
+* **Absorption from fluorescence** (*Model > Absorption from fluorescence*;
+  Brückel et al. 2001), with tabulated coefficients when `xraydb` is installed.
 * **Knife-edge scans**: type `edge`, *Estimate* finds every step, *Plot > Derivative*
   shows the beam profile.
 * **Ask Claude** (*Fit > Ask Claude*, Ctrl+K; needs `mcp`): requests in plain language,
@@ -213,7 +213,7 @@ I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
 | (new) | right-click: fix/free all heights, centers, widths, background |
 | HW hwhm, u1..u10 | Resolution HWHM field; Model > User function |
 | BO A / BO D | Model > Bose / form factor; Data dialog "apply corrections to data" |
-| FF A | Model > Bose / form factor (tabulated <j0> coefficients, x = Q, s or 2theta) |
+| FF A | Model > Bose / form factor (Brown <j0> coefficients, x = Q, s or 2theta) |
 | LS urf,ll,n | FIT; method least squares or max. likelihood (Poisson, raw counts only); max evals |
 | LR SS/SL/FS | report panel (chi2, Rw, errors, integrals, strong correlations); Fit > Long listing; File > Append report |
 | LR RE | Add to results (fit panel), then Write fit results / Save CSV in the batch results window |
@@ -225,7 +225,7 @@ I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
 | AF | Batch fit selected scans (start from previous result, same start values, a fresh estimate for every scan, or an estimate of the first scan followed by previous result or same start values). Results window: tick height/center/width/integral per peak in a grid (row and column "all" toggles), plus background, chi2 and column means; layouts: one panel per quantity, single plot, or normalized single plot; peaks matched between scans by position and width and numbered left to right; x = scan number, temperature (auto-detected sensor columns or SPEC #X header, with spread as x error bars) or any column; click a point to show that fit; table, CSV, save plot |
 | PL, PL ALL, AX, SC, NX, NY, TI | plot updates live; Plot menu: log x/y, individual peaks, labels, autoscale; toolbar zoom |
 
-Not ported: the kf^3 cot(theta) resolution-volume factor of BO (neutron
+Not ported: the Dorner kf^3 cot(theta) resolution-volume factor of BO (neutron
 triple-axis only), the form-factor table file (FF L/P/D), and VMS/ILL-specific
 commands (CY, FN, FE, DF, LI, SP, FL), not needed with HDF5 folders and the scan list.
 
