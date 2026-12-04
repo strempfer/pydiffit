@@ -129,9 +129,7 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
 * **Folder of FIO files** (SPECTRA/HASYLAB, one scan per file): *Open folder...*, or *Open
   file...* on one of them. Columns from the `Col` lines (first column named after `Scan_type`),
   `%p` parameters as metadata, temperature columns for batch plots; files without data skipped.
-* **Folder of MDA files** (EPICS sscan record / saveData, e.g. APS 29-ID, one scan per file):
-  positioner readbacks and detectors as columns named by their PVs, extra PVs as metadata
-  (temperature controllers as temperatures); maps (rank 2 or more) are not read.
+* **EPICS scan files** (`.mda`): one scan per file, columns named by their PVs; maps skipped.
 * **SPEC files**, including the `.dat` files written by Bluesky: *Open file...*;
   one scan per `#S`, labels from `#L`, X/Y/monitor from `#MD hints` when present.
 * Multi-entry HDF5 / NeXus files (`.nxs`, `.nx5`, `.h5`, ...): each top-level group is a

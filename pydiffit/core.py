@@ -263,7 +263,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             title="Open data file (SPEC, ASCII, HDF5, FIO, MDA)",
             initialdir=self.start_dir("last_file_dir"),
             filetypes=[("All files", "*"), ("HDF5 / NeXus", "*.h5 *.hdf5 *.hdf *.nxs"),
-                       ("FIO (SPECTRA)", "*.fio"), ("MDA (EPICS sscan)", "*.mda"),
+                       ("FIO (SPECTRA)", "*.fio"), ("EPICS scan files (MDA)", "*.mda"),
                        ("SPEC", "*.spec *.spc *.dat"), ("ASCII", "*.dat *.txt *.csv")])
         if not p:
             return

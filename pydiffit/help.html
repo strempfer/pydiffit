@@ -169,11 +169,8 @@ recognized by their content, whatever the extension. Temperatures come from colu
 <code>Scan_type</code>. Numeric <code>%p</code> parameters (motor positions, wavelength, ring current, &hellip;) become
 metadata, and temperature columns appear in the batch window, the sample sensor first. Files without a
 <code>%d</code> section are skipped; tables with only a data section are read.</p>
-<h3 id="mda">Folder of MDA files (EPICS sscan record)</h3>
-<p>Each <code>.mda</code> file (synApps saveData, e.g. APS 29-ID) is one scan, opened like FIO scans. Columns are
-the positioner readbacks and the detectors, named by their PVs; Y defaults to the detector with the clearest signal,
-there is no default monitor. Extra PVs become metadata, temperature controllers (<code>…:tc1:getVal_A</code>)
-temperatures. Maps (rank 2 or more) are skipped.</p>
+<h3 id="mda">EPICS scan files (.mda)</h3>
+<p>One scan per file, opened like FIO scans; columns named by their PVs. Maps are skipped.</p>
 <h3 id="images">Detector images (Eiger, Lambda)</h3>
 <p>An area detector writes its frames to a file of its own, such as <code>eiger/scan_000310.h5</code> or
 <code>lamb/scan_000107.h5</code>. The scan file keeps only totals summed at the beamline over an ROI that is
