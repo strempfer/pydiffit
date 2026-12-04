@@ -55,6 +55,7 @@ ol li, ul li { margin: 3px 0; }
 <nav>
   <b>pydiffit Help</b>
   <a href="#overview">Overview</a>
+  <a href="#install">Installation</a>
   <a href="#quick">Quick start</a>
   <a href="#data">Reading data</a>
   <a href="#columns">Columns, monitor, weights</a>
@@ -73,6 +74,7 @@ ol li, ul li { margin: 3px 0; }
   <a href="#plot">Plot</a>
   <a href="#keys">Shortcuts and settings</a>
   <a href="#commands">diffit commands in pydiffit</a>
+  <a href="#license">License</a>
   <a href="#formats">File format details</a>
   <a href="#history">History and credits</a>
 </nav>
@@ -81,59 +83,48 @@ ol li, ul li { margin: 3px 0; }
 <h1>pydiffit</h1>
 <p class="sub">Peak fitting and display of diffraction scans. A Python port of DIFFIT
 by Thomas Brückel and Mary Vrtis, extended for SPEC and Bluesky HDF5 data by Jörg Strempfer,
-Argonne National Laboratory. Version 0.9.1.</p>
+Argonne National Laboratory.</p>
 
 <h2 id="overview">Overview</h2>
-<p>pydiffit fits up to ten peaks at a time on a polynomial background. It reads SPEC files, folders of Bluesky HDF5 scans from APS POLAR,
-folders of SPECTRA FIO files, NeXus files and plain ASCII columns. It can fit one scan, or a whole series in a batch, and plot the
-fitted parameters against scan number, temperature or any recorded metadata.</p>
-<p>pydiffit, including its interface, was developed with <a href="https://claude.com/claude-code">Claude Code</a>,
-Anthropic's AI coding assistant: Claude wrote the code following J&ouml;rg Strempfer's design, requests and testing.</p>
-<p>You pick data on the left, see the plot in the middle, and build and fit the model on the right.</p>
-<p>Start the program from a terminal:</p>
-<pre>~/Programs/diffit/pydiffit/pydiffit.sh [file or folder]</pre>
+<p>pydiffit fits up to ten peaks on a polynomial background, for one scan or a whole series, and plots the fitted
+parameters against scan number, temperature or any recorded metadata. It reads SPEC files, folders of Bluesky HDF5
+scans (APS POLAR) and of SPECTRA FIO files, NeXus files and ASCII columns.</p>
+<p>Data are chosen on the left, plotted in the middle, and the model is built and fitted on the right. Start it from a
+terminal:</p>
+<pre>pydiffit [file or folder]</pre>
+<p>pydiffit was developed with <a href="https://claude.com/claude-code">Claude Code</a>, Anthropic's AI coding
+assistant: Claude wrote the code following J&ouml;rg Strempfer's design, requests and testing.</p>
 
 <h2 id="install">Installation</h2>
-<p>pydiffit is on GitHub: <a href="https://github.com/strempfer/pydiffit">github.com/strempfer/pydiffit</a>.
-The repository is public; no GitHub account is needed. It runs on macOS and Linux with Python 3.9 or newer.</p>
-<p><b>A conda environment is not required</b>, but recommended: it installs PySide6 (Qt) and the other packages cleanly,
-separate from the system Python, and <code>pydiffit.sh</code> finds an environment named <code>pydiffit</code> by itself.</p>
-<h3>pip (simplest)</h3>
-<pre>python -m pip install pydiffit          # or "pydiffit[all]": all optional packages
+<p>On GitHub at <a href="https://github.com/strempfer/pydiffit">github.com/strempfer/pydiffit</a> (public, no
+account needed). macOS and Linux, Python 3.9 or newer. A conda environment is recommended but not required;
+<code>pydiffit.sh</code> finds one named <code>pydiffit</code> by itself.</p>
+<h3 id="install-pip">pip (simplest)</h3>
+<pre>python -m pip install pydiffit          # "pydiffit[all]": with all optional packages
 pydiffit [file or folder]</pre>
-<p>Update with <code>python -m pip install --upgrade pydiffit</code>. In a conda environment, create it from
-<code>environment.yml</code> first and then run pip.</p>
-<h3>With git and conda (for development)</h3>
+<p>Update with <code>python -m pip install --upgrade pydiffit</code>; the newest version from GitHub is
+<code>python -m pip install "git+https://github.com/strempfer/pydiffit.git"</code>. In conda, create the
+environment from <code>environment.yml</code> first.</p>
+<h3 id="install-git">With git and conda (for development)</h3>
 <pre>git clone https://github.com/strempfer/pydiffit.git
 cd pydiffit
 conda env create -f environment.yml      # once
 conda activate pydiffit
 python -m pip install -e .               # optional: a 'pydiffit' command
 ./pydiffit.sh [file or folder]           # or: pydiffit [file or folder]</pre>
-<p>Update with <code>git pull</code>. <code>git checkout v0.9.1</code> gives a released version.
-Without git, download a ZIP on the GitHub page (<i>Code &gt; Download ZIP</i>), unpack it and continue with <code>conda env create</code>.
-<code>environment-git.yml</code> creates the environment with pydiffit in one command:
-<code>conda env create -f environment-git.yml</code>.</p>
-<h3>Without conda</h3>
-<p>Any Python 3.9 or newer works. Install pydiffit and its dependencies with pip, preferably in a virtual
-environment (<code>python -m venv</code>):</p>
-<pre>python -m pip install "git+https://github.com/strempfer/pydiffit.git"
-pydiffit [file or folder]</pre>
-<p>or, in a cloned or unpacked directory, <code>python -m pip install -r requirements.txt</code> and
-<code>PYTHON=python ./pydiffit.sh</code> (or <code>python -m pydiffit</code>).</p>
-<h3>Optional packages and checks</h3>
+<p>Update with <code>git pull</code>; <code>git checkout v0.9.1</code> gives a released version. Without git, use
+<i>Code &gt; Download ZIP</i> on GitHub. Without conda, <code>python -m pip install -r requirements.txt</code> and
+<code>python -m pydiffit</code>. <code>conda env create -f environment-git.yml</code> makes the environment with
+pydiffit in one step.</p>
+<h3 id="install-optional">Optional packages and checks</h3>
 <ul>
-  <li><code>mcp</code> for <a href="#ask">Ask Claude</a>; <code>xraydb</code> for tabulated absorption coefficients in
-      <a href="#absorption">absorption from fluorescence</a>; <code>pyqtgraph</code> and <code>hdf5plugin</code> for the
-      <a href="#images">detector images (ROI)</a> &mdash; the detector frames are compressed, and HDF5 cannot read them
-      without <code>hdf5plugin</code>. Install them with
-      <code>conda install -c conda-forge mcp xraydb pyqtgraph hdf5plugin</code> or
-      <code>python -m pip install mcp xraydb pyqtgraph hdf5plugin</code>, or as pip extras:
-      <code>pydiffit[mcp]</code>, <code>pydiffit[xraydb]</code>, <code>pydiffit[images]</code>,
-      <code>pydiffit[all]</code>. pydiffit starts without any of them; only the feature that needs one says so.</li>
-  <li><code>pydiffit --info</code> shows the version, the Python used and whether PySide6 loads.</li>
-  <li>Linux: <code>pydiffit --install-desktop</code> adds pydiffit to the application menu; Qt may need
-      <code>libxcb-cursor0</code> (<code>sudo apt install libxcb-cursor0</code>). See <a href="#keys">Interface and Linux</a>.</li>
+  <li><code>mcp</code> (<a href="#ask">Ask Claude</a>), <code>xraydb</code> (<a href="#absorption">absorption from
+      fluorescence</a>), <code>pyqtgraph</code> and <code>hdf5plugin</code> (<a href="#images">detector images</a>):
+      <code>python -m pip install mcp xraydb pyqtgraph hdf5plugin</code>, or the extras <code>pydiffit[mcp]</code>,
+      <code>[xraydb]</code>, <code>[images]</code>, <code>[all]</code> (conda: <code>conda install -c conda-forge
+      &hellip;</code>). pydiffit starts without them.</li>
+  <li><code>pydiffit --info</code> shows the version, the Python used and whether Qt loads. Linux: see
+      <a href="#interface">Interface and Linux</a>.</li>
 </ul>
 
 <h2 id="quick">Quick start</h2>
@@ -144,47 +135,41 @@ pydiffit [file or folder]</pre>
   <li><b>Estimate.</b> Choose the peak type, leave N at 0 to let the program find the peaks, and press <i>Estimate</i>.</li>
   <li><b>Fit.</b> Press <i>FIT</i> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd>. The parameter table and the report below it show the results.</li>
   <li><b>Adjust.</b> Change a peak's type by double-clicking it in the peak list, fix a parameter by clicking its vary box, or add a component and fit again.</li>
-  <li><b>Batch.</b> Select several scans, for example with <i>select</i> (ranges like 863,905,6,950,960,1), check them in the plot (the first is shown as data points, the others as thin coloured lines behind it, with the same columns and data operations), press <i>Batch run</i>, and study the results in the batch window.</li>
+  <li><b>Batch.</b> Select several scans (or type ranges such as 863,905,6,950,960,1 into <i>select</i>), check them in the plot, where the others are drawn as thin lines behind the first, press <i>Batch run</i> and study the results in the batch window.</li>
 </ol>
 
 <h2 id="data">Reading data</h2>
-<h3>Folder of HDF5 scans (APS POLAR, Bluesky)</h3>
-<p>Each file, such as <code>scan_000100_master.hdf</code>, is one scan. <i>Open folder...</i>, or
-<i>Open file...</i> on any one of them, lists all scans of the folder:</p>
+<h3 id="hdf5">Folder of HDF5 scans (APS POLAR, Bluesky)</h3>
+<p>Each file, such as <code>scan_000100_master.hdf</code>, is one scan. <i>Open folder...</i>, or <i>Open file...</i> on
+any one of them, lists the folder:</p>
 <pre>scan_000100  scan huber_euler_mu  (61 pts)</pre>
 <ul>
-  <li>The entry shows the scan type, the scanned motor and the number of planned points.</li>
-  <li>The newest scan is selected after opening a folder.</li>
-  <li>SPEC and other files in the folder are ignored. Open them with <i>Open file...</i>.</li>
-  <li>Files without data, from aborted scans, are skipped. The status bar tells how many.</li>
-  <li>Data are read only when a scan is shown or fitted, so folders with hundreds of scans open in about a second.</li>
-  <li><i>Reload</i> (<kbd>Cmd</kbd>+<kbd>R</kbd>) picks up scans written since the folder was opened and keeps the current scan selected.</li>
-  <li>Large folders open at once: the scan files are listed first, under their file names, and read in the background while you work, the rows on screen and the newest scans first. A scan you select is read right away. Files without data yet are marked <i>(no data yet)</i>; files that are no scan files are left out.</li>
-  <li><i>Follow new scans</i> does this by itself during the experiment: every 3 s it checks the file or folder and shows each new scan. With <i>fit + add to results</i> the new scan is also fitted and, if the fit succeeds, added to the batch results. With <i>auto estimate</i> (fit panel) it is estimated first; otherwise the fit starts from the current model (estimated if there is none). Read errors appear in the status bar.</li>
+  <li>The entry shows scan type, scanned motor and planned points; the newest scan is selected.</li>
+  <li>Large folders open at once: the files are listed first and read in the background, the rows on screen and the
+      newest first; a scan you select is read right away. Files still being written show <i>(no data yet)</i>; files
+      without data (aborted scans) and other files are left out &mdash; open SPEC files with <i>Open file...</i>.</li>
+  <li><i>Reload</i> (<kbd>Cmd</kbd>+<kbd>R</kbd>) picks up new scans and keeps the selection.</li>
+  <li><i>Follow new scans</i> checks every 3 s and shows each new scan. With <i>fit + add to results</i> it is also
+      fitted (estimated first with <i>auto estimate</i>, otherwise from the current model) and added to the batch
+      results.</li>
 </ul>
-<h3>SPEC files</h3>
-<p>SPEC files written by SPEC itself and the <code>.dat</code> files written by Bluesky are both supported.
-Each <code>#S</code> block is one scan, listed in the same style:</p>
+<h3 id="spec">SPEC files</h3>
+<p>Files written by SPEC and the <code>.dat</code> files written by Bluesky; each <code>#S</code> block is one scan:</p>
 <pre>#S 61   lup huber_euler_gamma  (21 pts)
 #S 112  scan huber_euler_mu  (56/61 pts)
 #S 74   hklscan H  (201 pts)</pre>
-<p>An aborted scan shows measured out of planned points. For an hklscan, the index that actually
-moves is shown and used as X, even though SPEC always writes H first.</p>
-<p>Files are recognized by their content, whatever the extension (also none, as at NSLS-II 4-ID). Temperatures
-come from columns such as <code>T-DegK</code> or <code>Temp_sa</code> (columns that are all zero are ignored) and from
-the <code>#X</code> header line (<code>#X Control: 41K Sample: 41.1K</code>, or a bare value as at NSLS-II 4-ID); scans
-aborted before the first point are skipped.</p>
-<h3>Folder of FIO files (SPECTRA, HASYLAB)</h3>
-<p>Each <code>.fio</code> file is one scan, so FIO files open with <i>Open folder...</i> like HDF5 scans, or with
-<i>Open file...</i> on any one of them. A folder can hold both kinds. Files are sorted by number, so
-<code>cof2_11</code> comes before <code>cof2_100</code>:</p>
+<p>An aborted scan shows measured/planned points; for an hklscan the index that moves is used as X. Files are
+recognized by their content, whatever the extension. Temperatures come from columns such as <code>T-DegK</code> or
+<code>Temp_sa</code> (all-zero columns ignored) and from the <code>#X</code> line (<code>#X Control: 41K Sample:
+41.1K</code>); scans aborted before the first point are skipped.</p>
+<h3 id="fio">Folder of FIO files (SPECTRA, HASYLAB)</h3>
+<p>Each <code>.fio</code> file is one scan, opened like HDF5 scans (a folder can hold both) and sorted by number
+(<code>cof2_11</code> before <code>cof2_100</code>):</p>
 <pre>cof2_461  WS  (96 pts)</pre>
-<ul>
-  <li>The entry shows the scan type from the <code>Scan_type</code> comment and the number of points.</li>
-  <li>Columns come from the <code>Col</code> lines. The generic first column <code>xValues</code> is named after the scan type, for example <code>WS</code>.</li>
-  <li>All numeric <code>%p</code> parameters, such as motor positions, Wavelength, Ring current and sample_time, become metadata. Temperature columns such as <code>temperature_s</code> appear in the batch window, with the sample sensor first.</li>
-  <li>Files without a <code>%d</code> data section, from aborted scans, are skipped. Processed tables with only a data section are read too.</li>
-</ul>
+<p>Columns come from the <code>Col</code> lines; the generic first column <code>xValues</code> is named after the
+<code>Scan_type</code>. Numeric <code>%p</code> parameters (motor positions, wavelength, ring current, &hellip;) become
+metadata, and temperature columns appear in the batch window, the sample sensor first. Files without a
+<code>%d</code> section are skipped; tables with only a data section are read.</p>
 <h3 id="images">Detector images (Eiger, Lambda)</h3>
 <p>An area detector writes its frames to a file of its own, such as <code>eiger/scan_000310.h5</code> or
 <code>lamb/scan_000107.h5</code>. The scan file keeps only totals summed at the beamline over an ROI that is
@@ -206,15 +191,18 @@ not recorded. pydiffit can re-sum the frames over an ROI of your own:</p>
 <p>The ROI column is not written to the data file (<i>Write data + fit</i> keeps it). Needs
 <code>pyqtgraph</code> and <code>hdf5plugin</code>: <code>pip install pydiffit[images]</code>.</p>
 
-<h3>Other formats</h3>
+<h3 id="otherformats">Other formats</h3>
 <ul>
-  <li><b>NeXus or HDF5 files with several entries:</b> each top-level group is one scan (extensions <code>.nxs</code>, <code>.nx5</code>, <code>.h5</code>, <code>.hdf5</code>, <code>.hdf</code>; also in a folder of scans). The NeXus attributes <code>@default</code>, <code>@signal</code> and <code>@axes</code> pick X and Y (without <code>@default</code> the NXdata group is used); the data of an NXmonitor group is the monitor, and the NXsample temperature is a temperature for the batch results.</li>
-  <li><b>ASCII columns:</b> whitespace, comma or semicolon separated, <code>#</code> comments, an optional header line with column names. A third column is offered as the error column.</li>
+  <li><b>NeXus or multi-entry HDF5</b> (<code>.nxs</code>, <code>.nx5</code>, <code>.h5</code>, <code>.hdf5</code>,
+      <code>.hdf</code>): each top-level group is one scan. <code>@default</code>, <code>@signal</code> and
+      <code>@axes</code> pick X and Y, an NXmonitor gives the monitor, the NXsample temperature a temperature.</li>
+  <li><b>ASCII columns:</b> whitespace, comma or semicolon separated, <code>#</code> comments, an optional header line;
+      a third column is offered as the error.</li>
 </ul>
-<p><i>File &gt; HDF5 tree</i> shows the structure of the current HDF5 file. <i>Prev</i> and <i>Next</i> step through the list, by the number of scans set in <i>step</i> (default 1).</p>
-<div class="note">Opening a new file or folder clears the model, the fit range and the exclusions, because a
-model from other data is usually far off scale. <kbd>Cmd</kbd>+<kbd>Z</kbd> brings the old model back. Moving
-between scans of the same file keeps the model.</div>
+<p><i>File &gt; HDF5 tree</i> shows the structure of an HDF5 file. <i>Prev</i> and <i>Next</i> step through the list by
+the number of scans in <i>step</i>.</p>
+<div class="note">Opening a new file or folder clears the model, the fit range and the exclusions
+(<kbd>Cmd</kbd>+<kbd>Z</kbd> brings the model back); moving between scans of one file keeps them.</div>
 
 <h2 id="columns">Columns, monitor, weights</h2>
 <ul>
@@ -229,13 +217,13 @@ between scans of the same file keeps the model.</div>
 <p><i>Data &gt; Transform / combine data</i> changes the data. The operations are applied every time a scan is loaded, also in batch fits, in this order:</p>
 <table>
   <tr><th>Operation</th><th>What it does</th></tr>
-  <tr><td>Average of scans</td><td>Point-by-point average of several scans, shown and fitted like a single scan. Mark the scans in the list and press <i>Average marked</i> (or <i>Data &gt; Average marked scans</i>); press it with fewer than two marked to switch back. Only the x range covered by all scans is kept; scans with other points are interpolated onto the first. Errors: sqrt(&Sigma;e&sup2;)/N. Not used in batch runs. Untick <i>show marked scans</i> to see only the average, without the marked scans behind it.</td></tr>
+  <tr><td>Average of scans</td><td>Point-by-point average of the marked scans, shown and fitted as one: <i>Average marked</i> (press again with fewer than two marked to switch back). Only the common x range is kept, others are interpolated onto the first; errors sqrt(&Sigma;e&sup2;)/N. Untick <i>show marked scans</i> to hide the single scans. Not used in batch runs.</td></tr>
   <tr><td>Combine with scan</td><td>Add, average, subtract, multiply, divide or append another scan. If its points differ, it is interpolated onto the current scan; errors are propagated.</td></tr>
   <tr><td>New x =</td><td>Any numpy expression of x and y, for example <code>(x-0.1)*2</code> or <code>4*pi*sin(radians(x/2))/1.54</code>.</td></tr>
   <tr><td>New y =</td><td>Expression for y, for example <code>y*10</code> or <code>y/x</code>. Errors are propagated.</td></tr>
   <tr><td>Average to N points</td><td>Averages neighbouring points down to N points.</td></tr>
   <tr><td>Corrections to data</td><td>Applies the Bose and form factor corrections to the data instead of the fit.</td></tr>
-  <tr><td>Absorption correction</td><td>Multiplies y by &mu;(E)&middot;(1 + sin&alpha;/sin&beta;) of the Bragg reflection (sin&alpha;/sin&beta; = 1 when symmetric), with &mu;(E) from a <i>mu(E) from &hellip;</i> scan (<a href="#absorption">absorption from fluorescence</a>) interpolated at x. x must be the energy in the same unit. Applied after the transform, also in batch runs.</td></tr>
+  <tr><td>Absorption correction</td><td>Multiplies y by &mu;(E)&middot;(1 + sin&alpha;/sin&beta;) (sin&alpha;/sin&beta; = 1 when symmetric), &mu;(E) from a <i>mu(E) from &hellip;</i> scan (<a href="#absorption">absorption from fluorescence</a>) at x, the energy in the same unit. Also in batch runs.</td></tr>
 </table>
 <p>A red note under the column selectors shows when the data are modified.</p>
 
@@ -263,9 +251,9 @@ height <i>h</i>, center <i>c</i> and width <i>w</i>, the half width at half maxi
   <tr><td><code>harm</code></td><td>damped harmonic oscillator h·(w·c)²/((x²−c²)² + (w·x)²); c is the frequency, w the damping</td><td>none</td></tr>
   <tr><td><code>harmc</code></td><td>harmonic oscillator convolved with the resolution</td><td>none</td></tr>
   <tr><td><code>power</code></td><td>h·(x−c)^w above c, zero below; w is the exponent</td><td>none</td></tr>
-  <tr><td><code>powerbelow</code></td><td>h·(c−x)^w below c, zero above, e.g. an order-parameter intensity vanishing at c = T<sub>c</sub> with w = 2β. <i>Estimate</i> (and <i>Add</i> at the clicked c) finds start values from the straight line in log y against log(c − x); a constant background is usually the better choice</td><td>none</td></tr>
+  <tr><td><code>powerbelow</code></td><td>h·(c−x)^w below c, zero above, e.g. an order parameter vanishing at c = T<sub>c</sub> with w = 2β; <i>Estimate</i> fits a line to log y against log(c − x). Best with a constant background</td><td>none</td></tr>
   <tr><td><code>ba</code></td><td>Blech-Averbach h·sin(Qr)/(Qr) + w·[sin(Qr)/(Qr)³ − cos(Qr)/(Qr)²], with x = Q and c = r</td><td>none</td></tr>
-  <tr><td><code>uf</code></td><td>your own expression, see <a href="#corr">user function</a></td><td>none</td></tr>
+  <tr><td><code>uf</code></td><td>your own expression, see <a href="#userfunction">user function</a></td><td>none</td></tr>
   <tr><td><code>pvoigt</code></td><td>pseudo-Voigt, half Gaussian, half Lorentzian</td><td>mean of both</td></tr>
   <tr><td><code>pvoigtf</code></td><td>pseudo-Voigt η·Lorentzian + (1 − η)·Gaussian with free η = <code>shape</code> (0 … 1)</td><td>mean weighted by η</td></tr>
   <tr><td><code>pearson7</code></td><td>Pearson VII h/[1 + ((x−c)/w)²·(2^(1/m) − 1)]^m with m = <code>shape</code>; m = 1 Lorentzian, large m Gaussian</td><td>closed form</td></tr>
@@ -273,23 +261,17 @@ height <i>h</i>, center <i>c</i> and width <i>w</i>, the half width at half maxi
   <tr><td><code>edge</code></td><td>knife-edge scan: error-function step h/2·[1 + erf(√ln2·(x−c)/w)], the integral of a Gaussian beam of half width w; h &lt; 0 for a falling edge</td><td>|h|, the step</td></tr>
   <tr><td><code>atan</code></td><td>arctan step h·[½ + arctan((x−c)/w)/&pi;], e.g. an XAS absorption edge: the integral of a Lorentzian of half width w (core-hole lifetime); h &lt; 0 for a falling step</td><td>|h|, the step</td></tr>
 </table>
-<p>The last three types have a fourth parameter <code>p<i>k</i>_shape</code> in the parameter table and the
-report; it can be fixed, bounded and plotted in the batch window like the others.</p>
-<p><b>Knife-edge scans.</b> Choose type <code>edge</code> and press <i>Estimate</i>, or <i>Add (click plot)</i> at the
-edge. <i>Estimate</i> finds every step in the scan, for example the two edges of a slit, wire or gap
-(<i>N</i> = 0), or the <i>N</i> largest. For each edge the height and its sign come from the size of the step,
-the center from the half-height crossing and the width from the 25 %–75 % rise. The background starts flat
-at the level left of the first edge. If <i>N</i> is larger than the number of steps found, the largest step is split into a narrow and a broad component (two Gaussians fitted to the derivative, heights from their areas), e.g. a beam with tails; for a single clean step both start at the same center with widths w/2 and 2w. <i>Add (click plot)</i> puts one edge at the click. Batch runs with an
-edge model estimate each scan the same way.
-After the fit, <i>center</i> is the beam position and the <i>full width</i> in the report (2w) is the beam
-FWHM, assuming a Gaussian beam profile (σ = FWHM / 2.355).</p>
-<p><b>XAS edges.</b> Choose type <code>atan</code> (Lorentzian broadening) or <code>edge</code> (Gaussian broadening)
-and press <i>Estimate</i>: the step height is the edge jump, the center the edge energy. Add a <code>lorentz</code> or
-<code>pvoigt</code> peak for the white line (its center can be tied to the edge), and use the background for the
-pre-edge slope. In the batch results the "integral" of a step is its height, so the edge jump can be followed against
-temperature, field or energy.</p>
-<p>The report gives the integrated intensity with its error, including the height-width correlation,
-for every type that has an integral.</p>
+<p><code>pvoigtf</code>, <code>pearson7</code> and <code>splitgauss</code> have a fourth parameter
+<code>p<i>k</i>_shape</code>, which can be fixed, bounded and plotted like the others.</p>
+<p><b>Knife-edge scans.</b> With type <code>edge</code>, <i>Estimate</i> finds every step (<i>N</i> = 0), e.g. both
+edges of a slit or wire, or the <i>N</i> largest; asking for more than there are splits the largest into a narrow and
+a broad component (a beam with tails). <i>Add (click plot)</i> puts one edge at the click. After the fit
+<i>center</i> is the beam position and the full width (2w) the beam FWHM, for a Gaussian profile;
+<i>Plot &gt; Derivative</i> shows the profile.</p>
+<p><b>XAS edges.</b> <code>atan</code> (Lorentzian broadening) or <code>edge</code> (Gaussian): the height is the edge
+jump, the center the edge energy. Add a <code>lorentz</code> or <code>pvoigt</code> peak for the white line and use the
+background for the pre-edge slope. In the batch results the "integral" of a step is its height.</p>
+<p>The report gives the integrated intensity with its error, including the height&ndash;width correlation.</p>
 
 <h2 id="peaks">Working with peaks</h2>
 <p>The <i>Peaks</i> box lists the peaks with their types.</p>
@@ -329,7 +311,7 @@ If the resolution is known, enter it as <i>Resolution HWHM</i> and use <code>lor
   <tr><td>Groups</td><td>Right-click: fix or free all heights, centers, widths, the background, or everything.</td></tr>
   <tr><td>Cancel all constraints</td><td><i>Model &gt; Cancel all constraints</i>.</td></tr>
   <tr><td>Undo</td><td><kbd>Cmd</kbd>+<kbd>Z</kbd> or <i>Undo</i> reverses the last 30 changes, including fits.</td></tr>
-  <tr><td>Add to results</td><td>Puts the fit of the current scan into the batch results, as a batch run does. If the scan is there already, its row is replaced. Otherwise the scan is inserted according to the sort order of the results window, by scan number unless chosen otherwise, or at the end after the scans were arranged by hand. Without a results window a new one is opened.</td></tr>
+  <tr><td>Add to results</td><td>Puts the current fit into the batch results (opening the window if needed): it replaces the scan's row, or is inserted in the window's sort order.</td></tr>
 </table>
 <p>Parameter names are <code>bg0</code>, <code>bg1</code>, <code>bg2</code> and <code>p&lt;n&gt;_height</code>, <code>p&lt;n&gt;_center</code>, <code>p&lt;n&gt;_hwhm</code>.</p>
 
@@ -341,19 +323,19 @@ If the resolution is known, enter it as <i>Resolution HWHM</i> and use <code>lor
   <li><b>Warnings.</b> Lines starting with <code>!</code> below chi-squared point out fits not to be trusted: no convergence, errors that could not be estimated, parameters at a limit, widths below half the point spacing (not determined by the data), errors larger than the value, and parameters correlated by more than 0.99. The status bar counts them after each fit.</li>
   <li><b>Long listing</b>. <i>Fit &gt; Long listing with data</i> opens the full report with the data table: x, y, error, fit, background, residual and every peak. It can be copied or saved.</li>
   <li><b>Residuals</b> (y − fit)/error are shown below the plot.</li>
-  <li><b>Summation.</b> The <i>SU</i> row below the fit buttons integrates the data over the fit range above a straight background through the mean of the outer points. Enter the numbers of background points on the left and right and press <i>SUM</i>, or Return in one of the fields. <i>Fit &gt; Summation</i> does the same through a dialog. The same numbers are the default for summation batch runs. <i>Add to results</i> on this row puts the integral into the batch results. The short listing adds the result to the report; the long listing, <i>Calc output</i>, also shows each point with its background and whether it counted as background or peak.</li>
+  <li><b>Summation.</b> The <i>SU</i> row integrates the data over the fit range above a straight background through the outer points: give the numbers of background points left and right and press <i>SUM</i> (or Return). They are also the default for summation batch runs. <i>Add to results</i> on this row puts the integral into the batch results; <i>Fit &gt; Summation</i> adds short and long listings (the long one shows each point as background or peak).</li>
 </ul>
 
 <h2 id="corr">Resolution and corrections</h2>
-<h3>Resolution HWHM</h3>
+<h3 id="resolution">Resolution HWHM</h3>
 <p>Used only by <code>lorc</code> and <code>harmc</code>. It is the half width at half maximum of a
 unit-area Gaussian resolution function, in x units. The convolution is computed over ±3 resolution
 widths in steps of a tenth. With 0 these types behave like <code>lorentz</code> and <code>harm</code>.</p>
-<h3>User function</h3>
+<h3 id="userfunction">User function</h3>
 <p><i>Model &gt; User function</i> defines peak type <code>uf</code> as any numpy expression of x, h, c, w and the
 ten constants u1 to u10, for example <code>h*exp(-(x-c)/w)</code>. Besides the
 usual numpy functions, <code>erf</code> and <code>erfc</code> are available.</p>
-<h3>Bose and form factor</h3>
+<h3 id="bose">Bose and form factor</h3>
 <p><i>Model &gt; Bose / form factor corrections</i> multiplies the peaks, not the background:</p>
 <ul>
   <li><b>Bose factor</b> arg/(1 − exp(−arg)) with arg = E/kT, for x in THz or meV.</li>
@@ -376,81 +358,66 @@ absorption coefficient &mu;(E) (Th. Br&uuml;ckel et al., Eur. Phys. J. B <b>19</
   <li>Errors: those of I<sub>F</sub> and, through I<sub>F</sub>(E1) and I<sub>F</sub>(E2), of C1 and C2 (or A and B), summed linearly.
       E1 and E2 default to the first and last point.</li>
 </ul>
-<p>The result is added to the scan list as <i>mu(E) from &lt;scan&gt;</i>. Choose it in <i>Data &gt; Transform / combine</i>
-(absorption correction) to correct the Bragg energy scans: I = I<sub>measured</sub>&middot;&mu;(E)&middot;(1 + sin&alpha;/sin&beta;).
-The curve is kept in the data operations and the session, so a reload or another folder does not lose it. To use it later, show the <i>mu(E)</i> scan and save it with <i>File &gt; Write data + fit</i> (full fit range); choose <i>from file...</i> as absorption correction to read it back (any text file with columns energy and mu works too).</p>
+<p>The result is added to the scan list as <i>mu(E) from &lt;scan&gt;</i> and kept in the session. Choose it as
+absorption correction in <i>Data &gt; Transform / combine</i> to correct Bragg energy scans:
+I = I<sub>measured</sub>&middot;&mu;(E)&middot;(1 + sin&alpha;/sin&beta;). To reuse it later, save it with <i>File &gt;
+Write data + fit</i> and read it back with <i>from file...</i> (any energy, &mu; column file works).</p>
 
 <h2 id="batch">Batch fitting</h2>
 <ol>
-  <li><b>Select scans.</b> Shift- or Cmd-click in the list (pressing <i>Batch run</i> writes the marked scans into the <i>select</i> field as ranges), or type ranges as <i>start,end,step</i> into the <i>select</i> field, several in a row, and press <i>Select</i>, for example 863,905,6,950,960,1 (scans 863 to 905 step 6, then 950 to 960). End and step of the last range may be left out. Scan numbers not in the file are reported. Alternatively, give the scan numbers in the <i>scans</i> field of the batch dialog (same syntax); they replace the marking. Two or more marked scans pre-fill this field, so it can be edited there. One marked scan is enough: it is fitted alone, or, with scan ranges in the <i>average groups</i> field, the scans are chosen there.</li>
-  <li><b>Press Batch run</b> and choose the kind of run: <i>fit</i> or <i>summation (SU)</i>.</li>
+  <li><b>Select scans:</b> mark them in the list, or type ranges <i>start,end,step</i> into <i>select</i>, several in a
+      row, e.g. 863,905,6,950,960,1 (end and step of the last range may be left out), or give them in the
+      <i>scans</i> field of the batch dialog, which the marked scans pre-fill.</li>
+  <li><b>Press Batch run</b> and choose <i>fit</i>, <i>summation</i> or <i>simultaneous fit</i>.</li>
 </ol>
-<h3>Groups of averaged scans</h3>
-<p>The <i>average groups</i> field of the batch dialog averages groups of scans (as <i>Average marked</i>) and runs
-each average as one data set, for fits and summations. Leave it empty for single scans.</p>
+<h3 id="groups">Groups of averaged scans</h3>
+<p><i>average groups</i> in the batch dialog averages groups of scans (as <i>Average marked</i>) and fits or sums each
+average as one data set; empty means single scans.</p>
 <ul>
-  <li>A single number <i>N</i>: groups of N consecutive marked scans, e.g. 3 for scans 1&ndash;3, 4&ndash;6, ... A shorter last group is kept.</li>
-  <li>Ranges as in the <i>select</i> field, <i>start1,end1,step1,start2,end2,step2,...</i>: every range is one group, for example
-  10,14,1,20,24,1 averages 10&ndash;14 and 20&ndash;24. The marking in the list is not used then.</li>
+  <li>A number <i>N</i>: groups of N consecutive marked scans (a shorter last group is kept).</li>
+  <li>Ranges as in <i>select</i>: one group per range, e.g. 10,14,1,20,24,1 averages 10&ndash;14 and 20&ndash;24; the
+      marking is not used, so one marked scan is enough.</li>
 </ul>
-<p>A group's row is called <code>avg first..last (N)</code>, so it does not replace the rows of the single scans.
-Clicking it shows the average again, ready to fit by hand.</p>
-<h3>Summation run</h3>
-<p>No fit is made. Every scan is integrated over its fit range above a straight background through
-the given numbers of outer points, for example <code>5, 5</code>. The results window
-shows <code>su_integral</code> with its error, ready to plot against scan number, temperature or metadata.
-The model in the main window is not touched. Clicking a point shows the scan and its integral.</p>
-<h3>Fit run</h3>
-<p>Choose how each fit starts:</p>
+<p>A group's row is called <code>avg first..last (N)</code>; clicking it shows the average again.</p>
+<h3 id="summationrun">Summation run</h3>
+<p>No fit: every scan is integrated over its fit range above a straight background through the given numbers of outer
+points (e.g. <code>5, 5</code>), as <code>su_integral</code> with its error. The model in the main window is not
+touched.</p>
+<h3 id="fitrun">Fit run</h3>
 <table>
   <tr><th>Start from</th><th>Use when</th></tr>
-  <tr><td>estimate before each fit</td><td>Peaks move, appear or disappear. Every scan is estimated first. If it shows as many peaks as your model, the model is kept with its types, fixed values, bounds and constraints, and only the start values are refreshed. Otherwise the scan gets a fresh estimate with the peaks actually found.</td></tr>
-  <tr><td>previous result</td><td>A slowly changing series. Each fit starts where the last one ended.</td></tr>
+  <tr><td>estimate before each fit</td><td>Peaks move, appear or disappear. Each scan is estimated; with as many peaks as the model, the model (types, fixed values, bounds, constraints) is kept with new start values, otherwise the peaks found are used.</td></tr>
+  <tr><td>previous result</td><td>A slowly changing series: each fit starts where the last one ended.</td></tr>
   <tr><td>same starting parameters</td><td>Every scan starts from the current parameters.</td></tr>
-  <tr><td>estimate first scan, then previous result / same starting parameters</td><td>Only the first scan is estimated, with type and N from the Peaks box or the number of peaks chosen in the dialog. The following scans start from the previous result, or all from that estimate.</td></tr>
+  <tr><td>estimate first scan, then previous result / same starting parameters</td><td>Only the first scan is estimated (type and N from the Peaks box or the dialog).</td></tr>
 </table>
-<p><i>Number of peaks</i> is either as found in each scan, or always a fixed number. Without any peaks
-defined, the batch estimates them first. A component tied to another peak's center counts with its
-peak, so narrow-plus-broad models survive the batch. The results have at most as many peaks as the
-scan with the most peaks (with a fixed number: N), matched between scans.</p>
-<p><i>Keep the current model</i>: fit the first scan by hand, with constraints, fixed values and bounds,
-then run with <i>same starting parameters</i> or <i>previous result</i> so every fit starts from that
-fit. With the estimate modes the estimate then only refreshes the start values of the free peaks; the
-peaks and constraints never change.</p>
-<div class="note">A batch fits every scan with the columns (X, Y, monitor, error) shown when it starts, so all
-scans use the same detector, even if a scan's own default would be another one.</div>
+<p><i>Number of peaks</i>: as found in each scan, or always N; without a model the batch estimates first. A component
+tied to another peak's center counts with it, so narrow-plus-broad models survive. <i>Keep the current model</i>: fit
+the first scan by hand, then run with <i>same starting parameters</i> or <i>previous result</i>; with the estimate modes
+only the start values of free peaks change.</p>
+<div class="note">Every scan is fitted with the columns (X, Y, monitor, error) shown when the batch starts.</div>
 
 <h3 id="global">Simultaneous fit (shared parameters)</h3>
-<p>Run type <i>simultaneous fit (shared parameters)</i> in the Batch run dialog fits all scans together with the
-current model. The parameters listed under <i>shared parameters</i> get one common value for all scans; all others
-are fitted per scan. Use it when a parameter is physically the same in every scan, typically the width set by the
-resolution (<code>p*_hwhm</code>), the line shape (<code>p1_shape</code>) or the background (<code>bg</code>):
-weak or overlapping peaks then give more stable heights and integrals, and the shared value is determined by all
-scans together.</p>
+<p>Fits all scans together with the current model; the <i>shared parameters</i> get one value for all scans, the others
+are fitted per scan. Use it for what is physically the same everywhere, typically the resolution width
+(<code>p*_hwhm</code>), the line shape (<code>p1_shape</code>) or the background (<code>bg</code>): weak or overlapping
+peaks then give more stable heights.</p>
 <ul>
-  <li>Fit the model on one scan first; constraints, fixed parameters and bounds are kept in every scan.</li>
-  <li>Names as in the parameter table; <code>*</code> stands for any peak number (<code>p*_hwhm</code> = the widths of
-      all peaks), <code>bg</code> for all background terms.</li>
-  <li>Each scan is first fitted alone (starting from the previous one) for the start values, then all together.</li>
-  <li>The results go to the batch results window as usual; a shared parameter shows the same value and error in
-      every row. &chi;&sup2;<sub>red</sub> per scan; the status bar shows the global value.</li>
+  <li>Fit the model on one scan first; constraints, fixed parameters and bounds hold in every scan.</li>
+  <li><code>*</code> stands for any peak number, <code>bg</code> for all background terms.</li>
+  <li>Each scan is first fitted alone for start values, then all together. A shared parameter shows the same value in
+      every row; the status bar shows the global &chi;&sup2;<sub>red</sub>.</li>
 </ul>
 
 <h3 id="procedure">Procedures: repeat an analysis</h3>
-<p><i>Fit &gt; Save procedure</i> saves the analysis of a series as a file, named <code>p&lt;scan number&gt;.json</code>
-after the shown scan by default: columns, monitor and weights, data operations and corrections, the model with
-parameters, constraints, bounds, fit range and exclusions, and the settings of the last <i>Batch run</i> (run type,
-start mode, number of peaks, keep model, shared parameters, summation points, scans, average groups). Run Batch run
-once before saving to record them.</p>
-<p><i>Fit &gt; Load procedure</i> puts it back into the window without running anything: columns, settings, data
-operations and the model on the shown scan, and the batch settings as the defaults of the next <i>Batch run</i>
-dialog (which otherwise starts from the settings of the last run). Adjust and run from there.</p>
-<p><i>Fit &gt; Run procedure on scans</i> applies a procedure to the open data and runs its batch on the marked scans
-(or the scans given), e.g. on the next temperature series or another sample. Without a window, for example overnight
-or in a script:</p>
+<p><i>Fit &gt; Save procedure</i> saves the analysis of a series as <code>p&lt;scan&gt;.json</code>: columns, weights,
+data operations, corrections, the model with constraints, bounds, range and exclusions, and the settings of the last
+<i>Batch run</i> (run it once before saving). <i>Load procedure</i> puts it back into the window, the batch settings as
+defaults of the next <i>Batch run</i>. <i>Run procedure on scans</i> applies it to the marked scans, e.g. the next
+temperature series. Without a window, e.g. overnight:</p>
 <pre>pydiffit --run p63.json /data/sample2 --scans 100,180,2 --out /data/results</pre>
-<p>writes <code>&lt;data&gt;_&lt;procedure&gt;_batch.json</code> (reopen with <i>Load results</i>), the table as
-<code>.csv</code> and <code>_fitres.dat</code> (<i>Write fit results</i>).</p>
+<p>writes the results (<code>_batch.json</code>, reopened with <i>Load results</i>), a <code>.csv</code> table and
+<code>_fitres.dat</code>.</p>
 
 <h3 id="stokes">Polarization analysis (Stokes parameters)</h3>
 <p>The analyzer crystal is rocked (pth, e.g. <code>huber_euler_ana_th</code> scans) at a series of analyzer rotations
@@ -472,85 +439,78 @@ measured at the peak can be fitted the same way directly.</p>
 
 <h2 id="batchwin">Batch results window</h2>
 <ul>
-  <li><b>Opening and placing.</b> The window opens with the first batch run or <i>Add to results</i>. <i>Fit &gt; Batch results window</i> opens it also before that, empty, so it can be placed on the screen. <i>Clear</i> and removing the last scan empty it but keep it open, and pydiffit remembers its position for the next start.</li>
-  <li><b>Peak matching.</b> Peaks are matched between scans by position and width and numbered left to right. A peak keeps its number while it drifts, and a narrow and a broad component at the same center never swap. Peaks present in only some scans leave gaps. The results have at most as many peaks as the scan with the most peaks (or N for a run with a fixed number of peaks: kept model, <i>always N</i>, or no estimates): a new peak is only started for a scan with several peaks, and once all exist every peak is matched to the closest one, however far it moved.</li>
-  <li><b>What to plot.</b> Tick height, center, width and integral per peak in the grid. <i>all</i> toggles a row, a click on a peak's header toggles its column. The <i>Other</i> list adds background, chi-squared, data-column averages, temperatures and metadata, with a filter field.</li>
-  <li><b>X axis.</b> Scan number; temperature, with the sensor chosen from the columns, the SPEC <code>#X</code> header or the Bluesky baseline; or any other quantity or metadata. Only values that change between the scans are listed, and a filter narrows the list. X error bars show the spread during each scan where known.</li>
-  <li><b>Which metadata are listed</b> (x axis and <i>Other</i>):
-    <ul>
-      <li><i>only strong changes</i> (default): changes above 10&nbsp;% of the value and 100&times; the noise;</li>
-      <li>both boxes off: without values that only fluctuate, i.e. change by less than 0.1&nbsp;% of the value, less than
-          3&times; their spread during a scan, or (8 scans or more) only scatter randomly from scan to scan;</li>
-      <li><i>show all</i>: every value that varies.</li>
-    </ul>
-    Data columns (averages of the scan's columns, <code>&lt;...&gt;</code>) that vary between the scans are always listed. Energies count from 0.001&nbsp;%, values below 1 are compared with 1, and settings at a few levels (e.g. a field
-    switched between &minus;2, 0 and 2&nbsp;T) are always listed.</li>
-  <li><b>Layouts.</b> One panel per quantity, all in one plot, or one plot normalized to the first good fit.</li>
-  <li><b>Options.</b> Error bars, lines, log y, and failed fits drawn as open symbols or hidden.</li>
-  <li><b>One results window.</b> All fit results are collected in one window: every batch run, <i>Add to results</i> in the main window and loaded results are added to it. A scan that is there already gets its row replaced. <i>Remove</i> takes the selected scan out, <i>Clear</i> removes all scans. The integral of a summation (<i>Add to results</i> on the SU row, or a summation batch run) is added to the row of its scan, next to the fit if there is one; a new summation replaces the old one. When the rows have both, the <i>Show</i> boxes <i>Fit</i> and <i>Sum</i> choose what is plotted, and <i>Send to main window</i> sends exactly that.</li>
-  <li><b>Scan list.</b> On the left, every scan with its position, name and intensity (sum of the peak integrals, or the summation integral), and the reduced &chi;&sup2; of the fit; failed fits in red. The selected scan is marked in the plot with a ring around its points in every panel and a dashed line at its x (only the line if the point is hidden). <i>Sort by</i> orders the scans by scan number (default), temperature, metadata such as the field, other values or a peak parameter, optionally descending; new scans are inserted accordingly. <i>Up</i>, <i>Down</i>, <i>Top</i> and <i>Bottom</i> arrange the scans by hand; new scans then go to the end. The order is used for the table, CSV, saved results and peak matching, and for the x axis <i>list position</i>.</li>
-  <li><b>Click a point</b> or a scan in the list to show that scan in the main window with the model it was fitted with.</li>
-  <li><b>Output.</b> <i>Table</i>, <i>Save CSV</i> and <i>Save plot</i> as PNG, PDF or SVG.</li>
-  <li><b>Send to main window</b> puts the plotted quantities of the good fits against the current x, with their errors, as a new entry at the end of the main window's scan list, for example the integral against temperature. Fit it there like a scan, for example with <code>powerbelow</code> to get T<sub>c</sub> and the exponent. The quantity with the most values is shown first; the others can be chosen as y. Reload or opening data removes the entry again.</li>
-  <li><b>Write fit results</b> (diffit FITRES) writes the same quantities as <i>Send to main window</i> to a column file: x, the main quantity and its error, the x error (spread during the scan, with <i>x error bars</i> ticked), then the other quantities, the total intensity (sum of the peak integrals, or the summation integral) with its error and the scan number, with a <code>#</code> header line. The table and <i>Save CSV</i> list the total intensity after &chi;&sup2;. <i>File &gt; Open file</i> opens it like a scan, also in a later session, for example to fit the integral against temperature.</li>
-  <li><b>Select scans and compare</b> (diffit FITRES). Choose a quantity (&chi;&sup2;, a temperature, a peak parameter or metadata), give min and/or max and press <i>Select</i>: only scans in that range are plotted, sent to the main window and written; the others stay in the list, greyed, and <i>All</i> brings them back. For example &chi;&sup2; below 5, or 10&ndash;50&nbsp;K. <i>Compare with...</i> draws saved batch results of another run (<i>Save results</i>) in the same plot with open symbols and dashed lines, e.g. the other field direction; several runs can be added, <i>Clear compare</i> removes them.</li>
-  <li><b>Save and load results.</b> <i>Save results</i> writes all rows with their fitted models to a JSON file in the data folder. <i>Load results</i>, here or in <i>Fit &gt; Load batch results</i>, adds such a file to the results window, with its sort order if the window is new. If none of its scans is loaded, the data file or folder it came from is opened. Scans are found again by name, so clicking a point and re-fitting work as after a batch run.</li>
-  <li><b>Re-fit a scan.</b> After a click on a point or a scan, fitting that scan again in the main window, for example with more peaks, replaces its row in the batch results, wherever it is in the list. <i>Add to results</i> in the main window adds other scans.</li>
+  <li><b>One window</b> collects every batch run, <i>Add to results</i> and loaded results; a scan already there gets its
+      row replaced. <i>Fit &gt; Batch results window</i> opens it empty, to place it; its position is remembered.
+      <i>Remove</i> and <i>Clear</i> take scans out. A summation integral joins its scan's row next to the fit; the
+      <i>Show</i> boxes <i>Fit</i> and <i>Sum</i> choose what is plotted and sent.</li>
+  <li><b>Peak matching.</b> Peaks are matched between scans by position and width and numbered left to right: a drifting
+      peak keeps its number, components at one center never swap, missing peaks leave gaps. There are at most as many
+      peaks as in the scan with the most (or N, for a fixed number).</li>
+  <li><b>What to plot.</b> Tick height, center, width and integral per peak; <i>all</i> toggles a row, a peak's header
+      its column. <i>Other</i> adds background, &chi;&sup2;, column averages, temperatures and metadata, with a
+      filter.</li>
+  <li><b>X axis:</b> scan number, a temperature (sensor from the columns, SPEC <code>#X</code> or the Bluesky
+      baseline), or any quantity that changes between scans; x error bars show the spread during a scan.</li>
+  <li><b>Which metadata are listed:</b> by default only strong changes (over 10&nbsp;% and 100&times; the noise); with
+      both boxes off also moderate ones, without mere fluctuations; <i>show all</i>: everything that varies. Column
+      averages <code>&lt;...&gt;</code> are always listed.</li>
+  <li><b>Layouts and options:</b> one panel per quantity, all in one plot, or normalized to the first good fit; error
+      bars, lines, log y; failed fits open or hidden.</li>
+  <li><b>Scan list:</b> each scan with its intensity and &chi;&sup2;<sub>red</sub>, failed fits in red; the selected
+      scan is ringed in the plot. <i>Sort by</i> scan number, temperature, metadata or a peak parameter, or arrange by
+      hand with <i>Up</i>, <i>Down</i>, <i>Top</i>, <i>Bottom</i>; the order holds for table, CSV, saved results and
+      peak matching.</li>
+  <li><b>Click a point</b> or a scan to show it in the main window with its model; fitting it again there replaces its
+      row.</li>
+  <li><b>Send to main window</b> puts the plotted quantities of the good fits against x, with errors, into the scan list
+      as a new entry, e.g. the integral against temperature, to fit there (<code>powerbelow</code> for T<sub>c</sub>).
+      Reload removes it.</li>
+  <li><b>Write fit results</b> (diffit FITRES) writes the same to a column file (x, quantity, errors, x error, total
+      intensity, scan number), which opens like a scan.</li>
+  <li><b>Select scans and compare:</b> plot, send and write only the scans whose chosen quantity lies in a range (e.g.
+      &chi;&sup2; below 5, or 10&ndash;50&nbsp;K; <i>All</i> undoes it). <i>Compare with...</i> overlays saved results of
+      other runs.</li>
+  <li><b>Output:</b> <i>Table</i>, <i>Save CSV</i>, <i>Save plot</i> (PNG, PDF, SVG). <i>Save results</i> writes JSON
+      with the fitted models; <i>Load results</i> reopens it, and the data if needed, so clicks and re-fits work as
+      before.</li>
 </ul>
-<p>Metadata entries start with <code>md:</code>. For Bluesky HDF5 scans they are all baseline readings, such as
-motor positions, magnet field and energy. For classic SPEC files they are the motor positions from
-<code>#O</code>/<code>#P</code>, the hkl position from <code>#Q</code> and numbers from <code>#U</code> lines. For FIO files
-they are the numeric <code>%p</code> parameters and comments.</p>
+<p>Metadata entries start with <code>md:</code>: the baseline readings of Bluesky scans, the <code>#O</code>/<code>#P</code>,
+<code>#Q</code> and <code>#U</code> values of SPEC files, and the <code>%p</code> parameters of FIO files.</p>
 
 <h2 id="ask">Ask Claude</h2>
-<p>The <i>Ask Claude</i> panel (<i>Fit &gt; Ask Claude</i> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>, at the bottom of the main window) takes requests in plain language and carries
-them out in the window, step by step, with the same functions as the buttons. For example:</p>
+<p>The <i>Ask Claude</i> panel (<i>Fit &gt; Ask Claude</i>, <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>; it can be
+undocked) takes requests in plain language and carries them out in the window with the same functions as the buttons,
+for example:</p>
 <pre>open ~/Data/polar/2026-3/Sohn_26-3/data/xrd, fit two Lorentzians to the usable energy scans
 260-344, plot the intensity against phi and fit sin^2(phi)</pre>
 <ul>
-  <li><b>What it does.</b> Claude opens files, folders and sessions (also by name from <i>Open recent</i>,
-      e.g. <i>open the Sohn experiment</i>), looks at the scans (scanned motor, points, title, temperatures,
-      metadata), chooses columns and the fit range, averages scans, excludes regions or single points,
-      transforms and combines data, adds, removes and reorders peaks, estimates, fixes or constrains
-      parameters, sets Bose and form factor corrections, fits, integrates by summation, runs batch fits and
-      summations, sorts and edits the batch results, plots them, sends results to the main window and fits
-      them there, sets the plot options, and saves sessions, parameters, data + fit, reports, results and
-      plots. It checks results along the way and answers with the numbers asked for.</li>
-  <li><b>The log</b> shows your request, every step (grey) and Claude's answers. Errors are red.</li>
-  <li><b>Follow-ups</b> continue the same conversation, for example <i>now use pseudo-Voigts</i> or
-      <i>plot the width instead</i>. <i>New</i> starts a fresh conversation. <kbd>Up</kbd>/<kbd>Down</kbd>
-      in the request line recall earlier requests (also after a restart).</li>
-  <li><b>Stop</b> ends the request; a running batch fit stops after the current scan.
-      <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes model changes as usual.</li>
-  <li><b>Show and hide</b> the panel with <i>Fit &gt; Ask Claude</i> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>.
-      It can be undocked and placed anywhere.</li>
-  <li><b>From Claude in a terminal.</b> The same functions are offered to Claude Code in a terminal while
-      pydiffit is open; everything happens live in the window. Register them once:
-      <pre>claude mcp add -s user pydiffit-gui -- python -m pydiffit.mcp_server --gui</pre>
-      (with the python of the pydiffit environment). pydiffit writes the address of the open window to
-      <code>~/.pydiffit_gui.json</code>, readable only by you; the newest window is used.
-      <code>python -m pydiffit.mcp_server</code> without <code>--gui</code> reads and fits files
-      without a window.</li>
-  <li><b>Limits.</b> Claude can only use pydiffit's functions: no shell. It writes only the files it is asked to save
-      (next to the data unless you name a place) and replaces an existing file only when told to. Dialogs
-      are not shown while it works; their messages go to Claude instead. Be specific where it matters
-      (scan numbers, columns, peak type); Claude says what it chose.</li>
+  <li><b>What it does:</b> almost anything the window does &mdash; open data (also by name from <i>Open recent</i>),
+      inspect scans, choose columns and ranges, build and fit models, run and edit batch fits, plot and save. It checks
+      results along the way and answers with the numbers asked for.</li>
+  <li><b>The log</b> shows requests, every step (grey), answers and errors (red). Follow-ups continue the conversation;
+      <i>New</i> starts afresh; <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier requests.</li>
+  <li><b>Stop</b> ends a request (a batch stops after the current scan); <kbd>Cmd</kbd>+<kbd>Z</kbd> undoes model
+      changes.</li>
+  <li><b>Limits:</b> only pydiffit's functions, no shell. It writes only the files it is asked to save and replaces one
+      only when told. Be specific about scans, columns and peak types; Claude says what it chose.</li>
 </ul>
-<h3>Requirements</h3>
-<p>Claude Code must be installed and logged in once in a terminal (<code>claude</code>, see
-<a href="https://claude.com/claude-code">claude.com/claude-code</a>); requests use that login, no API key.
-The pydiffit environment needs the <code>mcp</code> package: <code>conda install -c conda-forge mcp</code>
-(or <code>pip install mcp</code>).</p>
-<h3>Without the GUI</h3>
-<p><code>python -m pydiffit.mcp_server</code> (or <code>pydiffit-mcp</code>) is an MCP server for reading and
-fitting files without the window, for Claude Code or other MCP clients:</p>
-<pre>claude mcp add pydiffit -- python -m pydiffit.mcp_server</pre>
+<h3 id="ask-requirements">Requirements</h3>
+<p>Claude Code installed and logged in once in a terminal (<code>claude</code>, see
+<a href="https://claude.com/claude-code">claude.com/claude-code</a>); requests use that login, no API key. The
+pydiffit environment needs <code>mcp</code> (<code>pip install mcp</code>).</p>
+<h3 id="ask-terminal">From a terminal</h3>
+<p>The same functions work for Claude Code in a terminal, live in the open window. Register them once, with the python
+of the pydiffit environment:</p>
+<pre>claude mcp add -s user pydiffit-gui -- python -m pydiffit.mcp_server --gui</pre>
+<p>Without <code>--gui</code> (or as <code>pydiffit-mcp</code>) the server reads and fits files without a window, for
+Claude Code or other MCP clients. The open window's address is in <code>~/.pydiffit_gui.json</code>, readable only by
+you.</p>
 
 <h2 id="files">Saving and exporting</h2>
 <table>
   <tr><th>Menu item</th><th>Result</th></tr>
-  <tr><td>File &gt; Save session</td><td>JSON file with everything needed to continue later: the data file or folder and the current scan, columns, data operations and weights, the model with range, exclusions, removed points and corrections, the settings and plot options, the last report and the batch results window with its order. <kbd>Cmd</kbd>+<kbd>S</kbd>.</td></tr>
-  <tr><td>File &gt; Open session</td><td>Restores such a file, also from <i>Open recent</i>. The data are opened again; if they are gone, model, settings and batch results are restored anyway. The saved report is shown; press FIT for a new fit result.</td></tr>
+  <tr><td>File &gt; Save session</td><td>Everything to continue later: data and current scan, columns, data operations, the model with range and exclusions, settings, the last report and the batch results. <kbd>Cmd</kbd>+<kbd>S</kbd>.</td></tr>
+  <tr><td>File &gt; Open session</td><td>Restores it (also from <i>Open recent</i>); if the data are gone, model, settings and results come back anyway.</td></tr>
   <tr><td>File &gt; Save parameters</td><td>JSON file with peaks, types, values, bounds, constraints, range and exclusions.</td></tr>
   <tr><td>File &gt; Load parameters</td><td>Restores such a file. Its range is kept for the following scans.</td></tr>
   <tr><td>File &gt; Write data + fit</td><td>Text file with x, y, error, fit, background and every peak, headed by the report.</td></tr>
@@ -561,9 +521,9 @@ fitting files without the window, for Claude Code or other MCP clients:</p>
 <h2 id="plot">Plot</h2>
 <ul>
   <li>The plot updates with every change. The toolbar zooms, pans and saves the figure.</li>
-  <li>A new scan scales the axes to its data. After a fit, y rescales to the data and fit and a zoom in x is kept. A model left over from another scan never sets the scale.</li>
+  <li>A new scan scales the axes to its data; after a fit y rescales and a zoom in x is kept.</li>
   <li><i>Plot</i> menu: log y and log x, individual peaks, residuals, labels and title, autoscale.</li>
-  <li><i>Derivative (beam profile of knife edges)</i> shows dy/dx of the data, with errors, and the derivative of the fit; with individual peaks, every edge as its Gaussian beam profile. Individual edges in the normal plot are drawn as steps through the fitted curve at their centers.</li>
+  <li><i>Derivative (beam profile of knife edges)</i> shows dy/dx of data and fit; with individual peaks, every edge as its beam profile.</li>
 </ul>
 
 <h2 id="keys">Shortcuts and settings</h2>
@@ -573,21 +533,20 @@ fitting files without the window, for Claude Code or other MCP clients:</p>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>R</kbd></td><td>Reload, also finds new scans</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Save session</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Fit</td></tr>
+  <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>I</kbd></td><td>Detector images</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>Show or hide the Ask Claude panel</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>Stop removing points</td></tr>
   <tr><td>Right-click</td><td>Parameter menu in the parameter table (on macOS also Ctrl-click)</td></tr>
 </table>
 <p><i>Help</i> opens this page in a pydiffit window, with the contents on the left and a search field; the entries below <i>pydiffit Help</i> jump to their sections. <i>Open in browser</i> shows it in the web browser.</p>
-<h3>Interface and Linux</h3>
-<p>pydiffit uses a Qt interface (PySide6) on macOS and Linux, with native fonts, file dialogs and
-high-resolution support. PySide6 is required; <code>pydiffit --info</code> shows whether it loads.</p>
-<p>Qt scales for high-resolution screens by itself; if needed, set e.g. <code>QT_SCALE_FACTOR=1.5</code>.</p>
-<p>On Linux, <code>pydiffit --install-desktop</code> adds pydiffit with its icon to the application menu, and
-<code>pydiffit --info</code> checks the display when the window does not open (for example the missing
-<code>libxcb-cursor0</code> that Qt 6.5 and newer needs, or a missing <code>ssh -X</code>).</p>
-<p>The last folder, the last file location and the ten most recent files and folders, listed under
-<i>File &gt; Open recent</i>, are stored in <code>~/.pydiffit.json</code>. Delete that file to reset them.</p>
+<h3 id="interface">Interface and Linux</h3>
+<p>pydiffit uses Qt (PySide6) with native dialogs; set e.g. <code>QT_SCALE_FACTOR=1.5</code> if the scaling is off. On
+Linux, <code>pydiffit --install-desktop</code> adds it to the application menu, and <code>pydiffit --info</code> checks
+the display when the window does not open &mdash; e.g. Qt 6.5 and newer needs <code>libxcb-cursor0</code>
+(<code>sudo apt install libxcb-cursor0</code>), or <code>ssh -X</code> is missing.</p>
+<p>Recent files and folders (<i>File &gt; Open recent</i>) are kept in <code>~/.pydiffit.json</code>; delete it to
+reset.</p>
 
 <h2 id="commands">diffit commands in pydiffit</h2>
 <table>
@@ -633,19 +592,19 @@ of <code>FF L</code>, <code>FF P</code> and <code>FF D</code>.</p>
 It comes as is, without warranty. The full text is in the file <code>LICENSE</code>.</p>
 
 <h2 id="formats">File format details</h2>
-<h3>Bluesky HDF5 (APS POLAR layout)</h3>
+<h3 id="format-hdf5">Bluesky HDF5 (APS POLAR layout)</h3>
 <ul>
   <li><b>Columns.</b> All one-dimensional datasets of <code>entry/data</code>, completed from the primary stream <code>entry/instrument/bluesky/streams/primary/&lt;name&gt;/value</code>. Some files list only a few signals in <code>entry/data</code>.</li>
   <li><b>Defaults.</b> From <code>entry/instrument/bluesky/metadata/hints</code>: dimensions, detectors and monitor.</li>
   <li><b>List entry.</b> Plan name, hinted motor and <code>num_points</code>.</li>
   <li><b>Metadata.</b> Baseline stream: mean of <code>value_start</code> and <code>value_end</code> for every numeric signal, setpoints left out. Signals named like <i>temp</i>, <i>lakeshore</i> or <i>cryo</i> are offered as temperatures.</li>
 </ul>
-<h3>FIO</h3>
+<h3 id="format-fio">FIO</h3>
 <ul>
   <li><code>%c</code> comments as <code>Key: value</code> (Filename, Start_time, Scan_type), <code>%p</code> parameters as <code>key = value</code>, <code>%d</code> with <code>Col n name type</code> lines and the data.</li>
   <li>Default X is the first column, default Y the second. No monitor is preset.</li>
 </ul>
-<h3>SPEC</h3>
+<h3 id="format-spec">SPEC</h3>
 <ul>
   <li>Labels from <code>#L</code>, separated by two spaces in classic files and one space in Bluesky files.</li>
   <li>Defaults from <code>#MD hints</code> when present, otherwise from the scan command.</li>
@@ -660,8 +619,8 @@ It comes as is, without warranty. The full text is in the file <code>LICENSE</co
   <tr><td>14 Mar 1994</td><td>Framework program FITFAX and new data input (GETDAT, LESDAT) by Brückel and Vrtis.</td></tr>
   <tr><td>Mar 1996</td><td>HASYLAB version, DIFFIT 03/96 by Brückel and Vrtis, linked with xSPECTRA by Thorsten Kracht. Reader for SPECTRA FIO files, AUTO_FIT for automatic fitting and FITRES for plotting fit results.</td></tr>
   <tr><td>1999–2002</td><td>Extensions by Jörg Strempfer: SPEC file reader (March 1999), plain ASCII data (July 2001) and Igor data (November 2002).</td></tr>
-  <tr><td>Nov 2026</td><td>pydiffit 0.4.0: Qt interface (PySide6) for macOS and Linux.</td></tr>
   <tr><td>Nov 2026</td><td>pydiffit by Jörg Strempfer, Argonne National Laboratory: a Python port with interactive model building, Bluesky HDF5 and SPEC support, batch fitting with peak matching, and plots against temperature and metadata.</td></tr>
+  <tr><td>Nov 2026</td><td>pydiffit 0.4.0: Qt interface (PySide6) for macOS and Linux.</td></tr>
   <tr><td>Nov 2026</td><td>pydiffit 0.5.0: Qt interface only, the Tk interface is removed. Batch results can be saved and loaded, and follow re-fits of a scan made from the batch window. <i>Duplicate</i> button for peaks, application icon.</td></tr>
   <tr><td>Nov 2026</td><td>pydiffit 0.6.0: one batch results window with a scan list, sorting (scan number, temperature, metadata, peak parameters) and <i>Add to results</i>; knife-edge type <code>edge</code> with an estimate for one or several edges; batch runs that estimate only the first scan; step for <i>Prev</i>/<i>Next</i>; plain labels without diffit codes.</td></tr>
   <tr><td>Nov 2026</td><td>pydiffit 0.7.0: <i>Ask Claude</i> panel: requests in plain language, carried out in the window with all of pydiffit's functions; average of marked scans (fittable) and batch runs of averaged groups; summation (SUM) in the batch results; combine scans by multiply and divide, also with scans of other column names; batch fits that keep the current model and constraints; drop-down history in the select field.</td></tr>
@@ -674,8 +633,8 @@ It comes as is, without warranty. The full text is in the file <code>LICENSE</co
   <tr><td>Dec 2026</td><td>pydiffit 0.9.0: <a href="#global">simultaneous fit</a> of a series with shared parameters (e.g. a common width for all scans) as a Batch run type; <a href="#procedure">procedures</a>: save the analysis of a series (model, fit range, data settings, batch settings) as <code>p&lt;scan&gt;.json</code>, load it back into the window or run it on other scans, also without a window (<code>pydiffit --run</code>); the Batch run dialog starts from the last settings and writes the marked scans into the select field; <i>Append to results table</i> removed (use <i>Write fit results</i> or <i>Save CSV</i>).</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.1: on PyPI, installed with <code>python -m pip install pydiffit</code>.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.2: <a href="#images">detector images (ROI)</a>: the area-detector frames beside a Bluesky scan, with a frame slider and an ROI whose sum becomes a column of the scan, so the intensity can be re-made with an ROI of your own; optional <code>pyqtgraph</code> and <code>hdf5plugin</code>.</td></tr>
-  <tr><td>Dec 2026</td><td>pydiffit 0.9.4: <a href="#images">Lambda detector images</a>, the ROI column named after the detector (<code>eiger_roi</code>, <code>lamb_roi</code>); blue scans checked once read; detectors told apart by what their files hold, so Vortex and position-stream files are never taken for images; hot pixels count as unmeasured; autoscaling from the measured pixels, for near-empty photon-counting frames; a batch on the ROI also refuses scans whose frames and points differ.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.3: scans with detector frames blue in the list; one ROI for the session with <i>use ROI</i> and <i>reset ROI</i>; batch runs on the ROI (refused if a scan has no frames); the image window follows the scan list, with a choice of colour tables; <kbd>Ctrl</kbd>+<kbd>I</kbd>.</td></tr>
+  <tr><td>Dec 2026</td><td>pydiffit 0.9.4: <a href="#images">Lambda detector images</a>, the ROI column named after the detector (<code>eiger_roi</code>, <code>lamb_roi</code>); blue scans checked once read; detectors told apart by what their files hold, so Vortex and position-stream files are never taken for images; hot pixels count as unmeasured; autoscaling from the measured pixels, for near-empty photon-counting frames; a batch on the ROI also refuses scans whose frames and points differ.</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
 corrections, so results can be compared with fits made with the Fortran program.</p>
