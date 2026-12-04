@@ -74,11 +74,36 @@ class SpectraWindowQt(W.QWidget):
         row.addWidget(self.frame_label)
         self.log_box = W.QCheckBox("log")
         self.log_box.setChecked(True)  # spectra span decades: a line beside the elastic peak
-        self.log_box.toggled.connect(lambda on: self.plot.setLogMode(y=on))
+        self.log_box.toggled.connect(self.log_toggled)
         row.addWidget(self.log_box)
         self.follow_box = W.QCheckBox("follow scan list")
         self.follow_box.setChecked(True)
         row.addWidget(self.follow_box)
+        box.addLayout(row)
+
+        # -- x range, in bins: held here and put back after every redraw, since
+        # pyqtgraph re-scales x by itself (e.g. when log is switched)
+        row = W.QHBoxLayout()
+        row.addWidget(W.QLabel("bins shown from"))
+        self.x_from, self.x_to = W.QSpinBox(), W.QSpinBox()
+        for sp in (self.x_from, self.x_to):
+            sp.setMaximumWidth(80)
+            sp.editingFinished.connect(self.apply_x)
+            row.addWidget(sp)
+            if sp is self.x_from:
+                row.addWidget(W.QLabel("to"))
+        self.x_label = W.QLabel()
+        row.addWidget(self.x_label)
+        b = W.QPushButton("auto")
+        b.setToolTip("up to the incident energy plus 25%: above it only pile-up and the "
+                     "overflow bin")
+        b.clicked.connect(self.zoom_to_counts)
+        row.addWidget(b)
+        b = W.QPushButton("full")
+        b.setToolTip("all bins")
+        b.clicked.connect(self.full_x)
+        row.addWidget(b)
+        row.addStretch(1)
         box.addLayout(row)
 
         # -- ROI band, calibration, elements, dead time
@@ -167,14 +192,18 @@ class SpectraWindowQt(W.QWidget):
                 self.roi_changed()
             finally:
                 self._following = False
+        for sp in (self.x_from, self.x_to):
+            sp.setRange(0, self.cube.n_bins)
         self.plot.setLogMode(y=self.log_box.isChecked())
         self.show_frame(0)
-        # zoom on opening; when following, only if the incident energy moved by
-        # more than 10% -- otherwise keep the range, which may be zoomed by hand
+        # auto range on opening; when following, only if the incident energy moved
+        # by more than 10% -- otherwise keep the bins shown, which may be typed
         e = incident_kev(self.scan)
         last = getattr(self, "_zoom_incident", None)
         if first or (e and (not last or abs(e - last) > 0.1 * last)):
             self.zoom_to_counts()
+        else:
+            self.apply_x()
         if self.cube.dead_time is None:
             self.dt_box.setEnabled(False)
             self.dt_box.setToolTip("this file records no dead-time factors")
@@ -222,11 +251,35 @@ class SpectraWindowQt(W.QWidget):
         self.element_holder.addWidget(self.element_widget)
 
     def zoom_to_counts(self):
-        """Show up to the incident energy (plus a margin), not all 4096 bins:
+        """'auto': up to the incident energy (plus a margin), not all 4096 bins;
         above it there is only pile-up and the overflow bin."""
         self._zoom_incident = incident_kev(self.scan)
         top = self.cube.display_top_kev(self._zoom_incident, self.gain.value())
-        self.plot.setXRange(0.0, top, padding=0)
+        self.set_x_bins(0, int(np.ceil(top * 1000.0 / self.gain.value())))
+
+    def full_x(self):
+        self.set_x_bins(0, self.cube.n_bins)
+
+    def set_x_bins(self, b0, b1):
+        for sp, v in ((self.x_from, b0), (self.x_to, b1)):
+            sp.blockSignals(True)
+            sp.setValue(int(v))
+            sp.blockSignals(False)
+        self.apply_x()
+
+    def apply_x(self):
+        """Show the bins in the fields, as energies on the axis."""
+        b0, b1 = sorted((self.x_from.value(), self.x_to.value()))
+        if b1 <= b0:
+            b1 = min(self.cube.n_bins, b0 + 1)
+        step = self.gain.value() / 1000.0
+        self.plot.setXRange(b0 * step, b1 * step, padding=0)
+        self.x_label.setText(f"= {b0 * step:.2f} to {b1 * step:.2f} keV")
+
+    def log_toggled(self, on):
+        self.plot.setLogMode(y=on)
+        self.show_frame(self.slider.value())  # the curves are clipped for log
+        self.apply_x()
 
     def energies(self):
         return (np.arange(self.cube.n_bins) + 0.5) * self.gain.value() / 1000.0
@@ -282,6 +335,7 @@ class SpectraWindowQt(W.QWidget):
         gain is wrong."""
         self.master_app.settings["spectra_ev_per_bin"] = self.gain.value()
         self.show_frame(self.slider.value())
+        self.apply_x()  # the same bins, at their new energies
         self.roi_changed()
 
     def dt_changed(self, on):

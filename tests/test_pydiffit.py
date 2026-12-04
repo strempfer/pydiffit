@@ -3234,3 +3234,28 @@ def test_spectra_window_and_main_window_share_the_vortex_roi(monkeypatch, tmp_pa
         if w.spectra_window is not None:
             w.spectra_window.close()
         w.close()
+
+
+def test_spectra_x_range_survives_switching_log(monkeypatch, tmp_path):
+    """Unticking log let pyqtgraph re-scale x to all bins, and nothing brought
+    it back; the bins shown are now held by the window."""
+    pytest.importorskip("pyqtgraph")
+    _spectra_scan(tmp_path, 1, 21, 4)
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    try:
+        w.open_spectra()
+        sw = w.spectra_window
+        sw.set_x_bins(100, 300)
+        want = (1.0, 3.0)                                   # bins x 10 eV
+        for step in (lambda: sw.log_box.setChecked(False), lambda: sw.slider.setValue(5),
+                     lambda: sw.log_box.setChecked(True), lambda: sw.slider.setValue(9)):
+            step()
+            w._qapp.processEvents()
+            assert tuple(sw.plot.viewRange()[0]) == pytest.approx(want)
+        sw.full_x()
+        assert tuple(sw.plot.viewRange()[0]) == pytest.approx((0.0, 5.12))
+        assert (sw.x_from.value(), sw.x_to.value()) == (0, 512)
+    finally:
+        if w.spectra_window is not None:
+            w.spectra_window.close()
+        w.close()
