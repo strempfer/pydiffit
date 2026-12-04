@@ -2636,3 +2636,25 @@ def test_log_scale_starts_at_a_low_percentile_of_the_measured_pixels(monkeypatch
     finally:
         w.image_window.close()
         w.close()
+
+
+def test_reset_roi_goes_back_to_the_scans_default(monkeypatch, tmp_path):
+    folder = _roi_folder(tmp_path, frames=(1,), plain=(2,))
+    w = _qt_app(monkeypatch, folder, scans=(0, 1))
+    try:
+        w.var_use_roi.set(True)
+        w.roi_changed(retake_y=True)
+        default_sums = np.array(w.scan.columns["eiger_roi"])
+        for var, v in ((w.var_roi_cx, "10"), (w.var_roi_w, "6")):
+            var.set(v)
+        w.roi_changed()
+        assert w.roi_box() == (10.0, 20.0, 6.0, 20.0)
+        w.reset_roi()
+        assert w.roi_box() == (25.0, 20.0, 20.0, 20.0)  # beam centre, 20 x 20
+        assert np.array_equal(w.scan.columns["eiger_roi"], default_sums)  # re-summed
+        w.show_scan_index(1)  # no frames: nothing to take a default from
+        w.var_roi_cx.set("11")
+        w.reset_roi()
+        assert w.roi_box()[0] == 11.0  # left alone
+    finally:
+        w.close()

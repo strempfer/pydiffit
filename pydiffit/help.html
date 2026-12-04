@@ -195,7 +195,9 @@ pixels, in the two rows under the weights in the left column. The image window s
 rectangle: move either and the other follows. It is saved with a session and with a procedure. Until
 it is set, it starts on a rectangle saved in the detector file if there is one, otherwise 20 × 20
 pixels on the beam centre the detector recorded &mdash; which is where the beamline's own ROI usually
-sits.</p>
+sits. <i>reset ROI</i>, beside the tick, goes back to that default for the shown scan.
+The ROI the beamline itself summed over for <code>eiger_stats1_total</code> cannot be recovered: the
+files record no geometry for it.</p>
 <p><b>use ROI.</b> Ticked, every scan you show is re-made from its frames: the ROI is summed over each
 frame into the column <code>eiger_roi</code>, with <code>eiger_roi_err</code> (square root of the
 counts) as its errors, and both are selected as Y and Error. Prev/Next recompute as you step; scans

@@ -661,6 +661,33 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                                self.var_roi_h), stack.default_roi()):
             var.set(str(int(round(value))))
 
+    def reset_roi(self):
+        """Put the ROI back to what the shown scan's detector file gives.
+
+        A rectangle saved in the file if there is one, else 20 x 20 on the beam
+        centre the detector recorded -- the same default an unset ROI takes.
+        The ROI the beamline itself summed over (eiger_stats1) cannot be
+        recovered from these files: they record no geometry for it.
+        """
+        from .images import image_path_for_scan
+
+        path = getattr(self.scan, "path", None)
+        images_path = image_path_for_scan(path) if path else None
+        if not images_path:
+            self.set_status("reset ROI: the shown scan has no detector frames to take "
+                            "the default from")
+            return
+        try:
+            box = self.roi_stack(images_path).default_roi()
+        except Exception as exc:
+            self.set_status(f"reset ROI: could not read the detector file ({exc})")
+            return
+        for var, value in zip((self.var_roi_cx, self.var_roi_cy, self.var_roi_w,
+                               self.var_roi_h), box):
+            var.set(str(int(round(value))))
+        self.roi_changed()  # re-sums with 'use ROI', and moves the image window's ROI
+        self.set_status(f"ROI reset to {self.roi_note()}")
+
     def roi_changed(self, retake_y=False):
         """The ROI moved, or the tick was flipped: the cached sums are stale now.
 

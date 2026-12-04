@@ -820,7 +820,10 @@ class App(Core, W.QMainWindow):
                        "blue in the list; File > Detector images (Ctrl+I) places the ROI.")
         roi.toggled.connect(lambda _on: self.roi_changed(retake_y=True))
         self.var_use_roi = CheckVar(roi)
-        L.addWidget(roi)
+        L.addWidget(hbox(roi, button(
+            "reset ROI", self.reset_roi,
+            tip="back to the ROI the shown scan's detector file gives: a rectangle saved "
+                "in it, else 20 x 20 on the recorded beam centre")))
         es = [line(v, width=48, on_return=self.roi_changed) for v in ("0", "0", "20", "20")]
         self.var_roi_cx, self.var_roi_cy, self.var_roi_w, self.var_roi_h = \
             (LineVar(e) for e in es)
