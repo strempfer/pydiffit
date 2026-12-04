@@ -231,7 +231,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         ("Dec 2026", "pydiffit 0.9.2: detector images (ROI): the area-detector frames beside "
                      "a Bluesky scan, with a frame slider and an ROI whose sum becomes a "
                      "column of the scan, so the intensity can be re-made with an ROI of "
-                     "your own instead of the one the beamline summed over."),
+                     "your own instead of the one the beamline summed over; Stokes fit of "
+                     "analyzer eta' scans (P1, P2, |P3|); peak type atan (XAS edges); batch "
+                     "runs keep the columns shown; FIO detector chosen by its peak."),
         ("Dec 2026", "pydiffit 0.9.3: scans with detector frames blue in the list; one ROI "
                      "for the session in the main window, 'use ROI' re-making every scan "
                      "shown from its frames, 'reset ROI'; batch runs on the ROI (refused if "
