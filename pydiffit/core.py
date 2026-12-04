@@ -252,13 +252,11 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "averaging, simultaneous fit, absorption from fluorescence, Ask Claude, "
                      "the diffit command table); diffit command list in the help corrected."),
         ("Dec 2026", "pydiffit 0.9.6: fluorescence spectra of multi-element detectors "
-                     "(Vortex, 1, 4 or 7 elements): spectra per element, an energy band as "
-                     "ROI, dead-time corrected sums as a column (Ctrl+E); scans coloured by "
-                     "the detector files they have."),
-        ("Dec 2026", "pydiffit 0.9.7: 'use Vortex ROI' beside 'use PAD ROI', for fits and "
-                     "batch runs on the fluorescence spectra; the batch 'detector ROI' "
-                     "chooses PAD or Vortex; the spectra window with fixed axes, a white "
-                     "background and an energy axis up to the incident energy."),
+                     "(Vortex, 1, 4 or 7 elements): spectra per element against energy, an "
+                     "energy band as ROI, dead-time corrected sums as a column (Ctrl+E); "
+                     "'use Vortex ROI' beside 'use PAD ROI', for fits and batch runs (the "
+                     "batch 'detector ROI' chooses PAD or Vortex); scans coloured by the "
+                     "detector files they have."),
     ]
 
     def open_help(self, anchor=""):
