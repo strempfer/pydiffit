@@ -205,8 +205,8 @@ multi-element fluorescence detector (1, 4 or 7 elements), saved beside the scan 
   bins. It is nominal (10 eV/bin; no file records a calibration)
   &mdash; correct <i>eV/bin</i> and the ROI stays on its energy.</li>
   <li>The <b>ROI</b> is an energy band: drag it on the spectrum or type its limits.</li>
-  <li>Tick the <b>elements</b> to sum; unticked ones are drawn faint. Each element is <b>dead-time corrected</b> with
-  its own factor, frame by frame.</li>
+  <li>Tick the <b>elements</b> to sum; unticked ones are not drawn. <i>sum elements</i> shows the ticked ones added
+  up as one curve. Each element is <b>dead-time corrected</b> with its own factor, frame by frame.</li>
   <li><b>use Vortex ROI</b>, under the PAD ROI in the left column, makes the band's sum Y for every scan shown,
   as <code>vortex_roi</code>, with errors from the raw counts; <i>el.</i> takes the elements (<code>all</code>,
   <code>1,2,4</code>, <code>1-4</code>). Band and elements are the window's: change either side, the other

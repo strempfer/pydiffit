@@ -76,6 +76,12 @@ class SpectraWindowQt(W.QWidget):
         self.log_box.setChecked(True)  # spectra span decades: a line beside the elastic peak
         self.log_box.toggled.connect(self.log_toggled)
         row.addWidget(self.log_box)
+        self.sum_btn = W.QPushButton("sum elements")
+        self.sum_btn.setCheckable(True)
+        self.sum_btn.setToolTip("one curve: the ticked elements added up (each dead-time "
+                                "corrected when that is ticked) -- what the ROI sums")
+        self.sum_btn.toggled.connect(lambda _on: self.show_frame(self.slider.value()))
+        row.addWidget(self.sum_btn)
         self.follow_box = W.QCheckBox("follow scan list")
         self.follow_box.setChecked(True)
         row.addWidget(self.follow_box)
@@ -156,6 +162,8 @@ class SpectraWindowQt(W.QWidget):
         row.addWidget(b)
         box.addLayout(row)
 
+        self.sum_curve = self.plot.plot([], [], pen=pg.mkPen("k", width=1.6))
+        self.sum_curve.setVisible(False)
         self.band = pg.LinearRegionItem(brush=pg.mkBrush(255, 190, 0, 70),
                                         pen=pg.mkPen("#b8860b", width=1.5))
         self.band.setZValue(-10)
@@ -231,6 +239,7 @@ class SpectraWindowQt(W.QWidget):
         legend = self.plot.plotItem.legend
         if legend is not None:
             legend.clear()
+        self._legend_names = None
         self.element_widget = W.QWidget()
         row = W.QHBoxLayout(self.element_widget)
         row.setContentsMargins(0, 0, 0, 0)
@@ -245,8 +254,7 @@ class SpectraWindowQt(W.QWidget):
             b.toggled.connect(lambda _on: self.elements_changed())
             row.addWidget(b)
             self.boxes.append(b)
-            self.curves.append(self.plot.plot([], [], pen=pg.mkPen(color, width=1.3),
-                                              name=f"element {e + 1}"))
+            self.curves.append(self.plot.plot([], [], pen=pg.mkPen(color, width=1.3)))
         row.addStretch(1)
         self.element_holder.addWidget(self.element_widget)
 
@@ -290,12 +298,38 @@ class SpectraWindowQt(W.QWidget):
         i = int(i)
         spec = self.cube.spectrum(i)
         x = self.energies()
+        log = self.log_box.isChecked()
+        summed = self.sum_btn.isChecked()
+        chosen = self.chosen()
+        shown = []  # (curve, legend name), in drawing order
         for e, c in enumerate(self.curves):
-            ticked = self.boxes[e].isChecked()
-            c.setData(x, np.maximum(spec[e], 0.5) if self.log_box.isChecked() else spec[e])
-            c.setOpacity(1.0 if ticked else 0.25)  # left out of the sum: shown faint
+            on = e in chosen and not summed  # an unticked element is gone, not faint
+            c.setVisible(on)
+            if on:
+                c.setData(x, np.maximum(spec[e], 0.5) if log else spec[e])
+                shown.append((c, f"element {e + 1}"))
+        self.sum_curve.setVisible(summed and bool(chosen))
+        if summed and chosen:
+            f = self.cube.factors(self.dt_box.isChecked())[i, chosen]
+            total = (spec[chosen] * f[:, None]).sum(axis=0)
+            self.sum_curve.setData(x, np.maximum(total, 0.5) if log else total)
+            shown.append((self.sum_curve, "sum of " + ", ".join(str(e + 1) for e in chosen)))
+        self.set_legend(shown)
         self.frame_label.setText(f"{i + 1} of {self.cube.n_frames}{self.point_label(i)}")
         self.frame_status(i)
+
+    def set_legend(self, shown):
+        """The legend lists only what is drawn."""
+        names = [n for _, n in shown]
+        if names == getattr(self, "_legend_names", None):
+            return
+        self._legend_names = names
+        legend = self.plot.plotItem.legend
+        if legend is None:
+            return
+        legend.clear()
+        for curve, name in shown:
+            legend.addItem(curve, name)
 
     def point_label(self, i):
         try:
@@ -340,6 +374,7 @@ class SpectraWindowQt(W.QWidget):
 
     def dt_changed(self, on):
         self.master_app.vortex_deadtime = bool(on)
+        self.show_frame(self.slider.value())
         self.roi_changed()
 
     def elements_changed(self):
@@ -441,6 +476,7 @@ class SpectraWindowQt(W.QWidget):
             self.slider.setEnabled(False)
             for c in self.curves:
                 c.setData([], [])
+            self.sum_curve.setData([], [])
             return
         try:
             cube = SpectraCube(path)

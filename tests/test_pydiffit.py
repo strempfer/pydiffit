@@ -3259,3 +3259,30 @@ def test_spectra_x_range_survives_switching_log(monkeypatch, tmp_path):
         if w.spectra_window is not None:
             w.spectra_window.close()
         w.close()
+
+
+def test_spectra_unticked_elements_vanish_and_sum_adds_the_ticked(monkeypatch, tmp_path):
+    pytest.importorskip("pyqtgraph")
+    _spectra_scan(tmp_path, 1, 21, 4, dt=[2.0, 1.0, 1.0, 1.0])
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    try:
+        w.open_spectra()
+        sw = w.spectra_window
+        sw.log_box.setChecked(False)                # raw values from getData
+        sw.boxes[2].setChecked(False)
+        assert [c.isVisible() for c in sw.curves] == [True, True, False, True]
+        assert [it[1].text for it in sw.plot.plotItem.legend.items] == \
+            ["element 1", "element 2", "element 4"]
+        sw.sum_btn.setChecked(True)
+        assert not any(c.isVisible() for c in sw.curves) and sw.sum_curve.isVisible()
+        spec = sw.cube.spectrum(0)
+        want = spec[0] * 2.0 + spec[1] + spec[3]     # element 1 dead-time corrected, 3 left out
+        assert np.allclose(sw.sum_curve.getData()[1], want)
+        sw.dt_box.setChecked(False)
+        assert np.allclose(sw.sum_curve.getData()[1], spec[0] + spec[1] + spec[3])
+        sw.sum_btn.setChecked(False)
+        assert sw.curves[0].isVisible() and not sw.sum_curve.isVisible()
+    finally:
+        if w.spectra_window is not None:
+            w.spectra_window.close()
+        w.close()
