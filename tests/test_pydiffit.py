@@ -2658,3 +2658,38 @@ def test_reset_roi_goes_back_to_the_scans_default(monkeypatch, tmp_path):
         assert w.roi_box()[0] == 11.0  # left alone
     finally:
         w.close()
+
+
+def test_autoscale_on_a_near_empty_photon_counting_frame(monkeypatch, tmp_path):
+    """95% of pixels 0, most of the rest 1, one bright spot of a few pixels
+    (UAs2 scan 120): the 99.9th percentile of all pixels is 1 count, which drew
+    a single photon as bright as the spot.  Measured pixels only fixes it."""
+    pytest.importorskip("pyqtgraph")
+    rng = np.random.default_rng(0)
+    # the spot and its wings must stay under 0.1% of the pixels, as on the real
+    # detector (~20 of 1.09 million), or the old rule would have coped with it
+    n, ny, nx = 3, 400, 440
+    stack = np.zeros((n, ny, nx), np.int32)
+    stack[rng.random((n, ny, nx)) < 0.05] = 1               # single photons
+    stack[:, 195:210, 238:244] += 40                        # the spot's wings
+    stack[:, 200:203, 240:242] = [[5000], [20000], [5000]]  # its core
+    stack[:, :, 216:218] = -1                               # a module gap
+    master = tmp_path / "scan_000001_master.hdf"
+    _bluesky_file(master, "huber_euler_k", n, 10.0)
+    (tmp_path / "eiger").mkdir()
+    with h5py.File(tmp_path / "eiger" / "scan_000001.h5", "w") as f:
+        f.create_group("entry/data")["data"] = stack
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    try:
+        w.open_images()
+        win = w.image_window
+        assert np.percentile(np.maximum(stack[0], 0), 99.9) <= 1  # the old rule's answer
+        lo, hi = win.view.getLevels()
+        assert lo == 0 and hi > 10        # linear: well above single photons
+        win.log_box.setChecked(True)
+        lo, hi = win.view.getLevels()
+        assert lo == 0                    # single photons stay visible, not gap-black
+        assert hi > np.log1p(10)
+    finally:
+        w.image_window.close()
+        w.close()

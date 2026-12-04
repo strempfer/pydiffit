@@ -261,28 +261,44 @@ class ImageWindowQt(W.QWidget):
     def autolevel(self, frame):
         """Scale the display to the data, not to its extremes.
 
-        A detector frame is mostly zero with a few very hot pixels, so min-to-max
-        -- what pyqtgraph would do -- puts the whole peak in the bottom percent of
-        the scale and shows a black image.  The top of the scale is a high
-        percentile instead, and the levels then stay put while the frames are
+        Min-to-max -- what pyqtgraph would do -- lets the few brightest pixels
+        set the scale and leaves everything else black.  So the top of the scale
+        is a high percentile, and the levels then stay put while the frames are
         stepped through, so a change in brightness is the sample's, not the
         display's.
+
+        The percentiles are taken over the *measured* pixels only, those above
+        zero.  Frames come in two very different kinds, and this is what makes
+        one rule work for both:
+          * a fluorescence background on every pixel (TiSe2: ~100 counts each,
+            only the module gaps at 0) -- measured or all makes little odds;
+          * photon counting on a near-empty detector (UAs2 scan 120: 95% of the
+            pixels 0, most of the rest 1, and one Bragg spot of ~20 pixels up to
+            23305).  There the 99.9th percentile of *all* pixels is 1 count, so
+            a single photon was drawn as bright as the spot; over the measured
+            pixels it is a few hundred, which shows the spot and its shape.
         """
-        hi = float(np.percentile(frame, 99.9))
-        if hi <= 0:
-            hi = float(frame.max()) or 1.0
+        measured = frame[frame > 0]
+        if not measured.size:  # an empty frame: any scale will do
+            self.view.setLevels(0.0, 1.0)
+            self.view.getHistogramWidget().setHistogramRange(0.0, 1.0)
+            return
+        hi = float(np.percentile(measured, 99.9))
         lo = 0.0
         if self.log_box.isChecked():
-            # On a log scale the background is far from zero (about 4.5 for the
-            # ~100 counts a pixel sees here), so starting at 0 spends most of
+            # On a log scale a background is far from zero (about 4.5 for the
+            # ~100 counts a pixel sees in TiSe2), so starting at 0 spends most of
             # the colour table on nothing and shows the detector in one flat
-            # colour.  Start at a low percentile of the measured pixels instead
-            # -- not of all of them: module gaps are 0 and would pull it back.
-            measured = frame[frame > 0]
-            if measured.size:
-                lo = float(np.percentile(measured, 1.0))
-            if lo >= hi:
+            # colour: start at a low percentile of the measured pixels instead.
+            lo = float(np.percentile(measured, 1.0))
+            # ...unless that is the faintest level measured at all -- single
+            # photons, on a near-empty detector -- which would then be drawn in
+            # the same colour as the empty gaps.  Keep it visible from 0.
+            if lo <= float(measured.min()):
                 lo = 0.0
+        if hi <= lo:
+            hi = float(measured.max())
+            lo = 0.0 if hi <= lo else lo
         self.view.setLevels(lo, hi)
         self.view.getHistogramWidget().setHistogramRange(lo, hi)
 
