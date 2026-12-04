@@ -12,6 +12,7 @@ Supported formats
 
 import os
 import re
+import struct
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -340,7 +341,8 @@ def read_spec(path):
 # ---------------------------------------------------------------- HDF5
 HDF5_EXT = (".h5", ".hdf5", ".hdf", ".nxs", ".nx5", ".he5")
 TEMP_PATTERN = re.compile(r"temp|samp.?k$|cont.?k$|^t$|_t$|^t_?sample|kelvin|lakeshore|cryo"
-                          r"|deg.?k$", re.I)  # T-DegK: NSLS-II 4-ID SPEC
+                          r"|deg.?k$|:tc\d+:getval", re.I)  # T-DegK: NSLS-II 4-ID SPEC;
+# :tc1:getVal_A: EPICS temperature controller (MDA files of APS 29-ID)
 BASELINE_TEMP = re.compile(r"temp|lakeshore|kelvin|cryo", re.I)
 
 
@@ -834,13 +836,167 @@ def natural_key(name):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
 
 
+# ---------------------------------------------------------------- MDA
+MDA_EXT = (".mda",)
+
+
+class _XDR:
+    """Minimal XDR reader (big endian; every int, also a C short, takes 4 bytes)."""
+
+    def __init__(self, data, pos=0):
+        self.b, self.p = data, pos
+
+    def i(self):
+        v = struct.unpack_from(">i", self.b, self.p)[0]
+        self.p += 4
+        return v
+
+    def f(self):
+        v = struct.unpack_from(">f", self.b, self.p)[0]
+        self.p += 4
+        return v
+
+    def arr(self, n, kind):
+        fmt, size = {"d": ("d", 8), "f": ("f", 4), "i": ("i", 4)}[kind]
+        v = np.frombuffer(self.b, dtype=">" + fmt, count=n, offset=self.p).astype(float)
+        self.p += n * size
+        return v
+
+    def raw(self):  # XDR string: length, bytes, padding to 4
+        n = self.i()
+        v = self.b[self.p:self.p + n]
+        self.p += (n + 3) // 4 * 4
+        return v
+
+    def cs(self):  # MDA counted string: length, then (if > 0) an XDR string
+        return self.raw().decode("latin-1").strip() if self.i() else ""
+
+
+_MDA_DETECTOR = re.compile(r":ca\d+:read$|scaler|_cts|\.S\d+$|mca|roi|det|apd|diode|counts?$",
+                           re.I)
+_MDA_NOT_DETECTOR = re.compile(r"SRcurrent|energy|position|:tc\d+:|temp|\.RBV$|\.VAL$", re.I)
+
+
+def _mda_default_y(cols, x):
+    """Detector of an MDA scan: among detector-like PVs (current amplifiers, scalers,
+    MCA ROIs, ...) that vary, the one with the clearest signal (_fio_default_y);
+    ring current, energies, positions and temperatures are not taken."""
+    names = [n for n in cols if n != x and not _MDA_NOT_DETECTOR.search(n)
+             and np.ptp(np.asarray(cols[n], float)) > 0]
+    named = [n for n in names if _MDA_DETECTOR.search(n)] or names
+    if not named:
+        return next((n for n in cols if n != x), x)
+    sub = {x: cols[x], **{n: cols[n] for n in named}}
+    return _fio_default_y(sub, x)
+
+
+def is_mda(path):
+    """EPICS sscan record file (saveData, XDR): '.mda' and a plausible version."""
+    if not path.lower().endswith(MDA_EXT):
+        return False
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4)
+        return len(head) == 4 and 0.5 < struct.unpack(">f", head)[0] < 10
+    except OSError:
+        return False
+
+
+def _mda_extra(x):
+    """Extra PVs of an MDA file: {name: value} (numbers as float, strings as str)."""
+    out = {}
+    for _ in range(x.i()):
+        name, _desc, kind = x.cs(), x.cs(), x.i()
+        if kind == 0:  # DBR_STRING
+            out[name] = x.cs()
+            continue
+        count, _unit = x.i(), x.cs()
+        if kind == 32:  # DBR_CTRL_CHAR: a string
+            raw = x.b[x.p:x.p + count]
+            x.p += (count + 3) // 4 * 4
+            out[name] = raw.split(b"\0")[0].decode("latin-1").strip()
+            continue
+        vals = x.arr(count, {29: "i", 33: "i", 30: "f", 34: "d"}.get(kind, "i"))
+        out[name] = float(vals[0]) if count == 1 else vals
+    return out
+
+
+def read_mda(path):
+    """EPICS sscan record file (synApps saveData '.mda', XDR) with a 1-D scan: one
+    Scan with the positioners (readbacks) and detectors as columns, named by their
+    PVs; extra PVs become metadata (md:<PV>, temperatures T_<PV>).  Scans of rank 2
+    or more (maps) are not read.  Only the points measured are kept."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    x = _XDR(data)
+    version, number, rank = x.f(), x.i(), x.i()
+    if rank != 1:
+        raise ValueError(f"{os.path.basename(path)}: {rank}-D scan (map), not read")
+    x.arr(rank, "i")  # dimensions
+    x.i()  # isRegular
+    p_extra = x.i()
+    srank, npts, cur = x.i(), x.i(), x.i()
+    name, time = x.cs(), x.cs()
+    npos, ndet, ntrig = x.i(), x.i(), x.i()
+    pos = []
+    for _ in range(npos):
+        x.i()
+        pv, desc, _mode, unit, rb, rb_desc, rb_unit = (x.cs() for _ in range(7))
+        pos.append((rb or pv, rb_desc or desc, rb_unit or unit))
+    det = []
+    for _ in range(ndet):
+        x.i()
+        det.append(tuple(x.cs() for _ in range(3)))
+    for _ in range(ntrig):
+        x.i(), x.cs(), x.f()
+    n = max(0, min(cur, npts))
+    cols, labels = {}, []
+
+    def add(label, values):
+        base, k = label or f"col{len(cols) + 1}", 2
+        while label in cols or not label:
+            label = f"{base}_{k}"
+            k += 1
+        cols[label] = values[:n]
+        labels.append(label)
+
+    for pv, _d, _u in pos:
+        add(pv, x.arr(npts, "d"))
+    for pv, _d, _u in det:
+        add(pv, x.arr(npts, "f"))
+    if not npos:
+        cols = {"point": np.arange(n, dtype=float), **cols}
+    if not cols or n == 0:
+        raise ValueError(f"no data in {path}")
+    meta = {"title": f"{name} {time}".strip(), "scan_number": number, "mda_version": version,
+            "format": "mda"}
+    if npos:
+        meta["motor"] = pos[0][0]
+    if p_extra:
+        try:
+            for key, val in _mda_extra(_XDR(data, p_extra)).items():
+                if isinstance(val, float) and np.isfinite(val):
+                    meta[f"md:{key}"] = val
+                    if TEMP_PATTERN.search(key):
+                        meta[f"T_{key} (header)"] = val
+        except (struct.error, ValueError):
+            pass  # extra PVs are optional; the scan is still good
+    x_col = next(iter(cols))
+    scan = Scan(os.path.splitext(os.path.basename(path))[0] + f"  ({n} pts)", cols, x_col,
+                _mda_default_y(cols, x_col) if len(cols) > 1 else x_col, meta=meta)
+    scan.path = path
+    scan = _defaults(scan)
+    scan.default_mon = ""  # PV names ending in _MON are readbacks, not monitors
+    return [scan]
+
+
 def list_scan_files(path):
     """Names of the HDF5 and FIO files of a folder, naturally sorted.  Only the
     directory is read (os.scandir), no file is opened: fast also for thousands of
     files on network file systems."""
     with os.scandir(path) as it:
         names = [e.name for e in it if not e.name.startswith(".")
-                 and e.name.lower().endswith(HDF5_EXT + FIO_EXT) and e.is_file()]
+                 and e.name.lower().endswith(HDF5_EXT + FIO_EXT + MDA_EXT) and e.is_file()]
     return sorted(names, key=natural_key)
 
 
@@ -869,6 +1025,11 @@ def read_folder_file(path):
     if fn.lower().endswith(FIO_EXT):
         try:
             return [read_fio(path)]
+        except Exception:
+            return []
+    if fn.lower().endswith(MDA_EXT):  # maps (rank 2 or more) are left out
+        try:
+            return read_mda(path)
         except Exception:
             return []
     s = probe_scan_file(path)
@@ -906,11 +1067,13 @@ def read_folder(path):
 
 
 def is_scan_folder_file(path):
-    """True for an HDF5 single-scan file or a .fio file whose folder holds more
-    such files."""
+    """True for an HDF5 single-scan file, a .fio or a .mda file whose folder holds
+    more such files."""
     folder = os.path.dirname(os.path.abspath(path))
     if is_fio(path):
         return sum(f.lower().endswith(FIO_EXT) for f in os.listdir(folder)) > 1
+    if is_mda(path):
+        return sum(f.lower().endswith(MDA_EXT) for f in os.listdir(folder)) > 1
     if not (is_hdf5(path) or path.lower().endswith(HDF5_EXT)):
         return False
     others = [f for f in os.listdir(folder) if f.lower().endswith(HDF5_EXT)]
@@ -921,6 +1084,8 @@ def is_scan_folder_file(path):
 def read_file(path):
     if is_fio(path):
         return [read_fio(path)]
+    if is_mda(path):
+        return read_mda(path)
     if is_hdf5(path) or path.lower().endswith(HDF5_EXT):
         return read_hdf5(path)
     if is_spec(path):
@@ -928,11 +1093,27 @@ def read_file(path):
     return read_ascii(path)
 
 
+def noise_error(y):
+    """One error for a scan of non-count data: the point-to-point noise from the
+    median absolute second difference (a smooth signal drops out), at least 1e-3 of
+    the data span and never zero."""
+    y = np.asarray(y, float)
+    sigma = 0.0
+    if len(y) >= 3:
+        d2 = y[2:] - 2 * y[1:-1] + y[:-2]
+        sigma = 1.4826 * np.median(np.abs(d2)) / np.sqrt(6)
+    floor = 1e-3 * np.ptp(y) if len(y) > 1 else 0.0
+    sigma = max(sigma, floor)
+    return sigma if sigma > 0 else max(1e-3 * float(np.max(np.abs(y))), 1e-300)
+
+
 def get_xy(scan, xcol, ycol, moncol=None, errcol=None, mon_norm=1.0, wa=1.0, wb=0.0,
            return_counts=False):
     """Return x, y, err arrays, sorted in x and monitor-normalized.
 
-    Without an error column, Poisson errors sqrt(counts) are used.  diffit's
+    Without an error column, Poisson errors sqrt(counts) are used, unless all values
+    are below 1 in magnitude (currents, ratios: no counts); those get one error for
+    the scan from its point-to-point noise (noise_error).  diffit's
     weighting scheme w = A/(sigma^2 + B) (data option WS) is applied as
     sigma_eff = sqrt((sigma^2 + B)/A) on the raw counts.  With
     ``return_counts`` the raw counts are returned as a 4th array.
@@ -943,7 +1124,11 @@ def get_xy(scan, xcol, ycol, moncol=None, errcol=None, mon_norm=1.0, wa=1.0, wb=
     if errcol:
         e = np.abs(np.asarray(scan.columns[errcol], float))
     else:
-        e = np.sqrt(np.clip(np.abs(y), 1.0, None))
+        fin = np.isfinite(y)
+        if fin.any() and np.nanmax(np.abs(y[fin])) < 1:
+            e = np.full_like(y, noise_error(y[fin]))
+        else:
+            e = np.sqrt(np.clip(np.abs(y), 1.0, None))
     if wa != 1.0 or wb != 0.0:
         e = np.sqrt((e**2 + wb) / wa)
     if moncol:

@@ -899,6 +899,82 @@ def test_batch_keeps_columns_for_all_scans(monkeypatch):
         w.close()
 
 
+def _mda_bytes(rank=1, npts=5, cur=5):
+    """A small MDA file (EPICS saveData, XDR) for the reader tests: positioner with
+    readback, two detectors (ring current, current amplifier), extra PVs."""
+    import struct
+
+    out = bytearray()
+
+    def i(v):
+        out.extend(struct.pack(">i", v))
+
+    def s(text):  # counted string: length, then an XDR string
+        b = text.encode()
+        i(len(b))
+        if b:
+            i(len(b))
+            out.extend(b + b"\0" * ((4 - len(b) % 4) % 4))
+
+    out.extend(struct.pack(">f", 1.4))
+    i(17)  # scan number
+    i(rank)
+    for _ in range(rank):
+        i(npts)
+    i(1)  # isRegular
+    p_extra_at = len(out)
+    i(0)  # pExtra, filled in below
+    i(1), i(npts), i(cur)  # scan: rank, npts, curr_pt
+    s("29idKappa:scan1"), s("Oct 12, 2018 17:14:25")
+    i(1), i(2), i(0)  # positioners, detectors, triggers
+    i(0)
+    for f in ("29idmono:ENERGY_SP", "energy set", "LINEAR", "eV", "29idmono:ENERGY_MON",
+              "energy", "eV"):
+        s(f)
+    for num, (pv, desc) in enumerate((("S:SRcurrentAI.VAL", "SR Current"),
+                                      ("29idd:ca2:read", "TEY"))):
+        i(num), s(pv), s(desc), s("")
+    e = 850 + np.arange(npts, dtype=float)
+    out.extend(struct.pack(f">{npts}d", *e))
+    out.extend(struct.pack(f">{npts}f", *np.full(npts, 102.0)))
+    out.extend(struct.pack(f">{npts}f", *(1e-9 * (1 + np.exp(-(e - 852) ** 2)))))
+    out[p_extra_at:p_extra_at + 4] = struct.pack(">i", len(out))
+    i(3)  # extra PVs: a double, a temperature (float), a string
+    s("29idKappa:m9.RBV"), s("chi"), i(34), i(1), s("deg")
+    out.extend(struct.pack(">d", 12.5))
+    s("29idd:tc1:getVal_A.VAL"), s("sample temperature"), i(30), i(1), s("K")
+    out.extend(struct.pack(">f", 10.5))
+    s("29idKappa:saveData_comment1"), s(""), i(0), s("hello")
+    return bytes(out)
+
+
+def test_mda_reader(tmp_path):
+    """EPICS sscan record (.mda): a 1-D scan with the positioner readback as x, the
+    current amplifier as y (not the ring current), no default monitor, extra PVs as
+    metadata; aborted scans keep the measured points; maps (rank 2) are not read and
+    are left out of a folder."""
+    from pydiffit.readers import read_folder
+
+    (tmp_path / "mda_0017.mda").write_bytes(_mda_bytes())
+    (tmp_path / "mda_0018.mda").write_bytes(_mda_bytes(cur=3))
+    (tmp_path / "map_0001.mda").write_bytes(_mda_bytes(rank=2))
+    s = read_file(str(tmp_path / "mda_0017.mda"))[0]
+    assert (s.default_x, s.default_y, s.default_mon) == ("29idmono:ENERGY_MON", "29idd:ca2:read", "")
+    assert list(s.columns[s.default_x]) == [850, 851, 852, 853, 854]
+    assert s.meta["md:29idKappa:m9.RBV"] == 12.5 and s.meta["scan_number"] == 17
+    assert s.meta["T_29idd:tc1:getVal_A.VAL (header)"] == 10.5
+    assert len(read_file(str(tmp_path / "mda_0018.mda"))[0].columns["29idd:ca2:read"]) == 3
+    with pytest.raises(ValueError, match="2-D"):
+        read_file(str(tmp_path / "map_0001.mda"))
+    names = sorted(x.name for x in read_folder(str(tmp_path)))
+    assert names == ["mda_0017  (5 pts)", "mda_0018  (3 pts)"]
+    # currents (|y| < 1, no counts): one error from the scan's noise, not sqrt(counts) = 1
+    _, y, e = get_xy(s, s.default_x, s.default_y)
+    assert 0 < e[0] < 1e-9 and np.all(e == e[0])
+    sr = get_xy(s, s.default_x, "S:SRcurrentAI.VAL")[2]  # values ~ 100: Poisson as before
+    assert sr[0] == pytest.approx(np.sqrt(102.0))
+
+
 def test_atan_step_xas(monkeypatch):
     """Peak type 'atan': arctan step (XAS edge, Lorentzian broadening).  Estimate
     finds the step, the fit returns height, edge energy and hwhm, the 'integral' is

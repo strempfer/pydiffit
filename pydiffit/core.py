@@ -260,10 +260,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
 
     def ask_open(self):
         p = filedialog.askopenfilename(
-            title="Open data file (SPEC, ASCII, HDF5)",
+            title="Open data file (SPEC, ASCII, HDF5, FIO, MDA)",
             initialdir=self.start_dir("last_file_dir"),
             filetypes=[("All files", "*"), ("HDF5 / NeXus", "*.h5 *.hdf5 *.hdf *.nxs"),
-                       ("FIO (SPECTRA)", "*.fio"),
+                       ("FIO (SPECTRA)", "*.fio"), ("MDA (EPICS sscan)", "*.mda"),
                        ("SPEC", "*.spec *.spc *.dat"), ("ASCII", "*.dat *.txt *.csv")])
         if not p:
             return
@@ -374,7 +374,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             return
         if not names:
             if not quiet:
-                messagebox.showinfo("Open folder", f"No HDF5 or FIO scan files found in\n{folder}")
+                messagebox.showinfo("Open folder", f"No HDF5, FIO or MDA scan files found in\n{folder}")
             return
         scans = []
         for fn in names:
@@ -528,14 +528,23 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
 
     def fill_done(self):
         empty = sum(getattr(s, "empty", False) for s in self.scans)
-        nfio = sum(getattr(sc, "meta", {}).get("format") == "fio"
-                   for sc in self.scans if not hasattr(sc, "_meta"))
+        fmts = [getattr(sc, "meta", {}).get("format") for sc in self.scans
+                if not hasattr(sc, "_meta")]
+        nfio, nmda = fmts.count("fio"), fmts.count("mda")
         n = len(self.scans) - empty
-        kinds = ", ".join(t for t in (f"{n - nfio} HDF5" if n - nfio else "",
-                                       f"{nfio} FIO" if nfio else "") if t)
-        msg = f"Read {n} scans ({kinds}) from {self.path}"
+        nh5 = n - nfio - nmda
+        kinds = ", ".join(t for t in (f"{nh5} HDF5" if nh5 else "", f"{nfio} FIO" if nfio else "",
+                                       f"{nmda} MDA" if nmda else "") if t)
+        msg = f"Read {n} scans ({kinds}) from {self.path}" if n else f"No scans read from {self.path}"
         if empty:
             msg += f"; {empty} file(s) without data (yet)"
+        if self.folder_mode:  # MDA maps are left out of the list: say so
+            try:
+                nmaps = sum(f.lower().endswith(".mda") for f in list_scan_files(self.path)) - nmda
+            except OSError:
+                nmaps = 0
+            if nmaps > 0:
+                msg += f"; {nmaps} MDA map(s) (2-D) skipped: pydiffit reads 1-D scans"
         self.set_status(msg)
 
     def set_scans(self, path, scans, label, idx, reset=True):

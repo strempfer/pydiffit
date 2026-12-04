@@ -169,6 +169,11 @@ recognized by their content, whatever the extension. Temperatures come from colu
 <code>Scan_type</code>. Numeric <code>%p</code> parameters (motor positions, wavelength, ring current, &hellip;) become
 metadata, and temperature columns appear in the batch window, the sample sensor first. Files without a
 <code>%d</code> section are skipped; tables with only a data section are read.</p>
+<h3 id="mda">Folder of MDA files (EPICS sscan record)</h3>
+<p>Each <code>.mda</code> file (synApps saveData, e.g. APS 29-ID) is one scan, opened like FIO scans. Columns are
+the positioner readbacks and the detectors, named by their PVs; Y defaults to the detector with the clearest signal,
+there is no default monitor. Extra PVs become metadata, temperature controllers (<code>…:tc1:getVal_A</code>)
+temperatures. Maps (rank 2 or more) are skipped.</p>
 <h3 id="images">Detector images (Eiger, Lambda)</h3>
 <p>An area detector writes its frames to a file of its own, such as <code>eiger/scan_000310.h5</code> or
 <code>lamb/scan_000107.h5</code>. The scan file keeps only totals summed at the beamline over an ROI that is
@@ -208,7 +213,7 @@ the number of scans in <i>step</i>.</p>
   <li><b>X, Y, Monitor, Error.</b> For Bluesky data the defaults come from the scan's hints: scanned motor, detector and monitor. For SPEC files X is the scanned motor and Y the last column.</li>
   <li><b>Your choice wins.</b> A column picked by hand in a dropdown is kept for the following scans, as long as they have it. X still follows the scan when the scanned motor changes, or when the chosen column does not move in the new scan. Opening a new file or folder goes back to the defaults.</li>
   <li><b>Monitor normalization.</b> Y is divided by the monitor and multiplied by <i>Mon. norm</i>. Points with a zero monitor are dropped.</li>
-  <li><b>Errors.</b> Without an error column, errors are the square root of the counts, propagated through the normalization.</li>
+  <li><b>Errors.</b> Without an error column, errors are the square root of the counts, propagated through the normalization. Data below 1 in magnitude (currents, ratios) are no counts: they get one error from the scan's point-to-point noise.</li>
   <li><b>Weights.</b> <i>Weight A</i> and <i>Weight B</i> give the weighting w = A/(σ² + B). B starts at 0, so that the reduced chi-squared keeps its statistical meaning.</li>
 </ul>
 

@@ -604,9 +604,9 @@ class App(Core, W.QMainWindow):
     def _build_menu(self):
         mb = self.menuBar()
         m = mb.addMenu("&File")
-        self._action(m, "Open file... (SPEC, ASCII, HDF5, FIO)", self.ask_open,
+        self._action(m, "Open file... (SPEC, ASCII, HDF5, FIO, MDA)", self.ask_open,
                      QtGui.QKeySequence.Open)
-        self._action(m, "Open folder of scans (HDF5, FIO)...", self.ask_open_folder)
+        self._action(m, "Open folder of scans (HDF5, FIO, MDA)...", self.ask_open_folder)
         self.recent_menu = m.addMenu("Open recent")
         self._action(m, "Reload (also finds new scans)", self.reload, "Ctrl+R")
         self._action(m, "HDF5 tree...", self.inspect_hdf5)

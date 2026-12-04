@@ -129,6 +129,9 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
 * **Folder of FIO files** (SPECTRA/HASYLAB, one scan per file): *Open folder...*, or *Open
   file...* on one of them. Columns from the `Col` lines (first column named after `Scan_type`),
   `%p` parameters as metadata, temperature columns for batch plots; files without data skipped.
+* **Folder of MDA files** (EPICS sscan record / saveData, e.g. APS 29-ID, one scan per file):
+  positioner readbacks and detectors as columns named by their PVs, extra PVs as metadata
+  (temperature controllers as temperatures); maps (rank 2 or more) are not read.
 * **SPEC files**, including the `.dat` files written by Bluesky: *Open file...*;
   one scan per `#S`, labels from `#L`, X/Y/monitor from `#MD hints` when present.
 * Multi-entry HDF5 / NeXus files (`.nxs`, `.nx5`, `.h5`, ...): each top-level group is a
@@ -141,7 +144,8 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
   `lamb_roi`. *File > Detector images* (Ctrl+I) shows the frames; batch runs can use the
   ROI. Needs `pip install pydiffit[images]` (pyqtgraph, hdf5plugin).
 * Prev / Next step through the scans; the *step* field sets by how many (default 1).
-* Optional monitor normalization (y/mon*norm). Errors default to sqrt(counts).
+* Optional monitor normalization (y/mon*norm). Errors default to sqrt(counts); data below 1
+  (currents, ratios) get one error from the scan's noise.
 
 ## Model (diffit conventions)
 Each peak has height, center, hwhm. Background `bg0 + bg1*(x-xl) + bg2*(x-xl)^2`,
