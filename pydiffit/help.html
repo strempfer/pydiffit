@@ -204,7 +204,13 @@ status bar says so. Averaging marked scans on the ROI needs frames in every one 
 <p><b>The image window</b> (<i>File &gt; Detector images (ROI)...</i>, <kbd>Ctrl</kbd>+<kbd>I</kbd>):</p>
 <ul>
   <li>The frames are shown one at a time with a slider, which also reads out the scan's X value at that
-  point. <i>log</i> shows log(1 + counts), for a weak feature beside a strong peak.</li>
+  point. <i>log</i> shows log(1 + counts), for a weak feature beside a strong peak. The colour
+  table is chosen beside it (gray, viridis, inferno, magma, plasma, cividis, turbo, jet) and kept for
+  the next time.</li>
+  <li>The intensity scale is set from the data when the window opens, when <i>log</i> is switched and
+  when another scan is shown: 0 up to the 99.9th percentile, so a few hot pixels do not black out the
+  rest. It then stays put while you step through the frames, so a change in brightness is the
+  sample's, not the display's. Drag the handles of the histogram on the right to set it by hand.</li>
   <li>With <i>follow scan list</i> (on by default) it shows the frames of whichever scan is selected in
   the main window, keeping the ROI where it is. For a scan without frames it says so rather than leaving
   the last scan's frames on screen.</li>

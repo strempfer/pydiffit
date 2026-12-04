@@ -2587,3 +2587,30 @@ def test_image_window_follows_the_scan_list(monkeypatch, tmp_path):
         if w.image_window is not None:
             w.image_window.close()
         w.close()
+
+
+def test_image_window_colour_tables(monkeypatch, tmp_path):
+    """Every colour table offered can be applied, leaves the levels alone, and
+    is remembered for the next window."""
+    pytest.importorskip("pyqtgraph")
+    from pydiffit.gui_images import COLOR_MAPS
+
+    folder = _roi_folder(tmp_path, frames=(1,), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(0,))
+    try:
+        w.open_images()
+        win = w.image_window
+        levels = win.view.getLevels()
+        for name in COLOR_MAPS:
+            win.cmap_box.setCurrentText(name)
+            assert "not available" not in win.status.text(), name
+            assert win.view.getLevels() == levels
+        win.cmap_box.setCurrentText("magma")
+        win.close()
+        assert w.settings["image_cmap"] == "magma"
+        w.open_images()  # a new window starts on it
+        assert w.image_window.cmap_box.currentText() == "magma"
+    finally:
+        if w.image_window is not None:
+            w.image_window.close()
+        w.close()

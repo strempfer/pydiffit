@@ -14,6 +14,21 @@ from PySide6.QtCore import Qt
 
 W = QtWidgets
 
+# Colour tables offered in the window: name shown -> (pyqtgraph name, source).
+# gray first, the plain look; the perceptually uniform ones next, because they
+# show intensity honestly; turbo and jet last, for contrast at a glance (jet
+# invents edges where there are none, so it is offered, not suggested).
+COLOR_MAPS = {
+    "gray": ("CET-L1", None),
+    "viridis": ("viridis", None),
+    "inferno": ("inferno", None),
+    "magma": ("magma", None),
+    "plasma": ("plasma", None),
+    "cividis": ("cividis", None),
+    "turbo": ("turbo", None),
+    "jet": ("jet", "matplotlib"),
+}
+
 PYQTGRAPH_HINT = (
     "Showing detector images needs the 'pyqtgraph' package:\n\n"
     "    conda install -c conda-forge pyqtgraph\n"
@@ -69,6 +84,10 @@ class ImageWindowQt(W.QWidget):
         self.log_box.setToolTip("show log(1 + counts): weak features beside a strong peak")
         self.log_box.toggled.connect(self.log_toggled)
         row.addWidget(self.log_box)
+        self.cmap_box = W.QComboBox()
+        self.cmap_box.addItems(list(COLOR_MAPS))
+        self.cmap_box.setToolTip("colour table of the image")
+        row.addWidget(self.cmap_box)
         self.follow_box = W.QCheckBox("follow scan list")
         self.follow_box.setChecked(True)
         self.follow_box.setToolTip("show the frames of whichever scan is selected in the "
@@ -120,6 +139,10 @@ class ImageWindowQt(W.QWidget):
             self.set_roi(cx, cy, w, h)
         finally:
             self._following = False
+        cmap = master.settings.get("image_cmap", "gray")
+        self.cmap_box.setCurrentText(cmap if cmap in COLOR_MAPS else "gray")
+        self.set_cmap(self.cmap_box.currentText())
+        self.cmap_box.currentTextChanged.connect(self.set_cmap)
         self.show_frame(0)
 
     # --------------------------------------------- the ROI the main window holds
@@ -197,6 +220,20 @@ class ImageWindowQt(W.QWidget):
             self._following = False
 
     # ------------------------------------------------------------ the frames
+    def set_cmap(self, name):
+        """Use colour table ``name``; the levels are left as they are."""
+        import pyqtgraph as pg
+
+        pg_name, source = COLOR_MAPS.get(name, COLOR_MAPS["gray"])
+        try:
+            cmap = pg.colormap.get(pg_name, source=source) if source else \
+                pg.colormap.get(pg_name)
+        except Exception as exc:  # e.g. a colour table this pyqtgraph lacks
+            self.status.setText(f"colour table {name} not available ({exc})")
+            return
+        self.view.setColorMap(cmap)
+        self.master_app.settings["image_cmap"] = name  # saved when the window closes
+
     def log_toggled(self, _on):
         """log(1 + counts) is a different scale, so the levels have to follow."""
         self._relevel = True
