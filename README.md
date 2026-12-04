@@ -164,6 +164,10 @@ xl = left edge of the fit range. Up to 10 peaks, each with its own type.
 | pearson7 | (new) | Pearson VII, exponent m = shape (1 Lorentzian ... large Gaussian) |
 | splitgauss | (new) | asymmetric Gaussian, HWHM w(1-a) left / w(1+a) right, a = shape |
 | edge    | (new)  | knife-edge scan: erf step h/2*(1+erf(sqrt(ln2)*(x-c)/w)); beam FWHM = 2w (full width in the report) |
+| atan    | (new)  | arctan step h*(1/2+arctan((x-c)/w)/pi), e.g. an XAS absorption edge (Lorentzian broadening, w = core-hole hwhm); h < 0 for a falling step |
+
+For XAS edges use `atan` (Lorentzian) or `edge` (Gaussian): height = edge jump,
+center = edge energy; add a `lorentz` or `pvoigt` peak for the white line.
 
 ### Narrow + broad component on one peak
 1. Estimate (N = 1) or Add a peak, then FIT.
@@ -172,6 +176,12 @@ xl = left edge of the fit range. Up to 10 peaks, each with its own type.
    position, 5x broader, 10x lower, with its center tied to the first peak
    ("component shares center"; untick to let it move).
 3. FIT. Change the type of any peak by double-clicking its type in the peak list.
+
+### Polarization analysis (Stokes parameters)
+Batch-fit the analyzer rocking scans at a series of analyzer rotations eta', plot the
+integral against `md:huber_euler_ana_eta` (or `md:huber_hp_ana_eta`), *Send to main
+window*, then *Fit > Stokes fit*: I(eta') = I0 (1 + P1 cos 2eta' + P2 sin 2eta') gives
+I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
 
 ## diffit command to GUI
 | diffit | pydiffit |
