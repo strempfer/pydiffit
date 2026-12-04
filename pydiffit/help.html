@@ -225,8 +225,8 @@ multi-element fluorescence detector (1, 4 or 7 elements), saved beside the scan 
   <li><b>ASCII columns:</b> whitespace, comma or semicolon separated, <code>#</code> comments, an optional header line;
       a third column is offered as the error.</li>
 </ul>
-<p><i>File &gt; HDF5 tree</i> shows the structure of an HDF5 file. <i>Prev</i> and <i>Next</i> step through the list by
-the number of scans in <i>step</i>.</p>
+<p><i>File &gt; HDF5 tree</i> shows the structure of an HDF5 file. <kbd>Up</kbd> and <kbd>Down</kbd> in the scan list
+step through the scans.</p>
 <div class="note">Opening a new file or folder clears the model, the fit range and the exclusions
 (<kbd>Cmd</kbd>+<kbd>Z</kbd> brings the model back); moving between scans of one file keeps them.</div>
 
@@ -325,7 +325,7 @@ If the resolution is known, enter it as <i>Resolution HWHM</i> and use <code>lor
   <li><b>Types.</b> Existing peaks keep their types. New peaks get the type selected in the Peaks box.</li>
 </ul>
 <p>A broad component directly under a narrow peak has no maximum of its own and is not found. Use <i>Add component</i>.</p>
-<p><b>Auto estimate</b> estimates the peaks whenever a new scan is shown. <b>Auto fit</b> fits whenever a new scan is shown, and estimates first if there is no model yet. Both act only when a single scan is selected, so scrolling through a series with <i>Prev</i>/<i>Next</i> shows each scan fitted.</p>
+<p><b>Auto estimate</b> estimates the peaks whenever a new scan is shown. <b>Auto fit</b> fits whenever a new scan is shown, and estimates first if there is no model yet. Both act only when a single scan is selected, so stepping through a series with <kbd>Up</kbd>/<kbd>Down</kbd> in the scan list shows each scan fitted.</p>
 
 <h2 id="params">Parameters, fixing, constraints</h2>
 <table>
@@ -585,7 +585,7 @@ reset.</p>
   <tr><td><code>ES</code></td><td>estimate</td><td>Estimate, N, keep current peaks</td></tr>
   <tr><td><code>EX</code></td><td>exit</td><td>File &gt; Quit</td></tr>
   <tr><td><code>FF</code></td><td>form factor</td><td>Model &gt; Bose / form factor</td></tr>
-  <tr><td><code>GD</code>, <code>GD +</code>, <code>GD -</code>, <code>GD =</code></td><td>get data</td><td>Open file or folder, scan list, Next, Prev, Reload</td></tr>
+  <tr><td><code>GD</code>, <code>GD +</code>, <code>GD -</code>, <code>GD =</code></td><td>get data</td><td>Open file or folder, scan list (<kbd>Up</kbd>/<kbd>Down</kbd>), Reload</td></tr>
   <tr><td><code>GD</code> options AS, AP, MU, WS, XA, AV, TA</td><td>data manipulation</td><td>Data &gt; Transform / combine; Weight A, B</td></tr>
   <tr><td><code>GP</code>, <code>WP</code></td><td>get, write parameters</td><td>File &gt; Load, Save parameters</td></tr>
   <tr><td><code>HE</code></td><td>help</td><td>Help menu</td></tr>

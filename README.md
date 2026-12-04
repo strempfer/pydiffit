@@ -143,7 +143,7 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
   ROI. *File > Fluorescence spectra* (Ctrl+E) does the same for a multi-element
   fluorescence detector (Vortex): spectra per element, an energy band as ROI, dead-time
   corrected sums as `vortex_roi`; tick *use Vortex ROI* to fit and batch-fit them. Needs `pip install pydiffit[images]` (pyqtgraph, hdf5plugin).
-* Prev / Next step through the scans; the *step* field sets by how many (default 1).
+* Up / Down in the scan list step through the scans.
 * Optional monitor normalization (y/mon*norm). Errors default to sqrt(counts); data below 1
   (currents, ratios) get one error from the scan's noise.
 
@@ -205,7 +205,7 @@ I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
 ## diffit command to GUI
 | diffit | pydiffit |
 |---|---|
-| GD, GD +/-/= | Open file, scan list, Prev/Next (with step), Reload |
+| GD, GD +/-/= | Open file, scan list (Up/Down), Reload |
 | GD options AS, AP, MU, XA, AV, TA | Data > Transform / combine (sum, average, subtract, append another scan; x and y expressions; averaging) |
 | WS weighting A/(sigma^2+B) | Weight A, B fields (diffit default was A=1, B=10; here B=0) |
 | XR x1,x2,xe1,xe2,n... | Fit range min/max or Drag; Exclude (drag regions); Remove pts (click); Clear excl. (XR RES) |

@@ -755,10 +755,8 @@ class App(Core, W.QMainWindow):
         fol.toggled.connect(lambda on: (self._follow_timer.start() if on
                                         else self._follow_timer.stop(), self.follow_changed(on)))
         L.addWidget(hbox(fol, fit))
-        lf = W.QLabel("no file")
-        lf.setWordWrap(True)
-        self.lbl_file = LabelAdapter(lf)
-        L.addWidget(lf)
+        # no file/folder label here: the path is shown at the bottom right, and
+        # the room goes to the scan list
         L.addWidget(W.QLabel("Scans (multi-select for batch):"))
         lw = W.QListWidget()
         lw.setSelectionMode(W.QAbstractItemView.ExtendedSelection)
@@ -766,14 +764,7 @@ class App(Core, W.QMainWindow):
         lw.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         lw.itemSelectionChanged.connect(lambda: self.scan_list_changed())
         self.lst = ListAdapter(lw)
-        L.addWidget(lw, 1)
-        step = W.QSpinBox()
-        step.setRange(1, 1000)
-        step.setValue(1)
-        step.setToolTip("number of scans Prev and Next move")
-        self.var_step = LineVar(step)
-        L.addWidget(hbox(button("< Prev", lambda: self.step_scan(-1)),
-                         button("Next >", lambda: self.step_scan(1)), "step", step))
+        L.addWidget(lw, 1)  # Up/Down in the list step through the scans
         rsel = W.QComboBox()  # editable, with the recent selections in the drop-down
         rsel.setEditable(True)
         rsel.setInsertPolicy(W.QComboBox.NoInsert)

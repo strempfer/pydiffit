@@ -13,7 +13,7 @@ adapters in gui_qt.py implement:
   self.lst                            scan list: curselection, selection_set/clear, see,
                                       delete, insert, get, size
   self.txt                            report: insert, delete, see
-  self.lbl_file, self.lbl_ops         labels: configure(text=...)
+  self.lbl_ops                        label: configure(text=...)
   self.fig, self.ax, self.axr, self.canvas, self.toolbar, self.span   matplotlib
 
 and through hooks the GUI implements: set_status, refresh_tree, process_events,
@@ -567,7 +567,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 and sc.meta.get("mu_from_fluorescence") and sc.name not in names]
         self.scans = scans = list(scans) + keep
         self.show_directory(path if self.folder_mode else os.path.dirname(os.path.abspath(path)))
-        self.lbl_file.configure(text=label)
+        lbl = getattr(self, "lbl_file", None)  # a GUI may show the file elsewhere
+        if lbl is not None:
+            lbl.configure(text=label)
         self._frame_folder = None  # Reload must see detector files written since
         # Other data, or the same files re-read: the sums may be stale, and an
         # open stack of a file rewritten since holds the old frames.
@@ -1126,14 +1128,12 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                         "it is not written to the file")
         return name
 
-    def step_scan(self, d):
-        """Prev (d = -1) / Next (d = 1), by the number of scans in the step field."""
+    def step_scan(self, d, step=1):
+        """Previous (d = -1) / next (d = 1) scan, ``step`` scans at a time (the
+        window steps with Up/Down in the scan list; this is for scripts)."""
         if not self.scans:
             return
-        try:
-            step = max(1, int(self.var_step.get()))
-        except ValueError:
-            step = 1
+        step = max(1, int(step))
         sel = self.lst.curselection()
         self.show_scan_index((sel[0] if sel else 0) + d * step)
         self.avg_off_if_changed()
