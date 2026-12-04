@@ -178,9 +178,55 @@ class SpectraCube:
         errors = np.sqrt((np.maximum(raw, 0) * f ** 2).sum(axis=1))
         return sums, np.maximum(errors, 1.0)
 
+    def summed(self):
+        """Everything summed over frames and elements, without the bins that are
+        not spectrum: the lowest few (noise) and the last, where the Xspress3
+        piles every count beyond its range -- more than 1% of the tallest line
+        in most scans checked."""
+        total = self.data().sum(axis=(0, 1))
+        total[:5] = 0
+        total[-1] = 0
+        return total
+
     def peak_kev(self, ev_per_bin=DEFAULT_EV_PER_BIN):
         """Energy of the tallest bin of everything summed: a first place for the
         ROI, not a line identification (it can be the elastic peak)."""
-        total = self.data().sum(axis=(0, 1))
-        total[:5] = 0  # the lowest bins carry noise and pile-up, not a line
-        return (int(np.argmax(total)) + 0.5) * float(ev_per_bin) / 1000.0
+        return (int(np.argmax(self.summed())) + 0.5) * float(ev_per_bin) / 1000.0
+
+    def display_top_kev(self, incident_kev=None, ev_per_bin=DEFAULT_EV_PER_BIN):
+        """Upper end of the energy axis worth showing.
+
+        Fluorescence, the elastic and the Compton line all lie at or below the
+        incident energy; above it there is only pile-up (e.g. 10.0, 10.9 and
+        11.8 keV in Kb_comm scan 620, the sums of its 5.0 and 5.9 keV lines) and
+        the overflow bin.  So the incident energy plus 25% -- a margin for the
+        nominal calibration.  Without it, where 99% of the counts lie, plus 15%.
+        """
+        step = float(ev_per_bin) / 1000.0
+        full = self.n_bins * step
+        if incident_kev and incident_kev > 0:
+            return min(full, 1.25 * incident_kev)
+        total = self.summed()
+        if total.sum() <= 0:
+            return full
+        last = int(np.searchsorted(np.cumsum(total), 0.99 * total.sum()))
+        return min(full, max(1.0, 1.15 * (last + 1) * step))
+
+
+def incident_kev(scan):
+    """The incident energy of ``scan`` in keV, or None: its 'energy' column
+    (an energy scan: the highest value), else the baseline reading md:energy.
+    Values above 1000 are taken for eV."""
+    value = None
+    try:
+        col = scan.columns.get("energy")
+        if col is not None and len(col):
+            value = float(np.nanmax(col))
+        else:
+            value = scan.meta.get("md:energy")
+            value = None if value is None else float(value)
+    except Exception:
+        return None
+    if value is None or not np.isfinite(value) or value <= 0:
+        return None
+    return value / 1000.0 if value > 1000 else value

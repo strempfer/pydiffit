@@ -12,7 +12,7 @@ import numpy as np
 from PySide6 import QtWidgets
 from PySide6.QtCore import Qt
 
-from .spectra import DEFAULT_EV_PER_BIN, SpectraCube
+from .spectra import DEFAULT_EV_PER_BIN, SpectraCube, incident_kev
 
 W = QtWidgets
 
@@ -45,10 +45,14 @@ class SpectraWindowQt(W.QWidget):
             self.setGeometry(*g)
         box = W.QVBoxLayout(self)
 
-        self.plot = pg.PlotWidget()
+        self.plot = pg.PlotWidget(background="w")
+        for side in ("left", "bottom"):
+            ax = self.plot.getAxis(side)
+            ax.setPen("k")
+            ax.setTextPen("k")
         self.plot.setLabel("bottom", "energy (keV, nominal calibration)")
         self.plot.setLabel("left", "counts")
-        self.plot.addLegend(offset=(-10, 10))
+        self.plot.addLegend(offset=(-10, 10), labelTextColor="k")
         box.addWidget(self.plot, 1)
 
         # -- frame slider, log, follow
@@ -118,7 +122,8 @@ class SpectraWindowQt(W.QWidget):
         row.addWidget(b)
         box.addLayout(row)
 
-        self.band = pg.LinearRegionItem(brush=pg.mkBrush(255, 200, 0, 60))
+        self.band = pg.LinearRegionItem(brush=pg.mkBrush(255, 190, 0, 70),
+                                        pen=pg.mkPen("#b8860b", width=1.5))
         self.band.setZValue(-10)
         # ChangeFinished: the sum is redone when the band is let go, not while dragged
         self.band.sigRegionChangeFinished.connect(self.boxes_from_band)
@@ -146,7 +151,11 @@ class SpectraWindowQt(W.QWidget):
             self.roi_changed()
         self.plot.setLogMode(y=self.log_box.isChecked())
         self.show_frame(0)
-        if first:
+        # zoom on opening; when following, only if the incident energy moved by
+        # more than 10% -- otherwise keep the range, which may be zoomed by hand
+        e = incident_kev(self.scan)
+        last = getattr(self, "_zoom_incident", None)
+        if first or (e and (not last or abs(e - last) > 0.1 * last)):
             self.zoom_to_counts()
         if self.cube.dead_time is None:
             self.dt_box.setEnabled(False)
@@ -191,15 +200,11 @@ class SpectraWindowQt(W.QWidget):
         self.element_holder.addWidget(self.element_widget)
 
     def zoom_to_counts(self):
-        """Show the energies that hold the counts, not all 4096 bins: on these
-        detectors everything of interest is in the lowest fifth or so."""
-        total = self.cube.data().sum(axis=(0, 1))
-        total[:5] = 0
-        if total.sum() <= 0:
-            return
-        last = int(np.searchsorted(np.cumsum(total), 0.999 * total.sum()))
-        top = max(1.0, 1.15 * (last + 1) * self.gain.value() / 1000.0)
-        self.plot.setXRange(0.0, min(top, self.energies()[-1]), padding=0)
+        """Show up to the incident energy (plus a margin), not all 4096 bins:
+        above it there is only pile-up and the overflow bin."""
+        self._zoom_incident = incident_kev(self.scan)
+        top = self.cube.display_top_kev(self._zoom_incident, self.gain.value())
+        self.plot.setXRange(0.0, top, padding=0)
 
     def energies(self):
         return (np.arange(self.cube.n_bins) + 0.5) * self.gain.value() / 1000.0

@@ -3112,3 +3112,26 @@ def test_scans_are_coloured_by_their_detector_files(monkeypatch, tmp_path):
         assert "Ctrl+E" in w.lst.w.item(1).toolTip() and "Ctrl+I" in w.lst.w.item(2).toolTip()
     finally:
         w.close()
+
+
+def test_spectra_axis_ends_above_the_incident_energy_not_at_the_last_count(tmp_path):
+    """Above the incident energy there is only pile-up and the overflow bin, which
+    the Xspress3 fills with everything beyond its range."""
+    from pydiffit.readers import Scan
+    from pydiffit.spectra import SpectraCube, incident_kev
+
+    a = _spectra_cube(5, 4)
+    a[:, :, 198:203] += 1000                # a strong line at 2 keV
+    a[:, :, 300:] = 0                       # and, as real spectra, little above it
+    a[:, :, -1] = 50000                     # the overflow bin, taller still
+    a[:, :, 400] = 30                       # weak pile-up at twice its energy
+    _scan_with_files(tmp_path, 1, 5, [("vortex", "vortex/scan_000001.h5", a)])
+    cube = SpectraCube(str(tmp_path / "vortex" / "scan_000001.h5"))
+    assert 1.98 <= cube.peak_kev() <= 2.03               # on the line, not the overflow bin
+    assert cube.display_top_kev(3.0) == pytest.approx(3.75)  # incident + 25%
+    assert cube.display_top_kev(None) < 5.12              # without it: not the full axis
+    energy = Scan("s", {"energy": np.array([6.19, 6.24]), "x": np.zeros(2)})
+    assert incident_kev(energy) == pytest.approx(6.24)
+    assert incident_kev(Scan("s", {"x": np.zeros(2)}, meta={"md:energy": 11220.0})) == \
+        pytest.approx(11.22)                              # eV taken for eV
+    assert incident_kev(Scan("s", {"x": np.zeros(2)})) is None

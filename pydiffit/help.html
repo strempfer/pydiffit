@@ -198,8 +198,9 @@ not recorded. pydiffit can re-sum the frames over an ROI of your own:</p>
 <p><i>File &gt; Fluorescence spectra</i> (<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>E</kbd>) shows the spectra of a
 multi-element fluorescence detector (1, 4 or 7 elements), saved beside the scan in <code>vortex/</code>:</p>
 <ul>
-  <li>One spectrum per element against energy, with a frame slider; log scale by default. The energy axis is nominal
-  (10 eV/bin; no file records a calibration) &mdash; correct <i>eV/bin</i> and the ROI stays on its energy.</li>
+  <li>One spectrum per element against energy, with a frame slider; log scale by default. The axis runs up to the
+  incident energy plus 25&nbsp;% (above it only pile-up). It is nominal (10 eV/bin; no file records a calibration)
+  &mdash; correct <i>eV/bin</i> and the ROI stays on its energy.</li>
   <li>The <b>ROI</b> is an energy band: drag it on the spectrum or type its limits.</li>
   <li>Tick the <b>elements</b> to sum; unticked ones are drawn faint. Each element is <b>dead-time corrected</b> with
   its own factor, frame by frame.</li>
