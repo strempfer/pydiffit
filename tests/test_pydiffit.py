@@ -2950,7 +2950,7 @@ def test_without_the_roi_a_batch_refuses_any_detectors_roi_y(monkeypatch, tmp_pa
 
 
 def test_blue_by_name_is_withdrawn_once_the_scan_is_read(monkeypatch, tmp_path):
-    """Felix_26-2 scan 305: lamb/scan_000305.h5 exists, so the name says blue,
+    """A Lambda run (2026-2), scan 305: lamb/scan_000305.h5 exists, so the name says blue,
     but it is a single image from another time and the master records nothing.
     Once the background reading reaches the scan, the colour must agree with
     the image window ('no detector file')."""
@@ -2970,5 +2970,145 @@ def test_blue_by_name_is_withdrawn_once_the_scan_is_read(monkeypatch, tmp_path):
         assert w.lst.w.item(1).foreground().color() != blue      # name only, 1 frame
         from pydiffit.images import image_path_for_scan
         assert image_path_for_scan(w.scans[1].path) is None      # and they agree
+    finally:
+        w.close()
+
+
+# ====== fluorescence spectra (Vortex): 1, 4 or 7 elements
+def _spectra_cube(n, elements, bins=512, line=200, dt=None):
+    """(frames, elements, bins) uint32 with one line at bin `line`, element e
+    getting (e + 1) * 10 counts per frame in it, plus a flat 1 count per bin."""
+    a = np.ones((n, elements, bins), np.uint32)
+    for e in range(elements):
+        a[:, e, line - 2:line + 3] += (e + 1) * 2   # 5 bins x 2(e+1) = 10(e+1) counts
+    return a
+
+
+def _spectra_scan(tmp_path, k, n, elements, dt=None, bins=512, record=True):
+    rel = f"vortex/scan_{k:06d}.h5"
+    master = _scan_with_files(tmp_path, k, n, [("vortex", rel, _spectra_cube(n, elements, bins))],
+                              record=record)
+    if dt is not None:
+        with h5py.File(tmp_path / rel, "r+") as f:
+            nd = f.require_group("entry/instrument/NDAttributes")
+            for e in range(elements):
+                nd[f"CHAN{e + 1}DTFactor"] = np.full(n, dt[e])
+    return master, str(tmp_path / rel)
+
+
+@pytest.mark.parametrize("elements", [1, 4, 7])
+def test_spectra_are_read_for_1_4_and_7_elements(tmp_path, elements):
+    from pydiffit.spectra import SpectraCube, spectra_path_for_scan
+
+    master, path = _spectra_scan(tmp_path, 1, 6, elements)
+    assert spectra_path_for_scan(master) == path
+    cube = SpectraCube(path)
+    assert (cube.n_frames, cube.n_elements, cube.n_bins) == (6, elements, 512)
+    # a bin counts when its centre (k + 0.5) * 10 eV lies in the band: 1.98-2.03 keV
+    # holds the centres of bins 198..202, the line
+    b0, b1 = cube.bin_range(1.98, 2.03)
+    assert (b0, b1) == (198, 203)
+    sums, err = cube.roi_sums(b0, b1, range(elements), deadtime=False)
+    # every element: 5 bins x 1 flat count, plus its line, 10 (e + 1) counts
+    assert sums[0] == sum(5 + 10 * (e + 1) for e in range(elements))
+
+
+def test_spectra_dead_time_is_per_element(tmp_path):
+    """Each element by its own factor; errors from the raw counts."""
+    from pydiffit.spectra import SpectraCube
+
+    _, path = _spectra_scan(tmp_path, 1, 4, 4, dt=[1.0, 2.0, 1.0, 4.0])
+    cube = SpectraCube(path)
+    b0, b1 = 198, 203
+    raw = cube.data()[0, :, b0:b1].sum(axis=1)                 # per element
+    sums, err = cube.roi_sums(b0, b1, [1, 3], deadtime=True)
+    assert sums[0] == pytest.approx(raw[1] * 2.0 + raw[3] * 4.0)
+    assert err[0] == pytest.approx(np.sqrt(raw[1] * 4.0 + raw[3] * 16.0))
+    assert cube.roi_sums(b0, b1, [1, 3], deadtime=False)[0][0] == pytest.approx(raw[1] + raw[3])
+
+
+def test_spectra_file_never_confused_with_camera_or_stream(tmp_path):
+    """A master records camera, Vortex and pos_stream files at the same path
+    inside; each window must take only its own."""
+    from pydiffit.images import image_path_for_scan
+    from pydiffit.spectra import spectra_file_frames, spectra_path_for_scan
+
+    stream = np.zeros((21, 24), np.int32)
+    master = _scan_with_files(tmp_path, 1, 21, [
+        ("pos_stream", "pos_stream/scan_000001.h5", stream),
+        ("lamb", "lamb/scan_000001.h5", _lambda_frames(21)),
+        ("vortex", "vortex/scan_000001.h5", _spectra_cube(21, 7))])
+    assert spectra_path_for_scan(master).endswith("vortex/scan_000001.h5")
+    assert image_path_for_scan(master).endswith("lamb/scan_000001.h5")
+    assert spectra_file_frames(str(tmp_path / "lamb" / "scan_000001.h5")) is None
+    assert spectra_file_frames(str(tmp_path / "pos_stream" / "scan_000001.h5")) is None
+
+
+def test_spectra_window_adds_a_dead_time_corrected_column(monkeypatch, tmp_path):
+    pytest.importorskip("pyqtgraph")
+    _spectra_scan(tmp_path, 1, 21, 4, dt=[1.5, 1.0, 1.0, 1.0])
+    _spectra_scan(tmp_path, 2, 21, 7)
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0, 1))
+    try:
+        w.open_spectra()
+        sw = w.spectra_window
+        assert len(sw.boxes) == 4
+        sw.set_band(1.98, 2.03)
+        for b in sw.boxes[1:]:
+            b.setChecked(False)                 # element 1 only
+        sw.add_column()
+        col = np.array(w.scan.columns["vortex_roi"])
+        raw = sw.cube.data()[:, 0, 198:203].sum(axis=1)
+        assert np.allclose(col, raw * 1.5)      # its own dead-time factor
+        assert w.cb["y"].get() == "vortex_roi" and w.cb["err"].get() == "vortex_roi_err"
+        assert "vortex_roi" not in w.roi_columns  # 'use ROI' is the camera's
+        w.show_scan_index(1)                    # follows to a 7-element detector
+        assert len(sw.boxes) == 7 and all(b.isChecked() for b in sw.boxes)
+        assert sw.band_kev() == pytest.approx((1.98, 2.03))  # the band is kept
+    finally:
+        if w.spectra_window is not None:
+            w.spectra_window.close()
+        w.close()
+
+
+def test_spectra_window_refuses_a_column_when_frames_and_points_differ(monkeypatch, tmp_path):
+    pytest.importorskip("pyqtgraph")
+    from pydiffit.gui_qt import QtBackend
+
+    _scan_with_files(tmp_path, 1, 21, [("vortex", "vortex/scan_000001.h5", _spectra_cube(80, 4))])
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    said = []
+    monkeypatch.setattr(QtBackend, "showerror", lambda self, t, m, **k: said.append(m))
+    try:
+        w.open_spectra()                        # shown: 80 frames of a 21-point scan
+        w.spectra_window.add_column()
+        assert "80 frames" in said[0] and "21 points" in said[0]
+        assert "vortex_roi" not in w.scan.columns
+    finally:
+        if w.spectra_window is not None:
+            w.spectra_window.close()
+        w.close()
+
+
+def test_scans_are_coloured_by_their_detector_files(monkeypatch, tmp_path):
+    """Blue: camera frames; green: fluorescence spectra; red: both; plain: none."""
+    from PySide6.QtGui import QColor
+
+    _scan_with_files(tmp_path, 1, 21, [("lamb", "lamb/scan_000001.h5", _lambda_frames(21))])
+    _scan_with_files(tmp_path, 2, 21, [("vortex", "vortex/scan_000002.h5", _spectra_cube(21, 4))])
+    _scan_with_files(tmp_path, 3, 21, [("lamb", "lamb/scan_000003.h5", _lambda_frames(21)),
+                                       ("vortex", "vortex/scan_000003.h5", _spectra_cube(21, 7))])
+    _scan_with_files(tmp_path, 4, 21, [])
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0, 3))
+    try:
+        for _ in range(500):
+            w._qapp.processEvents()
+            if not w.pending_count():
+                break
+        tones = [w.lst.w.item(i).foreground().color().name() for i in range(4)]
+        want = [w.FRAME_COLOR, w.SPECTRA_COLOR, w.BOTH_COLOR]
+        assert tones[:3] == [QColor(c).name() for c in want]
+        assert tones[3] not in [QColor(c).name() for c in want]
+        assert "Ctrl+E" in w.lst.w.item(1).toolTip() and "Ctrl+I" in w.lst.w.item(2).toolTip()
     finally:
         w.close()

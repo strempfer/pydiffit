@@ -69,7 +69,7 @@ class _Backend:
     askopenfilename/asksaveasfilename/askdirectory(**kw), askstring(title, prompt,
     initialvalue=, parent=), form(master, title, fields, note) -> list or None,
     text_window(master, title, text), batch_window(master, rows, peaks, **kw),
-    image_window(master, scan, path)."""
+    image_window(master, scan, path), spectra_window(master, scan, path)."""
 
     impl = None
 
@@ -109,3 +109,7 @@ def BatchWindow(master, rows, peaks=None, raw_rows=None, assignments=None,  # no
 
 def ImageWindow(master, scan, path):  # noqa: N802
     return _Backend.impl.image_window(master, scan, path)
+
+
+def SpectraWindow(master, scan, path):  # noqa: N802
+    return _Backend.impl.spectra_window(master, scan, path)

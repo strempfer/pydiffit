@@ -42,6 +42,7 @@ from .common import (
     BatchWindow,
     FormDialog,
     ImageWindow,
+    SpectraWindow,
     TextWindow,
     filedialog,
     fmt,
@@ -131,6 +132,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.batch_link = None  # (batch window, row dict) shown via a click in batch results
         self.results_window = None  # the one batch fit results window
         self.image_window = None  # the detector image window, while it is open
+        self.spectra_window = None  # the fluorescence spectra window, while it is open
         self.roi_sums_cache = {}  # (scan path, roi box) -> sums, for 'use ROI'
         self.roi_stacks = {}      # path -> open ImageStack, the ROI_STACKS most recent
         self._roi_override = None  # a batch run's own 'use ROI' while it runs
@@ -247,6 +249,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         ("Dec 2026", "pydiffit 0.9.5: README brought up to date (peak type atan, Stokes fit, "
                      "averaging, simultaneous fit, absorption from fluorescence, Ask Claude, "
                      "the diffit command table); diffit command list in the help corrected."),
+        ("Dec 2026", "pydiffit 0.9.6: fluorescence spectra of multi-element detectors "
+                     "(Vortex, 1, 4 or 7 elements): spectra per element, an energy band as "
+                     "ROI, dead-time corrected sums as a column (Ctrl+E); scans coloured by "
+                     "the detector files they have."),
     ]
 
     def open_help(self, anchor=""):
@@ -626,51 +632,67 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
     ROI_SUMS = 64
     ROI_STACKS = 4
 
-    FRAME_COLOR = "#1a6fc4"  # blue for scans whose detector frames are on disk
+    # scans with detector files: camera frames blue, fluorescence spectra green,
+    # both red -- each with a tooltip too, so the colour is not the only sign
+    FRAME_COLOR = "#1a6fc4"
+    SPECTRA_COLOR = "#1e8c3a"
+    BOTH_COLOR = "#c0392b"
+    DETECTOR_TIPS = {FRAME_COLOR: "detector frames on disk (Ctrl+I to show them)",
+                     SPECTRA_COLOR: "fluorescence spectra on disk (Ctrl+E to show them)",
+                     BOTH_COLOR: "detector frames and fluorescence spectra on disk "
+                                 "(Ctrl+I, Ctrl+E)"}
 
     def frame_stems(self, folder):
         """Which scans of ``folder`` have detector frames by name, read once per
-        folder; the image folders found on the way are kept in _frame_dirs."""
-        from .images import folder_has_frames, image_folders
+        folder; the detector folders found on the way are kept (_frame_dirs for
+        the camera, _spectra_dirs and _spectra_stems for the fluorescence
+        detector)."""
+        from .images import detector_folders, folder_has_frames
 
         if getattr(self, "_frame_folder", None) != folder:
             self._frame_folder = folder
-            self._frame_dirs = image_folders(folder)
+            self._frame_dirs, self._spectra_dirs = detector_folders(folder)
             self._frame_stems = folder_has_frames(folder, self._frame_dirs)
+            self._spectra_stems = set().union(*self._spectra_dirs.values()) \
+                if self._spectra_dirs else set()
         return self._frame_stems
 
     def mark_frames(self, i, scan, verify=False):
-        """Colour row ``i`` blue when that scan has detector frames it can use.
+        """Colour row ``i`` by the detector files that scan can use: blue for
+        camera frames, green for fluorescence spectra, red for both.
 
         In two steps.  When the folder is listed, by file name only (see
         images.folder_has_frames): the full check opens every master, which
         costs seconds for a thousand scans and would undo the lazy listing.
         Then ``verify`` -- when the background reading reaches the scan, which
-        opens its master anyway -- with the same check the image window and the
+        opens its master anyway -- with the same checks the windows and the
         batch use, and the answer is kept, so Reload does not go back to the
-        name.  A name is not enough: in Felix_26-2, 32 'lamb/scan_NNNNNN.h5'
-        were single images from another time, not the scan's frames.
+        name.  A name is not enough: in one Lambda run (2026-2), 32
+        'lamb/scan_NNNNNN.h5' were single images from another time.
         """
         color = getattr(self.lst, "set_color", None)
         path = getattr(scan, "path", None)
         if color is None or not path:
             return
-        from .images import frames_confirmed, scan_stem
+        from .images import files_confirmed, scan_stem
 
         verdicts = self.__dict__.setdefault("_frame_verdicts", {})
-        ok = verdicts.get(path)
-        if ok is None:
+        got = verdicts.get(path)
+        if got is None:
             folder = os.path.dirname(os.path.abspath(path))
-            if scan_stem(path) not in self.frame_stems(folder):
-                return  # no file of that name at all: not blue, nothing to check
+            stem = scan_stem(path)
+            by_name = (stem in self.frame_stems(folder), stem in self._spectra_stems)
+            if not any(by_name):
+                return  # no detector file of that name at all: nothing to check
             if verify:
-                ok = verdicts[path] = frames_confirmed(path, self._frame_dirs)
+                got = verdicts[path] = files_confirmed(path, self._frame_dirs, self._spectra_dirs,
+                                                       *by_name)
             else:
-                ok = True  # by name, for now
-        if ok:
-            color(i, self.FRAME_COLOR, tip="detector frames on disk (Ctrl+I to show them)")
-        else:
-            color(i, None, tip="")
+                got = by_name  # by name, for now
+        frames, spectra = got
+        tone = (self.BOTH_COLOR if frames and spectra else self.FRAME_COLOR if frames
+                else self.SPECTRA_COLOR if spectra else None)
+        color(i, tone, tip=self.DETECTOR_TIPS.get(tone, ""))
 
     def roi_box(self):
         """The ROI as (centre x, centre y, width x, width y) from the GUI fields."""
@@ -748,19 +770,22 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             self.select_scan()
 
     def follow_image_window(self, scan):
-        """Show this scan's frames in the image window, if it is open and following.
+        """Show this scan's frames / spectra in the windows that are open and
+        follow the scan list.
 
-        Not during a batch: reading a frame per scan to draw it would slow the
+        Not during a batch: reading a file per scan to draw it would slow the
         run down and flicker through the scans for no benefit.
         """
-        win = self.image_window
-        if win is None or getattr(self, "_batch_running", False) or not win.is_open() \
-                or not win.follows():
+        if getattr(self, "_batch_running", False):
             return
         from .images import image_path_for_scan
+        from .spectra import spectra_path_for_scan
 
         path = getattr(scan, "path", None)
-        win.show_scan(scan, image_path_for_scan(path) if path else None)
+        for win, finder in ((self.image_window, image_path_for_scan),
+                            (self.spectra_window, spectra_path_for_scan)):
+            if win is not None and win.is_open() and win.follows():
+                win.show_scan(scan, finder(path) if path else None)
 
     def close_roi_stacks(self):
         for st in self.roi_stacks.values():
@@ -846,12 +871,14 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         sums, name = got
         return self.put_roi_column(scan, sums, name=name, quiet=True)
 
-    def put_roi_column(self, scan, values, name, quiet=False):
+    def put_roi_column(self, scan, values, name, quiet=False, errors=None, register=True):
         """Write ROI sums into ``scan`` as ``name``, with Poisson errors.
 
         The quiet half of add_roi_column: columns only, no dialogs and no column
         selection, so it can be called from select_scan without recursing.
-        Returns the name, or None when the lengths do not match.
+        Returns the name, or None when the lengths do not match.  ``errors``:
+        given by the caller (e.g. dead-time corrected sums), else Poisson.
+        ``register=False`` keeps it out of 'use ROI', which is the camera's.
         """
         values = np.asarray(values, float)
         n = len(next(iter(scan.columns.values()), ()))
@@ -869,12 +896,44 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         scan.columns[name] = values
         # Poisson errors of a sum of counts; a sum of 0 would give a zero error
         # and an infinite weight in the fit, so the floor is one count.
-        scan.columns[name + "_err"] = np.sqrt(np.maximum(values, 1.0))
+        scan.columns[name + "_err"] = (np.sqrt(np.maximum(values, 1.0)) if errors is None
+                                       else np.maximum(np.asarray(errors, float), 1e-12))
         scan.meta["error_column"] = name + "_err"  # the convention select_scan reads
-        self.roi_columns.add(name)
+        if register:
+            self.roi_columns.add(name)
         return name
 
-    def add_roi_column(self, scan, values, note="", base="det_roi"):
+    def open_spectra(self):
+        """Show the fluorescence spectra (Vortex) belonging to the current scan."""
+        from .spectra import spectra_path_for_scan
+
+        path = getattr(self.scan, "path", None) or self.path
+        if not path or not os.path.isfile(path) or not is_hdf5(path):
+            messagebox.showinfo("Fluorescence spectra",
+                                "The current scan is not from an HDF5 file.")
+            return
+        found = spectra_path_for_scan(path)
+        if not found:
+            messagebox.showinfo(
+                "Fluorescence spectra",
+                f"No fluorescence-spectra file belongs to {os.path.basename(path)}.\n\n"
+                "The scan recorded no multi-element spectra, or the file they went to "
+                "was left behind when the data was copied.")
+            return
+        old = self.spectra_window
+        if old is not None and old.is_open() and old.path == found:
+            old.raise_window()
+            return
+        try:
+            win = SpectraWindow(self, self.scan, found)
+        except Exception as exc:  # unreadable file, pyqtgraph missing, ...
+            messagebox.showerror("Fluorescence spectra", str(exc))
+            return
+        self.spectra_window = win
+        win.raise_window()
+
+    def add_roi_column(self, scan, values, note="", base="det_roi", errors=None,
+                       register=True):
         """Put per-frame ROI sums into ``scan`` as a new column and show them.
 
         The column goes into the scan's own columns dict, so it is offered in the
@@ -893,7 +952,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         while name in scan.columns:
             k += 1
             name = f"{base}_{k}"
-        if self.put_roi_column(scan, values, name=name) is None:
+        if self.put_roi_column(scan, values, name=name, errors=errors,
+                               register=register) is None:
             return None
 
         if scan is self.scan:
@@ -3027,7 +3087,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 raise ValueError(
                     "\n".join(parts) + "\n\nThey cannot be fitted on the ROI, and fitting "
                     "them on another column would mix two quantities in one table. Leave "
-                    "them out of the scan range (scans with frames are blue in the list).")
+                    "them out of the scan range (scans with frames are blue or red in the list).")
         self._roi_override = roi_on
         try:
             return run()
@@ -3093,7 +3153,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                  "• simultaneous: all scans fitted together, the shared parameters with "
                  "one common value\n"
                  "• detector ROI: Y re-made from the frames of every scan (all must have "
-                 "frames: the blue scans)\n"
+                 "frames: the blue or red scans)\n"
                  "Details: Help > Batch fitting.")
         if not d.result:
             return

@@ -547,6 +547,17 @@ class QtBackend:
         self.main._windows.append(w)
         return w
 
+    def spectra_window(self, master, scan, path):
+        from .gui_images import PYQTGRAPH_HINT
+        from .gui_spectra import SpectraWindowQt
+
+        try:
+            w = SpectraWindowQt(self.main, scan, path)
+        except ImportError as exc:  # pyqtgraph is an optional dependency
+            raise RuntimeError(f"{PYQTGRAPH_HINT}\n\n({exc})") from exc
+        self.main._windows.append(w)
+        return w
+
 
 class HistoryLine(W.QLineEdit):
     """Line edit whose Up/Down keys step through earlier entries."""
@@ -611,6 +622,7 @@ class App(Core, W.QMainWindow):
         self._action(m, "Reload (also finds new scans)", self.reload, "Ctrl+R")
         self._action(m, "HDF5 tree...", self.inspect_hdf5)
         self._action(m, "Detector images (ROI)...", self.open_images, "Ctrl+I")
+        self._action(m, "Fluorescence spectra (ROI)...", self.open_spectra, "Ctrl+E")
         m.addSeparator()
         self._action(m, "Open session...", self.open_session)
         self._action(m, "Save session...", self.save_session, "Ctrl+S")
@@ -817,7 +829,7 @@ class App(Core, W.QMainWindow):
         roi = W.QCheckBox("use ROI")
         roi.setToolTip("Y from the detector frames: sum the ROI below over the frames of "
                        "every scan shown, as eiger_roi or lamb_roi.\nScans with frames are "
-                       "blue in the list; File > Detector images (Ctrl+I) places the ROI.")
+                       "blue (or red) in the list; File > Detector images (Ctrl+I) places the ROI.")
         roi.toggled.connect(lambda _on: self.roi_changed(retake_y=True))
         self.var_use_roi = CheckVar(roi)
         L.addWidget(hbox(roi, button(

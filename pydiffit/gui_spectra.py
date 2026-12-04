@@ -1,0 +1,356 @@
+"""Fluorescence-spectra window (PySide6 + pyqtgraph).  The reading is in spectra.py.
+
+One spectrum per detector element against energy, a frame slider, and an
+energy band -- the ROI -- whose dead-time corrected sum over the ticked
+elements becomes a column of the scan.  The twin of the image window
+(gui_images.py), for the Vortex instead of the camera.
+"""
+
+import os
+
+import numpy as np
+from PySide6 import QtWidgets
+from PySide6.QtCore import Qt
+
+from .spectra import DEFAULT_EV_PER_BIN, SpectraCube
+
+W = QtWidgets
+
+# one colour per element, told apart also by the legend; up to 7 here
+ELEMENT_COLORS = ("#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b", "#e377c2",
+                  "#7f7f7f", "#bcbd22", "#17becf")
+
+
+class SpectraWindowQt(W.QWidget):
+    """Spectra of one fluorescence-detector file, with an energy band whose sum
+    becomes a column."""
+
+    def __init__(self, master, scan, path):
+        import pyqtgraph as pg
+
+        W.QWidget.__init__(self, master, Qt.Window)
+        self.master_app = master
+        self.scan = scan
+        self.path = path
+        self.cube = SpectraCube(path)
+        self.cube.data()  # read now: errors belong to opening, not to the slider
+        self._updating = False
+        self.curves = []
+        self.boxes = []
+
+        st = master.settings
+        self.resize(1000, 700)
+        g = st.get("spectra_geometry")
+        if g and len(g) == 4:
+            self.setGeometry(*g)
+        box = W.QVBoxLayout(self)
+
+        self.plot = pg.PlotWidget()
+        self.plot.setLabel("bottom", "energy (keV, nominal calibration)")
+        self.plot.setLabel("left", "counts")
+        self.plot.addLegend(offset=(-10, 10))
+        box.addWidget(self.plot, 1)
+
+        # -- frame slider, log, follow
+        row = W.QHBoxLayout()
+        row.addWidget(W.QLabel("Frame:"))
+        self.slider = W.QSlider(Qt.Horizontal)
+        self.slider.valueChanged.connect(self.show_frame)
+        row.addWidget(self.slider, 1)
+        self.frame_label = W.QLabel()
+        self.frame_label.setMinimumWidth(220)
+        row.addWidget(self.frame_label)
+        self.log_box = W.QCheckBox("log")
+        self.log_box.setChecked(True)  # spectra span decades: a line beside the elastic peak
+        self.log_box.toggled.connect(lambda on: self.plot.setLogMode(y=on))
+        row.addWidget(self.log_box)
+        self.follow_box = W.QCheckBox("follow scan list")
+        self.follow_box.setChecked(True)
+        row.addWidget(self.follow_box)
+        box.addLayout(row)
+
+        # -- ROI band, calibration, elements, dead time
+        row = W.QHBoxLayout()
+        row.addWidget(W.QLabel("ROI (keV):"))
+        self.lo = W.QDoubleSpinBox()
+        self.hi = W.QDoubleSpinBox()
+        for s in (self.lo, self.hi):
+            s.setDecimals(3)
+            s.setSingleStep(0.01)
+            s.setRange(0.0, 1000.0)
+            s.setMaximumWidth(90)
+            s.editingFinished.connect(self.band_from_boxes)
+            row.addWidget(s)
+        row.addWidget(W.QLabel("eV/bin:"))
+        self.gain = W.QDoubleSpinBox()
+        self.gain.setDecimals(3)
+        self.gain.setRange(0.01, 1000.0)
+        self.gain.setValue(float(st.get("spectra_ev_per_bin", DEFAULT_EV_PER_BIN)))
+        self.gain.setToolTip("No file records an energy calibration: 10 eV/bin is nominal.\n"
+                             "The ROI is held in keV, so a corrected gain keeps it on its line.")
+        self.gain.setMaximumWidth(80)
+        self.gain.editingFinished.connect(self.gain_changed)
+        row.addWidget(self.gain)
+        self.dt_box = W.QCheckBox("dead-time corrected")
+        self.dt_box.setChecked(True)
+        self.dt_box.setToolTip("multiply each element by its own dead-time factor, "
+                               "frame by frame")
+        self.dt_box.toggled.connect(lambda _on: self.roi_changed())
+        row.addWidget(self.dt_box)
+        row.addStretch(1)
+        box.addLayout(row)
+
+        self.element_holder = W.QVBoxLayout()  # gets a fresh row of ticks per file
+        self.element_widget = None
+        box.addLayout(self.element_holder)
+
+        # -- status and buttons
+        row = W.QHBoxLayout()
+        self.status = W.QLabel()
+        row.addWidget(self.status, 1)
+        b = W.QPushButton("Add column to the scan")
+        b.setToolTip("sum the ROI band of the ticked elements over every frame, "
+                     "dead-time corrected, as a new column of the scan")
+        b.clicked.connect(self.add_column)
+        row.addWidget(b)
+        b = W.QPushButton("Close")
+        b.clicked.connect(self.close)
+        row.addWidget(b)
+        box.addLayout(row)
+
+        self.band = pg.LinearRegionItem(brush=pg.mkBrush(255, 200, 0, 60))
+        self.band.setZValue(-10)
+        # ChangeFinished: the sum is redone when the band is let go, not while dragged
+        self.band.sigRegionChangeFinished.connect(self.boxes_from_band)
+        self.plot.addItem(self.band)
+
+        self.load_cube(first=True)
+
+    # ----------------------------------------------------------- one file
+    def load_cube(self, first=False):
+        """Set up for self.cube: slider, element ticks, curves, the band."""
+        self.setWindowTitle(f"Fluorescence spectra: {os.path.basename(self.path)}")
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, max(0, self.cube.n_frames - 1))
+        self.slider.setValue(0)
+        self.slider.blockSignals(False)
+        self.slider.setEnabled(True)
+        self.build_elements()
+        if first:
+            band = self.master_app.settings.get("spectra_roi_kev")
+            if not (isinstance(band, (list, tuple)) and len(band) == 2 and band[1] > band[0]):
+                c = self.cube.peak_kev(self.gain.value())
+                band = (c - 0.15, c + 0.15)
+            self.set_band(*band)
+        else:
+            self.roi_changed()
+        self.plot.setLogMode(y=self.log_box.isChecked())
+        self.show_frame(0)
+        if first:
+            self.zoom_to_counts()
+        if self.cube.dead_time is None:
+            self.dt_box.setEnabled(False)
+            self.dt_box.setToolTip("this file records no dead-time factors")
+
+    def build_elements(self):
+        """One tick and one curve per element: 1, 4 or 7, as the file has them.
+
+        Rebuilt from scratch for every file.  A choice made by hand carries over
+        to a file with the same number of elements (stepping through one run);
+        a detector with another count starts with all of them ticked.
+        """
+        import pyqtgraph as pg
+
+        old = [b.isChecked() for b in self.boxes]
+        keep = old if len(old) == self.cube.n_elements else None
+        if self.element_widget is not None:
+            self.element_holder.removeWidget(self.element_widget)
+            self.element_widget.deleteLater()
+        for c in self.curves:
+            self.plot.removeItem(c)
+        legend = self.plot.plotItem.legend
+        if legend is not None:
+            legend.clear()
+        self.element_widget = W.QWidget()
+        row = W.QHBoxLayout(self.element_widget)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(W.QLabel("elements in the sum:"))
+        self.boxes, self.curves = [], []
+        for e in range(self.cube.n_elements):
+            color = ELEMENT_COLORS[e % len(ELEMENT_COLORS)]
+            b = W.QCheckBox(str(e + 1))
+            b.setChecked(True if keep is None else keep[e])
+            b.setStyleSheet(f"QCheckBox {{ color: {color}; font-weight: bold; }}")
+            b.setToolTip(f"element {e + 1}: in the ROI sum when ticked")
+            b.toggled.connect(lambda _on: self.elements_changed())
+            row.addWidget(b)
+            self.boxes.append(b)
+            self.curves.append(self.plot.plot([], [], pen=pg.mkPen(color, width=1.3),
+                                              name=f"element {e + 1}"))
+        row.addStretch(1)
+        self.element_holder.addWidget(self.element_widget)
+
+    def zoom_to_counts(self):
+        """Show the energies that hold the counts, not all 4096 bins: on these
+        detectors everything of interest is in the lowest fifth or so."""
+        total = self.cube.data().sum(axis=(0, 1))
+        total[:5] = 0
+        if total.sum() <= 0:
+            return
+        last = int(np.searchsorted(np.cumsum(total), 0.999 * total.sum()))
+        top = max(1.0, 1.15 * (last + 1) * self.gain.value() / 1000.0)
+        self.plot.setXRange(0.0, min(top, self.energies()[-1]), padding=0)
+
+    def energies(self):
+        return (np.arange(self.cube.n_bins) + 0.5) * self.gain.value() / 1000.0
+
+    def show_frame(self, i):
+        if self.path is None:
+            return
+        i = int(i)
+        spec = self.cube.spectrum(i)
+        x = self.energies()
+        for e, c in enumerate(self.curves):
+            ticked = self.boxes[e].isChecked()
+            c.setData(x, np.maximum(spec[e], 0.5) if self.log_box.isChecked() else spec[e])
+            c.setOpacity(1.0 if ticked else 0.25)  # left out of the sum: shown faint
+        self.frame_label.setText(f"{i + 1} of {self.cube.n_frames}{self.point_label(i)}")
+        self.frame_status(i)
+
+    def point_label(self, i):
+        try:
+            x = self.scan.columns[self.scan.default_x]
+        except Exception:
+            return ""
+        if len(x) != self.cube.n_frames:
+            return ""
+        return f"   {self.scan.default_x} = {x[i]:g}"
+
+    # ------------------------------------------------------- the ROI band
+    def band_kev(self):
+        return self.lo.value(), self.hi.value()
+
+    def set_band(self, lo, hi):
+        lo, hi = sorted((float(lo), float(hi)))
+        self._updating = True
+        try:
+            self.lo.setValue(lo)
+            self.hi.setValue(hi)
+            self.band.setRegion((lo, hi))
+        finally:
+            self._updating = False
+        self.roi_changed()
+
+    def band_from_boxes(self):
+        if not self._updating:
+            self.set_band(*self.band_kev())
+
+    def boxes_from_band(self):
+        if not self._updating:
+            self.set_band(*self.band.getRegion())
+
+    def gain_changed(self):
+        """A new calibration moves the bins under the band, not the band: it
+        stays on the energy it names, so a band drifting off its line says the
+        gain is wrong."""
+        self.master_app.settings["spectra_ev_per_bin"] = self.gain.value()
+        self.show_frame(self.slider.value())
+        self.roi_changed()
+
+    def elements_changed(self):
+        self.show_frame(self.slider.value())
+        self.roi_changed()
+
+    def chosen(self):
+        return [e for e, b in enumerate(self.boxes) if b.isChecked()]
+
+    def roi_changed(self):
+        lo, hi = self.band_kev()
+        self.master_app.settings["spectra_roi_kev"] = [lo, hi]
+        b0, b1 = self.cube.bin_range(lo, hi, self.gain.value())
+        self._bins = (b0, b1)
+        self.frame_status(self.slider.value())
+
+    def frame_status(self, i):
+        b0, b1 = getattr(self, "_bins", (0, 0))
+        chosen = self.chosen()
+        if not chosen:
+            self.status.setText("no element ticked: nothing to sum")
+            return
+        if b1 <= b0:
+            self.status.setText("the ROI band holds no bins")
+            return
+        spec = self.cube.spectrum(i)[chosen, b0:b1].sum(axis=1)
+        f = self.cube.factors(self.dt_box.isChecked())[i, chosen]
+        corr = "dead-time corrected" if self.dt_box.isChecked() and \
+            self.cube.dead_time is not None else "raw"
+        self.status.setText(f"bins {b0}-{b1}, elements {', '.join(str(e + 1) for e in chosen)}: "
+                            f"{(spec * f).sum():.0f} counts in this frame ({corr})")
+
+    # -------------------------------------------------- back to pydiffit
+    def add_column(self):
+        if self.path is None:
+            self.status.setText("this scan has no fluorescence spectra")
+            return
+        b0, b1 = self._bins
+        chosen = self.chosen()
+        if not chosen or b1 <= b0:
+            self.status.setText("nothing to sum: tick an element and give a band")
+            return
+        sums, errors = self.cube.roi_sums(b0, b1, chosen, self.dt_box.isChecked())
+        from .images import roi_column
+
+        lo, hi = self.band_kev()
+        note = f"{lo:.3f}-{hi:.3f} keV, elements {','.join(str(e + 1) for e in chosen)}"
+        name = self.master_app.add_roi_column(
+            self.scan, sums, note, base=roi_column(self.path, getattr(self.scan, "path", None)),
+            errors=errors, register=False)
+        if name:
+            self.status.setText(f"added '{name}' to the scan: {note}")
+
+    # ------------------------------------------------- follow the scan list
+    def show_scan(self, scan, path):
+        """Follow the main window to another scan, keeping band, gain and the
+        element choice (as far as the new file has those elements)."""
+        if path is not None and path == self.path:
+            self.scan = scan
+            return
+        self.scan = scan
+        if not path:
+            self.path = None
+            self.setWindowTitle(f"Fluorescence spectra: {scan.name.split()[0]} has none")
+            self.status.setText("this scan has no fluorescence spectra")
+            self.slider.setEnabled(False)
+            for c in self.curves:
+                c.setData([], [])
+            return
+        try:
+            cube = SpectraCube(path)
+            cube.data()
+        except RuntimeError as exc:
+            self.path = None
+            self.status.setText(str(exc).splitlines()[0])
+            return
+        self.path, self.cube = path, cube
+        self.load_cube()
+
+    def follows(self):
+        return self.follow_box.isChecked()
+
+    def closeEvent(self, ev):
+        g = self.geometry()
+        self.master_app.settings["spectra_geometry"] = [g.x(), g.y(), g.width(), g.height()]
+        from . import core  # through core, so tests can keep ~/.pydiffit.json
+
+        core.save_settings(self.master_app.settings)
+        if self.master_app.spectra_window is self:
+            self.master_app.spectra_window = None
+        ev.accept()
+
+    def is_open(self):
+        return self.isVisible()
+
+    def raise_window(self):
+        self.show()
+        self.raise_()
+        self.activateWindow()

@@ -301,7 +301,16 @@ def _recorded_image_paths(path):
 
 
 def image_path_for_scan(path):
-    """The detector file belonging to the scan file ``path``, or None.
+    """The detector-image file belonging to the scan file ``path``, or None."""
+    return detector_path_for_scan(path, image_file_frames)
+
+
+def detector_path_for_scan(path, frames_of):
+    """The detector file belonging to the scan file ``path`` whose contents
+    ``frames_of`` accepts (it returns the number of frames, or None), or None.
+
+    image_file_frames picks the camera, spectra.spectra_file_frames the
+    fluorescence detector: a master records both, at the same path inside.
 
     Everything is resolved against the scan file's own directory, so a copy of
     the data opens its own frames rather than the originals it was copied from.
@@ -324,7 +333,7 @@ def image_path_for_scan(path):
     # sit at the same path inside).  A short scan still shows its frames.
     for candidate in dict.fromkeys(recorded):
         if os.path.isfile(candidate) and not os.path.samefile(candidate, path) \
-                and image_file_frames(candidate) is not None:
+                and frames_of(candidate) is not None:
             return candidate
 
     # Failing that, <stem>.h5 in any subdirectory (eiger/, lamb/, ...) or beside
@@ -344,7 +353,7 @@ def image_path_for_scan(path):
             if candidate in recorded or not os.path.isfile(candidate) \
                     or os.path.samefile(candidate, path):
                 continue
-            frames = image_file_frames(candidate)
+            frames = frames_of(candidate)
             if frames is None:
                 continue
             if not points:
@@ -377,28 +386,41 @@ def scan_stem(path):
     return stem[: -len("_master")] if stem.endswith("_master") else stem
 
 
-def image_folders(folder):
-    """{subdirectory path: stems of its files} for the subdirectories of
-    ``folder`` that hold detector images (eiger/, lamb/), not spectra or
-    streams (vortex/, pos_stream/).
+def detector_folders(folder):
+    """({dir: stems} holding detector images, {dir: stems} holding spectra) for
+    the subdirectories of ``folder`` -- eiger/ and lamb/ against vortex/;
+    pos_stream/ and anything else is in neither.
 
     A detector writes the same kind of file for every scan, so one file tells
     what a subdirectory holds: one open per detector, not one per scan.
     """
+    from .spectra import spectra_file_frames  # spectra imports this module
+
     exts = (".h5", ".hdf5", ".hdf")
-    out = {}
+    images, spectra = {}, {}
     try:
         subs = [e.path for e in os.scandir(folder) if e.is_dir()]
     except OSError:
-        return out
+        return images, spectra
     for sub in subs:
         try:
             names = sorted(n for n in os.listdir(sub) if os.path.splitext(n)[1] in exts)
         except OSError:
             continue
-        if names and is_image_file(os.path.join(sub, names[-1])):
-            out[os.path.abspath(sub)] = {os.path.splitext(n)[0] for n in names}
-    return out
+        if not names:
+            continue
+        sample = os.path.join(sub, names[-1])
+        stems = {os.path.splitext(n)[0] for n in names}
+        if is_image_file(sample):
+            images[os.path.abspath(sub)] = stems
+        elif spectra_file_frames(sample) is not None:
+            spectra[os.path.abspath(sub)] = stems
+    return images, spectra
+
+
+def image_folders(folder):
+    """{subdirectory path: stems} of the subdirectories holding detector images."""
+    return detector_folders(folder)[0]
 
 
 def folder_has_frames(folder, folders=None):
@@ -423,21 +445,34 @@ def folder_has_frames(folder, folders=None):
     return found
 
 
-def frames_confirmed(path, folders):
-    """Whether the scan file ``path`` really has detector frames to use.
+def files_confirmed(path, image_dirs, spectra_dirs, check_images=True, check_spectra=True):
+    """(images, spectra): whether the scan file ``path`` really has detector
+    frames, and fluorescence spectra, to use.
 
-    Cheap when the master records its detector file and that file is in one of
-    the image ``folders`` (image_folders): the master's word, about 2 ms, and no
-    need to open the detector file, which costs ~14 ms on the beamline disk.
-    Otherwise -- a file found only by its name -- the full check, which wants
-    one frame per scan point.
+    Cheap when the master records the file and it lies in a folder known to hold
+    that kind (detector_folders): the master's word, read once here, about 2 ms,
+    without opening the detector file (~14 ms on the beamline disk).  Otherwise
+    -- a file found only by its name -- the full check, which wants one frame
+    per scan point.
     """
+    from .spectra import spectra_path_for_scan
+
     base = os.path.dirname(os.path.abspath(path))
+    recorded = []
     for rec in _recorded_image_paths(path):
-        candidate = os.path.join(base, os.path.basename(rec) if os.path.isabs(rec) else rec)
-        if os.path.dirname(os.path.abspath(candidate)) in folders and os.path.isfile(candidate):
-            return True
-    return image_path_for_scan(path) is not None
+        cand = os.path.join(base, os.path.basename(rec) if os.path.isabs(rec) else rec)
+        if os.path.isfile(cand):
+            recorded.append(os.path.dirname(os.path.abspath(cand)))
+    images = check_images and (any(d in image_dirs for d in recorded)
+                               or image_path_for_scan(path) is not None)
+    spectra = check_spectra and (any(d in spectra_dirs for d in recorded)
+                                 or spectra_path_for_scan(path) is not None)
+    return bool(images), bool(spectra)
+
+
+def frames_confirmed(path, folders):
+    """Whether the scan file ``path`` really has detector frames to use."""
+    return files_confirmed(path, folders, {}, check_spectra=False)[0]
 
 
 # ----------------------------------------------------------------- the stack

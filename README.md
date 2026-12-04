@@ -137,10 +137,12 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
   is the monitor, the NXsample temperature a temperature. *File > HDF5 tree* shows the file layout.
 * ASCII columns, optional header; a 3rd column is offered as the error.
 * **Detector images (ROI)** (Eiger, Lambda): re-sum the area-detector frames, which are
-  in their own file beside the scan, over an ROI of your own. Scans with frames are blue;
+  in their own file beside the scan, over an ROI of your own. Scans with frames are blue (green: Vortex spectra, red: both);
   tick *use ROI* (ROI centre and width under the weights) and Y becomes `eiger_roi` or
   `lamb_roi`. *File > Detector images* (Ctrl+I) shows the frames; batch runs can use the
-  ROI. Needs `pip install pydiffit[images]` (pyqtgraph, hdf5plugin).
+  ROI. *File > Fluorescence spectra* (Ctrl+E) does the same for a multi-element
+  fluorescence detector (Vortex): spectra per element, an energy band as ROI, dead-time
+  corrected sums as `vortex_roi`. Needs `pip install pydiffit[images]` (pyqtgraph, hdf5plugin).
 * Prev / Next step through the scans; the *step* field sets by how many (default 1).
 * Optional monitor normalization (y/mon*norm). Errors default to sqrt(counts); data below 1
   (currents, ratios) get one error from the scan's noise.
