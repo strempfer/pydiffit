@@ -16,6 +16,9 @@ dependencies:
   - h5py>=3.6
   - pip
   - pytest        # only for running the tests
-# optional: mcp (Ask Claude), xraydb (absorption from fluorescence)
+# optional: mcp (Ask Claude), xraydb (absorption from fluorescence),
+#           pyqtgraph + hdf5plugin (detector images / ROI)
 #  - mcp
 #  - xraydb
+#  - pyqtgraph
+#  - hdf5plugin

@@ -99,7 +99,7 @@ The repository is public; no GitHub account is needed. It runs on macOS and Linu
 <p><b>A conda environment is not required</b>, but recommended: it installs PySide6 (Qt) and the other packages cleanly,
 separate from the system Python, and <code>pydiffit.sh</code> finds an environment named <code>pydiffit</code> by itself.</p>
 <h3>pip (simplest)</h3>
-<pre>python -m pip install pydiffit          # or "pydiffit[all]": also mcp and xraydb
+<pre>python -m pip install pydiffit          # or "pydiffit[all]": all optional packages
 pydiffit [file or folder]</pre>
 <p>Update with <code>python -m pip install --upgrade pydiffit</code>. In a conda environment, create it from
 <code>environment.yml</code> first and then run pip.</p>
@@ -124,8 +124,13 @@ pydiffit [file or folder]</pre>
 <h3>Optional packages and checks</h3>
 <ul>
   <li><code>mcp</code> for <a href="#ask">Ask Claude</a>; <code>xraydb</code> for tabulated absorption coefficients in
-      <a href="#absorption">absorption from fluorescence</a>. Install them with
-      <code>conda install -c conda-forge mcp xraydb</code> or <code>python -m pip install mcp xraydb</code>.</li>
+      <a href="#absorption">absorption from fluorescence</a>; <code>pyqtgraph</code> and <code>hdf5plugin</code> for the
+      <a href="#images">detector images (ROI)</a> &mdash; the detector frames are compressed, and HDF5 cannot read them
+      without <code>hdf5plugin</code>. Install them with
+      <code>conda install -c conda-forge mcp xraydb pyqtgraph hdf5plugin</code> or
+      <code>python -m pip install mcp xraydb pyqtgraph hdf5plugin</code>, or as pip extras:
+      <code>pydiffit[mcp]</code>, <code>pydiffit[xraydb]</code>, <code>pydiffit[images]</code>,
+      <code>pydiffit[all]</code>. pydiffit starts without any of them; only the feature that needs one says so.</li>
   <li><code>pydiffit --info</code> shows the version, the Python used and whether PySide6 loads.</li>
   <li>Linux: <code>pydiffit --install-desktop</code> adds pydiffit to the application menu; Qt may need
       <code>libxcb-cursor0</code> (<code>sudo apt install libxcb-cursor0</code>). See <a href="#keys">Interface and Linux</a>.</li>
@@ -715,6 +720,8 @@ It comes as is, without warranty. The full text is in the file <code>LICENSE</co
   <tr><td>Dec 2026</td><td>pydiffit 0.8.5: batch results window: <i>Select scans</i> by the range of any quantity, <i>Compare with</i> saved results of other runs, <i>Write fit results</i> (diffit FITRES: a column file that opens like a scan, with x errors), the selected scan marked in the plot, &chi;&sup2;<sub>red</sub> in the scan list, total intensity and fit results first in the table, one table window; data columns always offered as x; batch peak matching starts new peaks only for scans with several peaks; <i>Follow new scans</i> retries files still being written, <i>fit + add</i> estimates first with <i>auto estimate</i>; NeXus (.nxs) and NSLS-II 4-ID SPEC files: signal/axes, monitor and temperatures; Home/End in text fields on macOS.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.0: <a href="#global">simultaneous fit</a> of a series with shared parameters (e.g. a common width for all scans) as a Batch run type; <a href="#procedure">procedures</a>: save the analysis of a series (model, fit range, data settings, batch settings) as <code>p&lt;scan&gt;.json</code>, load it back into the window or run it on other scans, also without a window (<code>pydiffit --run</code>); the Batch run dialog starts from the last settings and writes the marked scans into the select field; <i>Append to results table</i> removed (use <i>Write fit results</i> or <i>Save CSV</i>).</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.1: on PyPI, installed with <code>python -m pip install pydiffit</code>.</td></tr>
+  <tr><td>Dec 2026</td><td>pydiffit 0.9.2: <a href="#images">detector images (ROI)</a>: the area-detector frames beside a Bluesky scan, with a frame slider and an ROI whose sum becomes a column of the scan, so the intensity can be re-made with an ROI of your own; optional <code>pyqtgraph</code> and <code>hdf5plugin</code>.</td></tr>
+  <tr><td>Dec 2026</td><td>pydiffit 0.9.3: scans with detector frames blue in the list; one ROI for the session with <i>use ROI</i> and <i>reset ROI</i>; batch runs on the ROI (refused if a scan has no frames); the image window follows the scan list, with a choice of colour tables; <kbd>Ctrl</kbd>+<kbd>I</kbd>.</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
 corrections, so results can be compared with fits made with the Fortran program.</p>

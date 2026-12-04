@@ -231,8 +231,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "your own instead of the one the beamline summed over."),
         ("Dec 2026", "pydiffit 0.9.3: scans with detector frames blue in the list; one ROI "
                      "for the session in the main window, 'use ROI' re-making every scan "
-                     "shown from its frames; batch runs on the ROI (refused if a scan has no "
-                     "frames); the image window follows the scan list; Ctrl+I."),
+                     "shown from its frames, 'reset ROI'; batch runs on the ROI (refused if "
+                     "a scan has no frames); the image window follows the scan list, with a "
+                     "choice of colour tables; Ctrl+I."),
     ]
 
     def open_help(self, anchor=""):
