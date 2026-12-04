@@ -826,11 +826,12 @@ class App(Core, W.QMainWindow):
 
         # detector ROI: two short rows, because the left panel is only as narrow
         # as its widest child (set_default_panes) and the scan list shares it
-        roi = W.QCheckBox("use ROI")
-        roi.setToolTip("Y from the detector frames: sum the ROI below over the frames of "
-                       "every scan shown, as eiger_roi or lamb_roi.\nScans with frames are "
-                       "blue (or red) in the list; File > Detector images (Ctrl+I) places the ROI.")
-        roi.toggled.connect(lambda _on: self.roi_changed(retake_y=True))
+        roi = W.QCheckBox("use PAD ROI")
+        roi.setToolTip("Y from the camera frames (Eiger, Lambda): sum the ROI below over the "
+                       "frames of every scan shown, as eiger_roi or lamb_roi.\nScans with frames "
+                       "are blue (or red) in the list; File > Detector images (Ctrl+I) places "
+                       "the ROI.")
+        roi.toggled.connect(lambda on: self.roi_ticked("pad", on))
         self.var_use_roi = CheckVar(roi)
         L.addWidget(hbox(roi, button(
             "reset ROI", self.reset_roi,
@@ -843,6 +844,25 @@ class App(Core, W.QMainWindow):
                                "ROI width in x", "ROI width in y")):
             e.setToolTip(tip + " (Enter applies)")
         L.addWidget(hbox("centre", es[0], es[1], "width", es[2], es[3]))
+
+        # Vortex ROI: an energy band and the elements summed; one ROI makes Y
+        vx = W.QCheckBox("use Vortex ROI")
+        vx.setToolTip("Y from the fluorescence spectra (Vortex): sum the energy band below over "
+                      "the chosen elements of every scan shown, dead-time corrected, as "
+                      "vortex_roi.\nScans with spectra are green (or red) in the list; File > "
+                      "Fluorescence spectra (Ctrl+E) places the band.")
+        vx.toggled.connect(lambda on: self.roi_ticked("vortex", on))
+        self.var_use_vortex = CheckVar(vx)
+        el = line("all", width=58, on_return=self.vortex_changed)
+        el.setToolTip("elements summed: all, or e.g. 1,2,4 or 1-4 (Enter applies)")
+        self.var_vortex_el = LineVar(el)
+        L.addWidget(hbox(vx, "el.", el))
+        lo, hi = line("0", width=58, on_return=self.vortex_changed), \
+            line("0", width=58, on_return=self.vortex_changed)
+        lo.setToolTip("energy band, low end in keV (Enter applies)")
+        hi.setToolTip("energy band, high end in keV (Enter applies)")
+        self.var_vortex_lo, self.var_vortex_hi = LineVar(lo), LineVar(hi)
+        L.addWidget(hbox("band", lo, hi, "keV"))
 
         ops = W.QLabel("")
         ops.setWordWrap(True)

@@ -35,6 +35,7 @@ class SpectraWindowQt(W.QWidget):
         self.cube = SpectraCube(path)
         self.cube.data()  # read now: errors belong to opening, not to the slider
         self._updating = False
+        self._following = False  # being set from the main window: do not echo back
         self.curves = []
         self.boxes = []
 
@@ -53,6 +54,13 @@ class SpectraWindowQt(W.QWidget):
         self.plot.setLabel("bottom", "energy (keV, nominal calibration)")
         self.plot.setLabel("left", "counts")
         self.plot.addLegend(offset=(-10, 10), labelTextColor="k")
+        # the axes stay put at the lower left: no panning, zooming or context menu
+        # by mouse -- x is set from the incident energy, y follows the data; the
+        # ROI band can still be dragged
+        self.plot.setMouseEnabled(x=False, y=False)
+        self.plot.setMenuEnabled(False)
+        self.plot.hideButtons()
+        self.plot.enableAutoRange(axis="y")
         box.addWidget(self.plot, 1)
 
         # -- frame slider, log, follow
@@ -99,7 +107,8 @@ class SpectraWindowQt(W.QWidget):
         self.dt_box.setChecked(True)
         self.dt_box.setToolTip("multiply each element by its own dead-time factor, "
                                "frame by frame")
-        self.dt_box.toggled.connect(lambda _on: self.roi_changed())
+        self.dt_box.setChecked(bool(master.vortex_deadtime))
+        self.dt_box.toggled.connect(self.dt_changed)
         row.addWidget(self.dt_box)
         row.addStretch(1)
         box.addLayout(row)
@@ -142,13 +151,22 @@ class SpectraWindowQt(W.QWidget):
         self.slider.setEnabled(True)
         self.build_elements()
         if first:
-            band = self.master_app.settings.get("spectra_roi_kev")
-            if not (isinstance(band, (list, tuple)) and len(band) == 2 and band[1] > band[0]):
-                c = self.cube.peak_kev(self.gain.value())
-                band = (c - 0.15, c + 0.15)
-            self.set_band(*band)
+            app = self.master_app
+            app.ensure_vortex(self.cube)  # an unset band: the tallest line
+            self._following = True        # the main window's already: nothing to echo
+            try:
+                self.ticks_from_text(app.var_vortex_el.get())
+                self.set_band(*app.vortex_band())
+            finally:
+                self._following = False
         else:
-            self.roi_changed()
+            # following another scan: the band is unchanged, and the main window
+            # is in the middle of showing that scan -- tell it nothing
+            self._following = True
+            try:
+                self.roi_changed()
+            finally:
+                self._following = False
         self.plot.setLogMode(y=self.log_box.isChecked())
         self.show_frame(0)
         # zoom on opening; when following, only if the incident energy moved by
@@ -172,6 +190,10 @@ class SpectraWindowQt(W.QWidget):
 
         old = [b.isChecked() for b in self.boxes]
         keep = old if len(old) == self.cube.n_elements else None
+        if not old:  # opening: the main window's choice
+            chosen = self.master_app.parse_elements(self.master_app.var_vortex_el.get(),
+                                                    self.cube.n_elements)
+            keep = [e in chosen for e in range(self.cube.n_elements)]
         if self.element_widget is not None:
             self.element_holder.removeWidget(self.element_widget)
             self.element_widget.deleteLater()
@@ -262,19 +284,56 @@ class SpectraWindowQt(W.QWidget):
         self.show_frame(self.slider.value())
         self.roi_changed()
 
+    def dt_changed(self, on):
+        self.master_app.vortex_deadtime = bool(on)
+        self.roi_changed()
+
     def elements_changed(self):
         self.show_frame(self.slider.value())
         self.roi_changed()
+
+    def elements_text(self):
+        """The ticks as the main window writes them: 'all', or '1,3'."""
+        chosen = self.chosen()
+        if len(chosen) == len(self.boxes):
+            return "all"
+        return ",".join(str(e + 1) for e in chosen)
+
+    def ticks_from_text(self, text):
+        chosen = self.master_app.parse_elements(text, len(self.boxes))
+        for e, b in enumerate(self.boxes):
+            b.blockSignals(True)
+            b.setChecked(e in chosen)
+            b.blockSignals(False)
+
+    def follow_band(self, band, elements):
+        """The Vortex ROI was changed in the main window: show it here."""
+        if tuple(band) == tuple(self.band_kev()) and elements == self.elements_text():
+            return
+        self._following = True
+        try:
+            self.ticks_from_text(elements)
+            self.set_band(*band)
+            self.show_frame(self.slider.value())
+        finally:
+            self._following = False
 
     def chosen(self):
         return [e for e, b in enumerate(self.boxes) if b.isChecked()]
 
     def roi_changed(self):
+        """The band, elements, gain or dead time changed: they are the main
+        window's Vortex ROI too, which re-sums if it is in use."""
         lo, hi = self.band_kev()
-        self.master_app.settings["spectra_roi_kev"] = [lo, hi]
         b0, b1 = self.cube.bin_range(lo, hi, self.gain.value())
         self._bins = (b0, b1)
         self.frame_status(self.slider.value())
+        if not self._following:
+            app = self.master_app
+            app.var_vortex_lo.set(f"{lo:.3f}")
+            app.var_vortex_hi.set(f"{hi:.3f}")
+            app.var_vortex_el.set(self.elements_text())
+            app.vortex_changed()
 
     def frame_status(self, i):
         b0, b1 = getattr(self, "_bins", (0, 0))
@@ -309,7 +368,7 @@ class SpectraWindowQt(W.QWidget):
         note = f"{lo:.3f}-{hi:.3f} keV, elements {','.join(str(e + 1) for e in chosen)}"
         name = self.master_app.add_roi_column(
             self.scan, sums, note, base=roi_column(self.path, getattr(self.scan, "path", None)),
-            errors=errors, register=False)
+            errors=errors, kind="vortex")
         if name:
             self.status.setText(f"added '{name}' to the scan: {note}")
 

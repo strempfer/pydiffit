@@ -142,7 +142,7 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
   `lamb_roi`. *File > Detector images* (Ctrl+I) shows the frames; batch runs can use the
   ROI. *File > Fluorescence spectra* (Ctrl+E) does the same for a multi-element
   fluorescence detector (Vortex): spectra per element, an energy band as ROI, dead-time
-  corrected sums as `vortex_roi`. Needs `pip install pydiffit[images]` (pyqtgraph, hdf5plugin).
+  corrected sums as `vortex_roi`; tick *use Vortex ROI* to fit and batch-fit them. Needs `pip install pydiffit[images]` (pyqtgraph, hdf5plugin).
 * Prev / Next step through the scans; the *step* field sets by how many (default 1).
 * Optional monitor normalization (y/mon*norm). Errors default to sqrt(counts); data below 1
   (currents, ratios) get one error from the scan's noise.

@@ -179,16 +179,18 @@ not recorded. pydiffit can re-sum the frames over an ROI of your own:</p>
 <ul>
   <li>Scans are coloured by their detector files: <b>blue</b> camera frames, <b>green</b> fluorescence spectra
   (<a href="#spectra">below</a>), <b>red</b> both.</li>
-  <li><b>ROI</b>: centre and width in pixels, under the weights. It starts at 20 &times; 20 on the beam
+  <li><b>PAD ROI</b>: centre and width in pixels, under the weights. It starts at 20 &times; 20 on the beam
   centre (the Lambda records none: the middle of the detector); <i>reset ROI</i> goes back there.</li>
-  <li><b>use ROI</b>: every scan shown gets the ROI sum as Y, in a column named after the detector
-  (<code>eiger_roi</code>, <code>lamb_roi</code>), with &radic;counts errors.</li>
+  <li><b>use PAD ROI</b>: every scan shown gets the ROI sum as Y, in a column named after the detector
+  (<code>eiger_roi</code>, <code>lamb_roi</code>), with &radic;counts errors. Only one ROI makes Y: ticking
+  it unticks <i>use Vortex ROI</i>, and the other way round.</li>
   <li><b>Image window</b> (<i>File &gt; Detector images</i>, <kbd>Ctrl</kbd>+<kbd>I</kbd>): the frames, with
   the ROI as a rectangle to drag; log scale and colour tables; follows the scan list. <i>Add column to the
   scan</i> adds the sum to the shown scan only.</li>
-  <li><b>Batch</b>: <i>detector ROI</i> in the Batch run dialog fits every scan on its ROI sum and records the
-  ROI in a <code>roi</code> column. It refuses scans without frames, with fewer or more frames than
-  points, or from different detectors, rather than fit them on another column.</li>
+  <li><b>Batch</b>: <i>detector ROI</i> in the Batch run dialog &mdash; PAD or Vortex &mdash; fits every scan
+  on that ROI's sum and records the ROI in a <code>roi</code> column. It refuses scans without the files,
+  with fewer or more frames than points, or from different detectors, rather than fit them on another
+  column.</li>
   <li>Module gaps, masked and hot pixels count as zero.</li>
 </ul>
 <p>The ROI column is not written to the data file (<i>Write data + fit</i> keeps it). Needs
@@ -204,8 +206,12 @@ multi-element fluorescence detector (1, 4 or 7 elements), saved beside the scan 
   <li>The <b>ROI</b> is an energy band: drag it on the spectrum or type its limits.</li>
   <li>Tick the <b>elements</b> to sum; unticked ones are drawn faint. Each element is <b>dead-time corrected</b> with
   its own factor, frame by frame.</li>
-  <li><i>Add column to the scan</i> puts the band's sum in as <code>vortex_roi</code>, with errors from the raw
-  counts. It needs one frame per scan point (not fly scans). The window follows the scan list.</li>
+  <li><b>use Vortex ROI</b>, under the PAD ROI in the left column, makes the band's sum Y for every scan shown,
+  as <code>vortex_roi</code>, with errors from the raw counts; <i>el.</i> takes the elements (<code>all</code>,
+  <code>1,2,4</code>, <code>1-4</code>). Band and elements are the window's: change either side, the other
+  follows. Batch runs can use it (above).</li>
+  <li><i>Add column to the scan</i> adds the sum to the shown scan only. Both need one frame per scan point (not
+  fly scans). The window follows the scan list; the axes are fixed, only the band moves.</li>
 </ul>
 <p>The sums come from the detector file, which is in step with the scan; in some runs the scan file's own
 <code>vortex_*</code> columns lag two points behind the motors.</p>
@@ -656,6 +662,7 @@ It comes as is, without warranty. The full text is in the file <code>LICENSE</co
   <tr><td>Dec 2026</td><td>pydiffit 0.9.4: <a href="#images">Lambda detector images</a>, the ROI column named after the detector (<code>eiger_roi</code>, <code>lamb_roi</code>); blue scans checked once read; detectors told apart by what their files hold, so Vortex and position-stream files are never taken for images; hot pixels count as unmeasured; autoscaling from the measured pixels, for near-empty photon-counting frames; a batch on the ROI also refuses scans whose frames and points differ.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.5: README brought up to date (peak type <code>atan</code>, Stokes fit, averaging, simultaneous fit, absorption from fluorescence, Ask Claude, the diffit command table); diffit command list in the help corrected.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.6: <a href="#spectra">fluorescence spectra</a> of multi-element detectors (Vortex, 1, 4 or 7 elements): spectra per element, an energy band as ROI, dead-time corrected sums as a column (<kbd>Ctrl</kbd>+<kbd>E</kbd>); scans coloured by the detector files they have.</td></tr>
+  <tr><td>Dec 2026</td><td>pydiffit 0.9.7: <i>use Vortex ROI</i> beside <i>use PAD ROI</i>, for fits and batch runs on the fluorescence spectra; the batch <i>detector ROI</i> chooses PAD or Vortex; the spectra window with fixed axes, a white background and an energy axis up to the incident energy.</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
 corrections, so results can be compared with fits made with the Fortran program.</p>

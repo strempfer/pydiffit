@@ -2591,7 +2591,7 @@ def test_batch_without_the_roi_refuses_an_roi_y(monkeypatch, tmp_path):
         w.var_use_roi.set(True)
         w.roi_changed(retake_y=True)
         assert w.cb["y"].get() == "eiger_roi"
-        with pytest.raises(ValueError, match="not to use the ROI"):
+        with pytest.raises(ValueError, match=r"(?s)not to use an ROI.*to PAD"):
             w.run_with_roi(w.batch_units([0, 1], ""), False, None, lambda: None)
     finally:
         w.close()
@@ -3061,7 +3061,7 @@ def test_spectra_window_adds_a_dead_time_corrected_column(monkeypatch, tmp_path)
         raw = sw.cube.data()[:, 0, 198:203].sum(axis=1)
         assert np.allclose(col, raw * 1.5)      # its own dead-time factor
         assert w.cb["y"].get() == "vortex_roi" and w.cb["err"].get() == "vortex_roi_err"
-        assert "vortex_roi" not in w.roi_columns  # 'use ROI' is the camera's
+        assert w.roi_columns["vortex_roi"] == "vortex"  # known as the Vortex's ROI
         w.show_scan_index(1)                    # follows to a 7-element detector
         assert len(sw.boxes) == 7 and all(b.isChecked() for b in sw.boxes)
         assert sw.band_kev() == pytest.approx((1.98, 2.03))  # the band is kept
@@ -3135,3 +3135,102 @@ def test_spectra_axis_ends_above_the_incident_energy_not_at_the_last_count(tmp_p
     assert incident_kev(Scan("s", {"x": np.zeros(2)}, meta={"md:energy": 11220.0})) == \
         pytest.approx(11.22)                              # eV taken for eV
     assert incident_kev(Scan("s", {"x": np.zeros(2)})) is None
+
+
+# ====== the Vortex ROI in the main window and in batch runs
+def test_parse_elements():
+    from pydiffit.core import Core
+
+    assert Core.parse_elements("all", 4) == [0, 1, 2, 3]
+    assert Core.parse_elements("", 7) == list(range(7))
+    assert Core.parse_elements("1,3", 4) == [0, 2]
+    assert Core.parse_elements("2-4", 7) == [1, 2, 3]
+    assert Core.parse_elements("1, 9", 4) == [0]         # beyond the detector: dropped
+
+
+def test_only_one_roi_makes_y(monkeypatch, tmp_path):
+    _scan_with_files(tmp_path, 1, 21, [("lamb", "lamb/scan_000001.h5", _lambda_frames(21)),
+                                       ("vortex", "vortex/scan_000001.h5", _spectra_cube(21, 4))])
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    try:
+        w.var_use_roi.set(True)
+        assert w.cb["y"].get() == "lamb_roi"
+        w.var_use_vortex.set(True)                       # unticks the PAD ROI
+        assert not w.var_use_roi.get() and w.roi_kind() == "vortex"
+        assert w.cb["y"].get() == "vortex_roi"
+        w.var_use_roi.set(True)                          # and back
+        assert not w.var_use_vortex.get() and w.cb["y"].get() == "lamb_roi"
+    finally:
+        w.close()
+
+
+def test_use_vortex_roi_sums_the_band_of_the_chosen_elements(monkeypatch, tmp_path):
+    _spectra_scan(tmp_path, 1, 21, 4, dt=[2.0, 1.0, 1.0, 1.0])
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    try:
+        w.var_vortex_lo.set("1.98"); w.var_vortex_hi.set("2.03"); w.var_vortex_el.set("1,2")
+        w.var_use_vortex.set(True)
+        col = np.array(w.scan.columns["vortex_roi"])
+        # element 1: 5 + 10 counts, times its factor 2; element 2: 5 + 20 counts
+        assert np.allclose(col, (5 + 10) * 2.0 + (5 + 20))
+        assert w.cb["err"].get() == "vortex_roi_err"
+    finally:
+        w.close()
+
+
+def test_batch_on_the_vortex_roi(monkeypatch, tmp_path):
+    _spectra_scan(tmp_path, 1, 21, 4)
+    _spectra_scan(tmp_path, 2, 21, 4)
+    _scan_with_files(tmp_path, 3, 21, [])                 # no spectra
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0, 2))
+    try:
+        w.estimate(quiet=True, n=1)
+        units = w.batch_units([0, 1], "")
+        rows = w.run_with_roi(units, "vortex", None,
+                              lambda: w.run_batch([0, 1], units, w.BATCH_START[1], 1),
+                              band=(1.98, 2.03))
+        assert {r["_state"]["columns"][1] for r in rows} == {"vortex_roi"}
+        assert {r["roi"] for r in rows} == {"1.980-2.030 keV el all"}
+        assert not w.var_use_vortex.get()                 # the run's choice, not the tick
+        with pytest.raises(ValueError, match="no fluorescence spectra: scan_000003"):
+            w.run_with_roi(w.batch_units([0, 2], ""), "vortex", None, lambda: None)
+        # a procedure of an earlier version said True for the PAD ROI
+        assert w.roi_kind_of(True) == "pad" and w.roi_kind_of(False) is None
+    finally:
+        w.close()
+
+
+def test_vortex_roi_is_kept_with_session_and_procedure(monkeypatch, tmp_path):
+    _spectra_scan(tmp_path, 1, 21, 4)
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    try:
+        w.var_vortex_lo.set("1.98"); w.var_vortex_hi.set("2.03"); w.var_vortex_el.set("1-2")
+        w.var_use_vortex.set(True)
+        fields = w.session_dict()["fields"]
+        assert (fields["var_use_vortex"], fields["var_vortex_lo"], fields["var_vortex_hi"],
+                fields["var_vortex_el"]) == (True, "1.98", "2.03", "1-2")
+        assert w.batch_settings()["roi"] == "vortex"
+    finally:
+        w.close()
+
+
+def test_spectra_window_and_main_window_share_the_vortex_roi(monkeypatch, tmp_path):
+    pytest.importorskip("pyqtgraph")
+    _spectra_scan(tmp_path, 1, 21, 4)
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    try:
+        w.var_vortex_lo.set("1.98"); w.var_vortex_hi.set("2.03"); w.var_vortex_el.set("2")
+        w.open_spectra()
+        sw = w.spectra_window
+        assert sw.band_kev() == pytest.approx((1.98, 2.03))          # main -> window
+        assert [b.isChecked() for b in sw.boxes] == [False, True, False, False]
+        sw.set_band(2.5, 2.7)                                       # window -> main
+        sw.boxes[0].setChecked(True)
+        assert w.vortex_band() == pytest.approx((2.5, 2.7))
+        assert w.var_vortex_el.get() == "1,2"
+        w.var_vortex_lo.set("1.0"); w.vortex_changed()               # main -> window again
+        assert sw.band_kev()[0] == pytest.approx(1.0)
+    finally:
+        if w.spectra_window is not None:
+            w.spectra_window.close()
+        w.close()

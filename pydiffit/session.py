@@ -15,7 +15,8 @@ class SessionMixin:
                       "var_step", "var_logy", "var_logx", "var_deriv", "var_peaks", "var_resid",
                       "var_show_marked",
                       "var_use_roi", "var_roi_cx", "var_roi_cy",
-                      "var_roi_w", "var_roi_h")
+                      "var_roi_w", "var_roi_h",
+                      "var_use_vortex", "var_vortex_lo", "var_vortex_hi", "var_vortex_el")
 
     def session_dict(self):
         """Everything needed to continue later: data, scan and columns, data

@@ -135,10 +135,12 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.spectra_window = None  # the fluorescence spectra window, while it is open
         self.roi_sums_cache = {}  # (scan path, roi box) -> sums, for 'use ROI'
         self.roi_stacks = {}      # path -> open ImageStack, the ROI_STACKS most recent
-        self._roi_override = None  # a batch run's own 'use ROI' while it runs
-        # every ROI column name made in this session: recognised by this set,
-        # not by its spelling -- a beamline column may well end in 'roi'
-        self.roi_columns = set()
+        self._roi_override = None  # a batch run's own ROI choice while it runs
+        self.spectra_cubes = {}    # path -> SpectraCube, the ROI_STACKS most recent
+        self.vortex_deadtime = True  # set from the spectra window
+        # every ROI column made in this session -> 'pad' or 'vortex': recognised
+        # here, not by its spelling -- a beamline column may well end in 'roi'
+        self.roi_columns = {}
         self.x = self.y = self.e = self.counts = None
         self.model = FitModel(peaks=[], bg_order=1)
         self.params = self.model.make_params()
@@ -253,6 +255,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "(Vortex, 1, 4 or 7 elements): spectra per element, an energy band as "
                      "ROI, dead-time corrected sums as a column (Ctrl+E); scans coloured by "
                      "the detector files they have."),
+        ("Dec 2026", "pydiffit 0.9.7: 'use Vortex ROI' beside 'use PAD ROI', for fits and "
+                     "batch runs on the fluorescence spectra; the batch 'detector ROI' "
+                     "chooses PAD or Vortex; the spectra window with fixed axes, a white "
+                     "background and an energy axis up to the incident energy."),
     ]
 
     def open_help(self, anchor=""):
@@ -699,12 +705,164 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         return (self._float(self.var_roi_cx, 0.0), self._float(self.var_roi_cy, 0.0),
                 self._float(self.var_roi_w, 20.0), self._float(self.var_roi_h, 20.0))
 
-    def use_roi(self):
-        """'use ROI': the main-window tick, or a batch run's own choice while it runs."""
+    @staticmethod
+    def roi_kind_of(value):
+        """'pad', 'vortex' or None from a choice -- also the True/False that
+        procedures and the agent of earlier versions give for the PAD ROI."""
+        if value in (True, "pad"):
+            return "pad"
+        if value == "vortex":
+            return "vortex"
+        return None
+
+    def roi_kind(self):
+        """Which ROI makes Y: 'pad' (Eiger, Lambda), 'vortex', or None -- the
+        main-window ticks, or a batch run's own choice while it runs."""
         override = getattr(self, "_roi_override", None)
         if override is not None:
-            return override
-        return bool(getattr(self, "var_use_roi", None) and self.var_use_roi.get())
+            return self.roi_kind_of(override)
+        if getattr(self, "var_use_roi", None) and self.var_use_roi.get():
+            return "pad"
+        if getattr(self, "var_use_vortex", None) and self.var_use_vortex.get():
+            return "vortex"
+        return None
+
+    def use_roi(self):
+        """The PAD ROI (camera) makes Y."""
+        return self.roi_kind() == "pad"
+
+    def use_vortex(self):
+        """The Vortex ROI (fluorescence spectra) makes Y."""
+        return self.roi_kind() == "vortex"
+
+    # ---- the Vortex ROI: an energy band and the elements summed
+    def vortex_band(self):
+        lo = self._float(self.var_vortex_lo, 0.0)
+        hi = self._float(self.var_vortex_hi, 0.0)
+        return (min(lo, hi), max(lo, hi))
+
+    def vortex_is_set(self):
+        lo, hi = self.vortex_band()
+        return hi > lo and hi > 0
+
+    def ev_per_bin(self):
+        from .spectra import DEFAULT_EV_PER_BIN
+
+        try:
+            return float(self.settings.get("spectra_ev_per_bin", DEFAULT_EV_PER_BIN))
+        except (TypeError, ValueError):
+            return DEFAULT_EV_PER_BIN
+
+    @staticmethod
+    def parse_elements(text, n):
+        """Element numbers (from 1) in 'all', '1,2,4' or '1-4' -> 0-based list,
+        those beyond the detector's ``n`` dropped."""
+        text = (text or "").strip().lower()
+        if text in ("", "all"):
+            return list(range(n))
+        out = []
+        for part in re.split(r"[,\s]+", text):
+            if not part:
+                continue
+            a, _, b = part.partition("-")
+            try:
+                lo, hi = int(a), int(b or a)
+            except ValueError:
+                continue
+            out += [k - 1 for k in range(min(lo, hi), max(lo, hi) + 1)
+                    if 1 <= k <= n and k - 1 not in out]
+        return sorted(out)
+
+    def vortex_note(self):
+        lo, hi = self.vortex_band()
+        el = (self.var_vortex_el.get() or "all").strip()
+        return f"{lo:.3f}-{hi:.3f} keV el {el}"
+
+    def ensure_vortex(self, cube):
+        """Give an unset Vortex band the tallest line of this detector, 0.3 keV wide."""
+        if self.vortex_is_set():
+            return
+        c = cube.peak_kev(self.ev_per_bin())
+        self.var_vortex_lo.set(f"{c - 0.15:.3f}")
+        self.var_vortex_hi.set(f"{c + 0.15:.3f}")
+
+    def spectra_cube(self, path):
+        """An open SpectraCube for ``path``, keeping the ROI_STACKS most recent."""
+        from .spectra import SpectraCube
+
+        cube = self.spectra_cubes.pop(path, None)
+        if cube is None:
+            cube = SpectraCube(path)
+        self.spectra_cubes[path] = cube
+        while len(self.spectra_cubes) > self.ROI_STACKS:
+            self.spectra_cubes.pop(next(iter(self.spectra_cubes)))
+        return cube
+
+    def vortex_key(self, path):
+        return (path, "vortex", self.vortex_band(), (self.var_vortex_el.get() or "all").strip(),
+                self.ev_per_bin(), bool(self.vortex_deadtime))
+
+    def vortex_sums_for(self, scan):
+        """(sums, column name, errors) of the Vortex ROI for ``scan``, or None if
+        it has no fluorescence spectra; each element dead-time corrected."""
+        from .images import roi_column
+        from .spectra import spectra_path_for_scan
+
+        path = getattr(scan, "path", None)
+        if not path:
+            return None
+        if self.vortex_is_set() and self.vortex_key(path) in self.roi_sums_cache:
+            return self.roi_sums_cache[self.vortex_key(path)]
+        found = spectra_path_for_scan(path)
+        if not found:
+            return None
+        try:
+            cube = self.spectra_cube(found)
+            self.ensure_vortex(cube)
+            key = self.vortex_key(path)
+            if key in self.roi_sums_cache:
+                return self.roi_sums_cache[key]
+            b0, b1 = cube.bin_range(*self.vortex_band(), self.ev_per_bin())
+            elements = self.parse_elements(self.var_vortex_el.get(), cube.n_elements)
+            sums, errors = cube.roi_sums(b0, b1, elements, self.vortex_deadtime)
+            got = (sums, roi_column(found, path), errors)
+        except Exception as exc:
+            self.spectra_cubes.pop(found, None)
+            self.set_status(f"{scan.name}: could not read the fluorescence spectra ({exc})")
+            return None
+        self.roi_sums_cache[key] = got
+        while len(self.roi_sums_cache) > self.ROI_SUMS:
+            del self.roi_sums_cache[next(iter(self.roi_sums_cache))]
+        return got
+
+    def vortex_changed(self, retake_y=False):
+        """The Vortex band, elements or tick changed: sums are stale; re-show."""
+        self.roi_sums_cache.clear()
+        if retake_y:
+            self.user_cols.discard("y")
+            self.user_cols.discard("err")
+        win = self.spectra_window
+        if win is not None and win.is_open():
+            win.follow_band(self.vortex_band(), self.var_vortex_el.get())
+        if self.use_vortex() or retake_y:
+            self.select_scan()
+
+    def roi_ticked(self, which, on):
+        """A 'use PAD ROI' / 'use Vortex ROI' tick: only one ROI can make Y, so
+        ticking one unticks the other."""
+        if getattr(self, "_ticking", False):
+            return  # the other tick, unticked from here: nothing more to do
+        other = self.var_use_vortex if which == "pad" else self.var_use_roi
+        self._ticking = True
+        try:
+            if on and other.get():
+                other.set(False)
+            if which == "pad":
+                self.roi_changed(retake_y=True)
+            else:
+                self.vortex_changed(retake_y=True)
+        finally:
+            self._ticking = False
 
     def roi_note(self):
         cx, cy, w, h = (int(round(v)) for v in self.roi_box())
@@ -835,7 +993,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             key = (path, self.roi_box())
             if key in self.roi_sums_cache:
                 return self.roi_sums_cache[key]
-            sums = (stack.roi_sums(*self.roi_box()), roi_column(images_path, path))
+            sums = (stack.roi_sums(*self.roi_box()), roi_column(images_path, path), None)
         except Exception as exc:  # unreadable frames, missing filter, ...
             bad = self.roi_stacks.pop(images_path, None)
             if bad is not None:
@@ -858,27 +1016,31 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         the columns shown at the start for every scan, so a scan that ended up
         with 'eiger_roi_2' instead would quietly be fitted on its own detector
         column.
-        Returns the name, or None when the scan has no frames.
+        Returns the name, or None when the scan has no frames (or spectra).
         """
-        if not self.use_roi():
-            return None
-        if compute:
-            got = self.roi_sums_for(scan)
+        kind = self.roi_kind()
+        path = getattr(scan, "path", None)
+        if kind == "pad":
+            got = self.roi_sums_for(scan) if compute else \
+                self.roi_sums_cache.get((path, self.roi_box()))
+        elif kind == "vortex":
+            got = self.vortex_sums_for(scan) if compute else \
+                self.roi_sums_cache.get(self.vortex_key(path))
         else:
-            got = self.roi_sums_cache.get((getattr(scan, "path", None), self.roi_box()))
+            return None
         if got is None:
             return None
-        sums, name = got
-        return self.put_roi_column(scan, sums, name=name, quiet=True)
+        sums, name, errors = got
+        return self.put_roi_column(scan, sums, name=name, quiet=True, errors=errors, kind=kind)
 
-    def put_roi_column(self, scan, values, name, quiet=False, errors=None, register=True):
+    def put_roi_column(self, scan, values, name, quiet=False, errors=None, kind="pad"):
         """Write ROI sums into ``scan`` as ``name``, with Poisson errors.
 
         The quiet half of add_roi_column: columns only, no dialogs and no column
         selection, so it can be called from select_scan without recursing.
         Returns the name, or None when the lengths do not match.  ``errors``:
         given by the caller (e.g. dead-time corrected sums), else Poisson.
-        ``register=False`` keeps it out of 'use ROI', which is the camera's.
+        ``kind``: 'pad' or 'vortex', the ROI the column comes from.
         """
         values = np.asarray(values, float)
         n = len(next(iter(scan.columns.values()), ()))
@@ -899,8 +1061,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         scan.columns[name + "_err"] = (np.sqrt(np.maximum(values, 1.0)) if errors is None
                                        else np.maximum(np.asarray(errors, float), 1e-12))
         scan.meta["error_column"] = name + "_err"  # the convention select_scan reads
-        if register:
-            self.roi_columns.add(name)
+        self.roi_columns[name] = kind
         return name
 
     def open_spectra(self):
@@ -933,7 +1094,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         win.raise_window()
 
     def add_roi_column(self, scan, values, note="", base="det_roi", errors=None,
-                       register=True):
+                       kind="pad"):
         """Put per-frame ROI sums into ``scan`` as a new column and show them.
 
         The column goes into the scan's own columns dict, so it is offered in the
@@ -953,7 +1114,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             k += 1
             name = f"{base}_{k}"
         if self.put_roi_column(scan, values, name=name, errors=errors,
-                               register=register) is None:
+                               kind=kind) is None:
             return None
 
         if scan is self.scan:
@@ -1077,8 +1238,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         # lists are built, so it is offered and can be picked like any column.
         # Every route that shows a scan comes through here, the batch loop too.
         roi_name = self.apply_roi(scan)
-        if self.use_roi() and roi_name is None and not getattr(self, "_batch_running", False):
-            self.set_status(f"{scan.name}: no detector frames, showing its own columns")
+        kind = self.roi_kind()
+        if kind and roi_name is None and not getattr(self, "_batch_running", False):
+            what = "detector frames" if kind == "pad" else "fluorescence spectra"
+            self.set_status(f"{scan.name}: no {what}, showing its own columns")
         self.follow_image_window(scan)
         old = {k: c.get() for k, c in self.cb.items()}
         labels = scan.labels()
@@ -1189,7 +1352,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                     # get_xy takes the same y from every member and has no fallback,
                     # so a member without the ROI column would fail with a bare
                     # KeyError: give it the column, or say plainly why it cannot
-                    if yc in self.roi_columns and self.use_roi():
+                    if self.roi_columns.get(yc) and self.roi_columns[yc] == self.roi_kind():
                         got = self.apply_roi(member)
                         if got is None:
                             raise ValueError(f"{member.name.split()[0]} has no detector "
@@ -1260,7 +1423,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 self.resolve_scan(i)
         out = []
         yc = self.current_columns()[1]
-        roi = self.use_roi() and yc in self.roi_columns
+        roi = self.roi_kind() is not None and self.roi_columns.get(yc) == self.roi_kind()
         not_yet = 0
         for i in self.lst.curselection():
             sc = self.scans[i] if i < len(self.scans) else None
@@ -2812,8 +2975,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         """Scan identification, column averages, temperatures and metadata."""
         row = {"scan": scan.name, "scan_number": scan_number(scan, index), "list_index": index,
                "_source": getattr(scan, "path", None) or self.path}
-        if self.use_roi() and self.current_columns()[1] in self.roi_columns:
-            row["roi"] = self.roi_note()  # which pixels the fitted intensity came from
+        kind = self.roi_kind()
+        if kind and self.roi_columns.get(self.current_columns()[1]) == kind:
+            # which pixels, or which band of which elements, the intensity came from
+            row["roi"] = self.roi_note() if kind == "pad" else self.vortex_note()
         avg = [self.scans[j].name for j in self.avg_indices()]
         if len(avg) > 1 and scan is self.scan:
             # its own row in the results, apart from the single scan
@@ -2998,11 +3163,14 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
     BATCH_MODEL = ("no: estimates may change the model",
                    "yes: keep current model, constraints, fixed parameters and bounds")
     BATCH_ROI = ("no: fit the columns shown",
-                 "yes: re-sum the detector frames of every scan (eiger_roi, lamb_roi)")
+                 "PAD: re-sum the camera frames of every scan (eiger_roi, lamb_roi)",
+                 "Vortex: re-sum the fluorescence spectra of every scan (vortex_roi)")
+    BATCH_ROI_KIND = (None, "pad", "vortex")
 
-    def roi_preflight(self, units):
+    def roi_preflight(self, units, kind="pad"):
         """Scans of a batch run, averaged members included, that cannot have an
-        ROI column, as (no frames, frame count differs) lists of names.
+        ROI column of ``kind`` ('pad' or 'vortex'), as (no file, frame count
+        differs) lists of names, and {ROI column: scans} for the detectors used.
 
         Not only 'is there a detector file': the column needs one frame per
         scan point, and a scan cut short, or a camera that wrote more or fewer
@@ -3013,7 +3181,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         not good enough here.
         """
         from .images import image_file_frames, image_path_for_scan, roi_column
+        from .spectra import spectra_file_frames, spectra_path_for_scan
 
+        finder, frames_of = ((image_path_for_scan, image_file_frames) if kind == "pad"
+                             else (spectra_path_for_scan, spectra_file_frames))
         none, mismatched, seen = [], [], set()
         detectors = {}  # ROI column -> scans, to refuse a run mixing detectors
         for i, group in units:
@@ -3029,19 +3200,22 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                     continue
                 seen.add(label)
                 path = getattr(sc, "path", None)
-                images_path = image_path_for_scan(path) if path else None
+                images_path = finder(path) if path else None
                 if not images_path:
                     none.append(label)
                     continue
                 detectors.setdefault(roi_column(images_path, path), []).append(label)
                 points = len(next(iter(sc.columns.values()), ()))
-                frames = image_file_frames(images_path)
+                frames = frames_of(images_path)
                 if frames != points:
                     mismatched.append(f"{label} ({frames} frames, {points} points)")
         return none, mismatched, detectors
 
-    def run_with_roi(self, units, roi_on, box, run):
-        """Call ``run()`` with 'use ROI' set to ``roi_on`` for its duration.
+    def run_with_roi(self, units, roi, box, run, band=None):
+        """Call ``run()`` with the ROI ``roi`` ('pad', 'vortex', or None; True and
+        False of earlier versions mean PAD and none) making Y for its duration.
+        ``box``: a PAD ROI (cx, cy, w, h), ``band``: a Vortex band (lo, hi keV),
+        to set first; None keeps the main window's.
 
         Refuses, with ValueError, a run that would fit two different quantities
         under one heading.  The batch keeps the columns shown at the start for
@@ -3051,20 +3225,25 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         apart.  Hence: with the ROI, every scan must have frames; without it, y
         must not be an ROI column that only the scans visited so far carry.
         """
+        kind = self.roi_kind_of(roi)
         y = self.current_columns()[1] or ""
-        if not roi_on and y in self.roi_columns:
+        if kind is None and y in self.roi_columns:
             raise ValueError(
-                f"Y is '{y}', the detector ROI, but this run is set not to use the ROI.\n\n"
+                f"Y is '{y}', a detector ROI, but this run is set not to use an ROI.\n\n"
                 "Only the scans already shown carry that column; the others would be "
-                "fitted on their own detector column instead. Set 'detector ROI' to yes, "
-                "or choose another Y.")
-        if roi_on:
-            if box is not None and tuple(box) != tuple(self.roi_box()):
+                "fitted on their own detector column instead. Set 'detector ROI' to "
+                f"{'PAD' if self.roi_columns[y] == 'pad' else 'Vortex'}, or choose another Y.")
+        if kind == "vortex" and band is not None and tuple(band) != tuple(self.vortex_band()):
+            self.var_vortex_lo.set(f"{min(band):.3f}")
+            self.var_vortex_hi.set(f"{max(band):.3f}")
+            self.roi_sums_cache.clear()
+        if kind:
+            if kind == "pad" and box is not None and tuple(box) != tuple(self.roi_box()):
                 for var, value in zip((self.var_roi_cx, self.var_roi_cy, self.var_roi_w,
                                        self.var_roi_h), box):
                     var.set(str(int(round(value))))
                 self.roi_sums_cache.clear()
-            none, mismatched, detectors = self.roi_preflight(units)
+            none, mismatched, detectors = self.roi_preflight(units, kind)
             if len(detectors) > 1:
                 raise ValueError(
                     "These scans were taken with different detectors: " +
@@ -3076,10 +3255,11 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                     return ", ".join(names[:12]) + (f" and {len(names) - 12} more"
                                                     if len(names) > 12 else "")
                 parts = []
+                what = "detector frames" if kind == "pad" else "fluorescence spectra"
                 if none:
                     parts.append((f"{len(none)} of the scans have" if len(none) > 1 else
                                   "One of the scans has") +
-                                 f" no detector frames: {listed(none)}.")
+                                 f" no {what}: {listed(none)}.")
                 if mismatched:
                     parts.append(("These scans have" if len(mismatched) > 1 else
                                   "This scan has") + " a different number of frames "
@@ -3087,8 +3267,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 raise ValueError(
                     "\n".join(parts) + "\n\nThey cannot be fitted on the ROI, and fitting "
                     "them on another column would mix two quantities in one table. Leave "
-                    "them out of the scan range (scans with frames are blue or red in the list).")
-        self._roi_override = roi_on
+                    "them out of the scan range (in the list, scans with frames are blue or "
+                    "red, scans with spectra green or red).")
+        self._roi_override = kind or "none"
         try:
             return run()
         finally:
@@ -3135,14 +3316,16 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
               list(self.BATCH_MODEL))),
             ("simultaneous: shared parameters (e.g. p*_hwhm, p1_shape, bg)",
              self.batch_shared),
-            # defaults from the main window's 'use ROI' and its ROI, which are the
-            # session's; a run may differ without changing the tick
+            # defaults from the main window's ROI ticks and ROIs, which are the
+            # session's; a run may differ without changing the ticks
             ("detector ROI",
-             (self.BATCH_ROI[1] if self.use_roi() else self.BATCH_ROI[0],
+             (self.BATCH_ROI[self.BATCH_ROI_KIND.index(self.roi_kind())],
               list(self.BATCH_ROI))),
-            ("ROI: centre x, centre y, width x, width y (empty = beam centre, 20 x 20)",
+            ("PAD ROI: centre x, centre y, width x, width y (empty = beam centre, 20 x 20)",
              ", ".join(str(int(round(v))) for v in self.roi_box())
-             if self.roi_is_set() else "")],
+             if self.roi_is_set() else ""),
+            ("Vortex ROI: energy band low, high in keV (empty = the tallest line)",
+             "{:.3f}, {:.3f}".format(*self.vortex_band()) if self.vortex_is_set() else "")],
             note="• previous result: each fit starts from the last one (slowly changing "
                  "series)\n"
                  "• same starting parameters: every fit starts from the current model\n"
@@ -3152,8 +3335,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                  "• average groups: N consecutive scans, or one group per range\n"
                  "• simultaneous: all scans fitted together, the shared parameters with "
                  "one common value\n"
-                 "• detector ROI: Y re-made from the frames of every scan (all must have "
-                 "frames: the blue or red scans)\n"
+                 "• detector ROI: Y re-made from every scan's camera frames (PAD: blue or red "
+                 "scans) or fluorescence spectra (Vortex: green or red scans)\n"
                  "Details: Help > Batch fitting.")
         if not d.result:
             return
@@ -3185,10 +3368,21 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             "keep_model": d.result[6] == self.BATCH_MODEL[1], "shared": shared_txt,
             "su": su_txt[:1] + su_txt[-1:] if su_txt else [5, 5],
             "scans": self.batch_scans, "groups": self.batch_groups}
-        roi_on = len(d.result) > 8 and d.result[8] == self.BATCH_ROI[1]
-        box = None
+        roi = (self.BATCH_ROI_KIND[self.BATCH_ROI.index(d.result[8])]
+               if len(d.result) > 8 and d.result[8] in self.BATCH_ROI else None)
+        box = band = None
         roi_txt = d.result[9].strip() if len(d.result) > 9 else ""
-        if roi_on and roi_txt:
+        band_txt = d.result[10].strip() if len(d.result) > 10 else ""
+        if roi == "vortex" and band_txt:
+            try:
+                band = [float(v) for v in re.split(r"[,\s]+", band_txt) if v]
+                if len(band) != 2 or band[0] == band[1]:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Batch run", "Vortex ROI: give the energy band as low, "
+                                     "high in keV, e.g. '4.06, 4.72'.")
+                return
+        if roi == "pad" and roi_txt:
             try:
                 box = [float(v) for v in re.split(r"[,\s]+", roi_txt) if v]
                 if len(box) != 4 or box[2] < 1 or box[3] < 1:
@@ -3197,12 +3391,13 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 messagebox.showerror("Batch run", "ROI: give centre x, centre y, width x, "
                                      "width y in pixels, e.g. '854, 506, 20, 20'.")
                 return
-        self.last_batch["roi"] = roi_on
+        self.last_batch["roi"] = roi or "none"
         self.last_batch["roi_box"] = box
+        self.last_batch["roi_band"] = band
 
         def go(run):
             try:
-                return self.run_with_roi(units, roi_on, box, run)
+                return self.run_with_roi(units, roi, box, run, band=band)
             except ValueError as exc:  # refused before anything was fitted
                 messagebox.showerror("Batch run", str(exc))
         if d.result[0] == self.BATCH_RUN[1]:
