@@ -81,9 +81,8 @@ ol li, ul li { margin: 3px 0; }
 <main>
 
 <h1>pydiffit</h1>
-<p class="sub">Peak fitting and display of diffraction scans. A Python port of DIFFIT
-by Thomas Brückel and Mary Vrtis, extended for SPEC and Bluesky HDF5 data by Jörg Strempfer,
-Argonne National Laboratory.</p>
+<p class="sub">Peak fitting and display of diffraction scans. A Python port of DIFFIT,
+extended for SPEC and Bluesky HDF5 data (see <a href="#history">History and credits</a>).</p>
 
 <h2 id="overview">Overview</h2>
 <p>pydiffit fits up to ten peaks on a polynomial background, for one scan or a whole series, and plots the fitted
@@ -93,7 +92,7 @@ scans (APS POLAR) and of SPECTRA FIO files, NeXus files and ASCII columns.</p>
 terminal:</p>
 <pre>pydiffit [file or folder]</pre>
 <p>pydiffit was developed with <a href="https://claude.com/claude-code">Claude Code</a>, Anthropic's AI coding
-assistant: Claude wrote the code following J&ouml;rg Strempfer's design, requests and testing.</p>
+assistant: Claude wrote the code following the author's design, requests and testing.</p>
 
 <h2 id="install">Installation</h2>
 <p>On GitHub at <a href="https://github.com/strempfer/pydiffit">github.com/strempfer/pydiffit</a> (public, no
@@ -344,7 +343,7 @@ usual numpy functions, <code>erf</code> and <code>erfc</code> are available.</p>
 
 <h3 id="absorption">Absorption from fluorescence</h3>
 <p><i>Model &gt; Absorption from fluorescence</i> turns the shown fluorescence energy scan I<sub>F</sub>(E) into the
-absorption coefficient &mu;(E) (Th. Br&uuml;ckel et al., Eur. Phys. J. B <b>19</b>, 475 (2001), Appendix A):</p>
+absorption coefficient &mu;(E) (Eur. Phys. J. B <b>19</b>, 475 (2001), Appendix A; see <a href="#history">credits</a>):</p>
 <ul>
   <li>&mu;(E) = &mu;(E1)&middot;f(E) + &mu;<sub>X</sub>(E) with f = (E1/E)&sup3;; E1 lies below and E2 above the edge.</li>
   <li>I<sub>F</sub> = (C1 f + C2 &mu;<sub>X</sub>) / (&mu;(E1) f + &mu;<sub>X</sub> + &mu;(EF) sin&alpha;/sin&beta;), with
@@ -481,7 +480,7 @@ measured at the peak can be fitted the same way directly.</p>
 <p>The <i>Ask Claude</i> panel (<i>Fit &gt; Ask Claude</i>, <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>; it can be
 undocked) takes requests in plain language and carries them out in the window with the same functions as the buttons,
 for example:</p>
-<pre>open ~/Data/polar/2026-3/Sohn_26-3/data/xrd, fit two Lorentzians to the usable energy scans
+<pre>open ~/Data/polar/2026-3/data/xrd, fit two Lorentzians to the usable energy scans
 260-344, plot the intensity against phi and fit sin^2(phi)</pre>
 <ul>
   <li><b>What it does:</b> almost anything the window does &mdash; open data (also by name from <i>Open recent</i>),
@@ -582,7 +581,7 @@ reset.</p>
   <tr><td><code>DF</code></td><td>FIO file format</td><td>not needed; FIO columns are read from the file</td></tr>
   <tr><td><code>CY</code>, <code>FE</code>, <code>FN</code>, <code>LI</code>, <code>FL</code>, <code>SP</code></td><td>ILL and VMS specific</td><td>not needed; HDF5 folders and the scan list replace file name patterns</td></tr>
 </table>
-<p>Not ported: the Dorner resolution-volume factor of <code>BO</code> for triple-axis data, and the form factor table file
+<p>Not ported: the resolution-volume factor of <code>BO</code> for triple-axis data, and the form factor table file
 of <code>FF L</code>, <code>FF P</code> and <code>FF D</code>.</p>
 
 <h2 id="license">License</h2>
