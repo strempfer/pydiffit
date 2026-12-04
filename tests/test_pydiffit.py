@@ -2309,7 +2309,7 @@ def test_open_images_says_so_when_there_are_no_frames(monkeypatch, tmp_path):
     monkeypatch.setattr(QtBackend, "showinfo", lambda self, t, m, **k: said.append(m))
     try:
         w.open_images()
-        assert "No detector file" in said[0]
+        assert "No PAD file" in said[0]
         assert w.image_window is None
     finally:
         w.close()
@@ -2613,7 +2613,7 @@ def test_averaging_on_the_roi_needs_frames_in_every_member(monkeypatch, tmp_path
         assert "eiger_roi" in w.scans[1].columns
         w.ops["avg_scans"] = [w.scans[0].name, w.scans[2].name]
         w.load_xy()
-        assert "scan_000003 has no detector frames" in said[0]  # not a bare KeyError
+        assert "scan_000003 has no PAD frames" in said[0]  # not a bare KeyError
     finally:
         w.ops["avg_scans"] = []
         w.close()

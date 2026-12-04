@@ -621,7 +621,7 @@ class App(Core, W.QMainWindow):
         self.recent_menu = m.addMenu("Open recent")
         self._action(m, "Reload (also finds new scans)", self.reload, "Ctrl+R")
         self._action(m, "HDF5 tree...", self.inspect_hdf5)
-        self._action(m, "Detector images (ROI)...", self.open_images, "Ctrl+I")
+        self._action(m, "PAD images (ROI)...", self.open_images, "Ctrl+I")
         self._action(m, "Fluorescence spectra (ROI)...", self.open_spectra, "Ctrl+E")
         m.addSeparator()
         self._action(m, "Open session...", self.open_session)
@@ -684,7 +684,7 @@ class App(Core, W.QMainWindow):
         self._action(m, "pydiffit Help", lambda: self.open_help())
         for label, anchor in (("Installation", "install"), ("Quick start", "quick"),
                               ("Peak types", "model"),
-                              ("Detector images (ROI)", "images"),
+                              ("PAD images (ROI)", "images"),
                               ("Batch fitting", "batch"),
                               ("Ask Claude", "ask"),
                               ("diffit commands in pydiffit", "commands")):
@@ -818,20 +818,20 @@ class App(Core, W.QMainWindow):
         # detector ROI: two short rows, because the left panel is only as narrow
         # as its widest child (set_default_panes) and the scan list shares it
         roi = W.QCheckBox("use PAD ROI")
-        roi.setToolTip("Y from the camera frames (Eiger, Lambda): sum the ROI below over the "
+        roi.setToolTip("Y from the PAD frames (Eiger, Lambda): sum the ROI below over the "
                        "frames of every scan shown, as eiger_roi or lamb_roi.\nScans with frames "
-                       "are blue (or red) in the list; File > Detector images (Ctrl+I) places "
+                       "are blue (or red) in the list; File > PAD images (Ctrl+I) places "
                        "the ROI.")
         roi.toggled.connect(lambda on: self.roi_ticked("pad", on))
         self.var_use_roi = CheckVar(roi)
         L.addWidget(hbox(roi, button(
             "reset ROI", self.reset_roi,
-            tip="back to the ROI the shown scan's detector file gives: a rectangle saved "
+            tip="back to the ROI the shown scan's PAD file gives: a rectangle saved "
                 "in it, else 20 x 20 on the recorded beam centre")))
         es = [line(v, width=48, on_return=self.roi_changed) for v in ("0", "0", "20", "20")]
         self.var_roi_cx, self.var_roi_cy, self.var_roi_w, self.var_roi_h = \
             (LineVar(e) for e in es)
-        for e, tip in zip(es, ("ROI centre, detector x in pixels", "ROI centre, detector y",
+        for e, tip in zip(es, ("ROI centre, PAD x in pixels", "ROI centre, PAD y",
                                "ROI width in x", "ROI width in y")):
             e.setToolTip(tip + " (Enter applies)")
         L.addWidget(hbox("centre", es[0], es[1], "width", es[2], es[3]))

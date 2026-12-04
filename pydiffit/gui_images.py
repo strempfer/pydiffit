@@ -30,7 +30,7 @@ COLOR_MAPS = {
 }
 
 PYQTGRAPH_HINT = (
-    "Showing detector images needs the 'pyqtgraph' package:\n\n"
+    "Showing PAD images and fluorescence spectra needs the 'pyqtgraph' package:\n\n"
     "    conda install -c conda-forge pyqtgraph\n"
     "    (or: pip install pyqtgraph)"
 )
@@ -53,7 +53,7 @@ class ImageWindowQt(W.QWidget):
         self._closing = False       # close was asked for while reading
         self._following = False     # being set from the main window: do not echo back
 
-        self.setWindowTitle(f"Detector images: {os.path.basename(path)}")
+        self.setWindowTitle(f"PAD images: {os.path.basename(path)}")
         self.path = path
         self.resize(900, 760)
         g = master.settings.get("image_geometry")
@@ -182,14 +182,14 @@ class ImageWindowQt(W.QWidget):
         self.sums = None
         if not path:
             self.path = None
-            self.setWindowTitle(f"Detector images: {scan.name.split()[0]} has none")
-            self.status.setText("this scan has no detector frames")
+            self.setWindowTitle(f"PAD images: {scan.name.split()[0]} has none")
+            self.status.setText("this scan has no PAD frames")
             self.slider.setEnabled(False)
             self.view.clear()
             return
         self.path = path
         self.stack = self.master_app.roi_stack(path)
-        self.setWindowTitle(f"Detector images: {os.path.basename(path)}")
+        self.setWindowTitle(f"PAD images: {os.path.basename(path)}")
         self.slider.setEnabled(True)
         self.slider.blockSignals(True)
         self.slider.setRange(0, max(0, self.stack.n_frames - 1))
@@ -314,7 +314,7 @@ class ImageWindowQt(W.QWidget):
 
     def fail(self, msg):
         self.status.setText(msg.splitlines()[0])
-        W.QMessageBox.warning(self, "Detector images", msg)
+        W.QMessageBox.warning(self, "PAD images", msg)
 
     # --------------------------------------------------------------- the ROI
     def set_roi(self, cx, cy, w, h):
@@ -376,7 +376,7 @@ class ImageWindowQt(W.QWidget):
         x0, x1, y0, y1 = self.stack.bbox(*self.roi_values())
         n = (x1 - x0) * (y1 - y0)
         self.status.setText(f"ROI x {x0}-{x1}, y {y0}-{y1}  ({n} pixels)" if n
-                            else "the ROI is outside the detector")
+                            else "the ROI is outside the PAD")
         if not self._following:
             self.roi_to_app(*self.roi_values())
             self.master_app.roi_changed()
@@ -396,7 +396,7 @@ class ImageWindowQt(W.QWidget):
         if self._busy:
             return None
         if self.path is None:
-            self.status.setText("this scan has no detector frames")
+            self.status.setText("this scan has no PAD frames")
             return None
 
         def progress(done, total):

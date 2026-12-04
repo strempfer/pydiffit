@@ -107,7 +107,7 @@ are listed first and the files are read in the background while you work.
 `python -m pip install -r requirements.txt` in the unpacked or cloned directory
 installs the dependencies (including PySide6). Optional packages: `mcp` for Ask
 Claude, `xraydb` for tabulated absorption coefficients (absorption from
-fluorescence), and `pyqtgraph` with `hdf5plugin` for the detector images (ROI):
+fluorescence), and `pyqtgraph` with `hdf5plugin` for the PAD images (ROI):
 `python -m pip install mcp xraydb pyqtgraph hdf5plugin`, or as extras
 `pydiffit[mcp]`, `pydiffit[xraydb]`, `pydiffit[images]`, `pydiffit[all]`. pydiffit
 starts without any of them. `pydiffit --info` (or
@@ -136,10 +136,10 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
   scan; NeXus `@default/@signal/@axes` pick x and y (else the NXdata group), an NXmonitor
   is the monitor, the NXsample temperature a temperature. *File > HDF5 tree* shows the file layout.
 * ASCII columns, optional header; a 3rd column is offered as the error.
-* **Detector images (ROI)** (Eiger, Lambda): re-sum the area-detector frames, which are
+* **PAD images (ROI)** (pixel array detector: Eiger, Lambda): re-sum the PAD frames, which are
   in their own file beside the scan, over an ROI of your own. Scans with frames are blue (green: Vortex spectra, red: both);
-  tick *use ROI* (ROI centre and width under the weights) and Y becomes `eiger_roi` or
-  `lamb_roi`. *File > Detector images* (Ctrl+I) shows the frames; batch runs can use the
+  tick *use PAD ROI* (ROI centre and width under the weights) and Y becomes `eiger_roi` or
+  `lamb_roi`. *File > PAD images* (Ctrl+I) shows the frames; batch runs can use the
   ROI. *File > Fluorescence spectra* (Ctrl+E) does the same for a multi-element
   fluorescence detector (Vortex): spectra per element, an energy band as ROI, dead-time
   corrected sums as `vortex_roi`; tick *use Vortex ROI* to fit and batch-fit them. Needs `pip install pydiffit[images]` (pyqtgraph, hdf5plugin).

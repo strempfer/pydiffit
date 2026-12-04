@@ -255,8 +255,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "(Vortex, 1, 4 or 7 elements): spectra per element against energy, an "
                      "energy band as ROI, dead-time corrected sums as a column (Ctrl+E); "
                      "'use Vortex ROI' beside 'use PAD ROI', for fits and batch runs (the "
-                     "batch 'detector ROI' chooses PAD or Vortex); scans coloured by the "
-                     "detector files they have."),
+                     "batch 'ROI' chooses PAD or Vortex); scans coloured by the detector "
+                     "files they have; 'PAD' for the Eiger and Lambda throughout, as the "
+                     "Vortex is a detector too."),
     ]
 
     def open_help(self, anchor=""):
@@ -609,14 +610,14 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
 
         path = getattr(self.scan, "path", None) or self.path
         if not path or not os.path.isfile(path) or not is_hdf5(path):
-            messagebox.showinfo("Detector images", "The current scan is not from an HDF5 file.")
+            messagebox.showinfo("PAD images", "The current scan is not from an HDF5 file.")
             return
         images = image_path_for_scan(path)
         if not images:
             messagebox.showinfo(
-                "Detector images",
-                f"No detector file belongs to {os.path.basename(path)}.\n\n"
-                "The scan recorded no area-detector frames, or the file they went "
+                "PAD images",
+                f"No PAD file belongs to {os.path.basename(path)}.\n\n"
+                "The scan recorded no PAD frames, or the file they went "
                 "to was left behind when the data was copied.")
             return
         old = self.image_window
@@ -626,7 +627,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         try:
             win = ImageWindow(self, self.scan, images)
         except Exception as exc:  # unreadable file, pyqtgraph missing, ...
-            messagebox.showerror("Detector images", str(exc))
+            messagebox.showerror("PAD images", str(exc))
             return
         self.image_window = win
         win.raise_window()
@@ -643,9 +644,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
     FRAME_COLOR = "#1a6fc4"
     SPECTRA_COLOR = "#1e8c3a"
     BOTH_COLOR = "#c0392b"
-    DETECTOR_TIPS = {FRAME_COLOR: "detector frames on disk (Ctrl+I to show them)",
+    DETECTOR_TIPS = {FRAME_COLOR: "PAD frames on disk (Ctrl+I to show them)",
                      SPECTRA_COLOR: "fluorescence spectra on disk (Ctrl+E to show them)",
-                     BOTH_COLOR: "detector frames and fluorescence spectra on disk "
+                     BOTH_COLOR: "PAD frames and fluorescence spectra on disk "
                                  "(Ctrl+I, Ctrl+E)"}
 
     def frame_stems(self, folder):
@@ -728,7 +729,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         return None
 
     def use_roi(self):
-        """The PAD ROI (camera) makes Y."""
+        """The PAD ROI (Eiger, Lambda) makes Y."""
         return self.roi_kind() == "pad"
 
     def use_vortex(self):
@@ -895,13 +896,13 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         path = getattr(self.scan, "path", None)
         images_path = image_path_for_scan(path) if path else None
         if not images_path:
-            self.set_status("reset ROI: the shown scan has no detector frames to take "
+            self.set_status("reset ROI: the shown scan has no PAD frames to take "
                             "the default from")
             return
         try:
             box = self.roi_stack(images_path).default_roi()
         except Exception as exc:
-            self.set_status(f"reset ROI: could not read the detector file ({exc})")
+            self.set_status(f"reset ROI: could not read the PAD file ({exc})")
             return
         for var, value in zip((self.var_roi_cx, self.var_roi_cy, self.var_roi_w,
                                self.var_roi_h), box):
@@ -998,7 +999,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             bad = self.roi_stacks.pop(images_path, None)
             if bad is not None:
                 bad.close()
-            self.set_status(f"{scan.name}: could not read the detector frames ({exc})")
+            self.set_status(f"{scan.name}: could not read the PAD frames ({exc})")
             return None
         self.roi_sums_cache[key] = sums
         while len(self.roi_sums_cache) > self.ROI_SUMS:
@@ -1053,7 +1054,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             if quiet:
                 self.set_status(msg)
             else:
-                messagebox.showerror("Detector images", msg)
+                messagebox.showerror("ROI column", msg)
             return None
         scan.columns[name] = values
         # Poisson errors of a sum of counts; a sum of 0 would give a zero error
@@ -1238,7 +1239,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         roi_name = self.apply_roi(scan)
         kind = self.roi_kind()
         if kind and roi_name is None and not getattr(self, "_batch_running", False):
-            what = "detector frames" if kind == "pad" else "fluorescence spectra"
+            what = "PAD frames" if kind == "pad" else "fluorescence spectra"
             self.set_status(f"{scan.name}: no {what}, showing its own columns")
         self.follow_image_window(scan)
         old = {k: c.get() for k, c in self.cb.items()}
@@ -1353,9 +1354,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                     if self.roi_columns.get(yc) and self.roi_columns[yc] == self.roi_kind():
                         got = self.apply_roi(member)
                         if got is None:
-                            raise ValueError(f"{member.name.split()[0]} has no detector "
-                                             "frames, so it cannot be averaged on the ROI "
-                                             "sums ('use ROI').")
+                            what = ("PAD frames" if self.roi_kind() == "pad"
+                                    else "fluorescence spectra")
+                            raise ValueError(f"{member.name.split()[0]} has no {what}, so it "
+                                             "cannot be averaged on the ROI sums.")
                         if got != yc:
                             raise ValueError(f"{member.name.split()[0]} was taken with "
                                              f"another detector ({got}, not {yc}): the ROI "
@@ -3161,7 +3163,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
     BATCH_MODEL = ("no: estimates may change the model",
                    "yes: keep current model, constraints, fixed parameters and bounds")
     BATCH_ROI = ("no: fit the columns shown",
-                 "PAD: re-sum the camera frames of every scan (eiger_roi, lamb_roi)",
+                 "PAD: re-sum the PAD frames of every scan (eiger_roi, lamb_roi)",
                  "Vortex: re-sum the fluorescence spectra of every scan (vortex_roi)")
     BATCH_ROI_KIND = (None, "pad", "vortex")
 
@@ -3227,9 +3229,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         y = self.current_columns()[1] or ""
         if kind is None and y in self.roi_columns:
             raise ValueError(
-                f"Y is '{y}', a detector ROI, but this run is set not to use an ROI.\n\n"
+                f"Y is '{y}', an ROI column, but this run is set not to use an ROI.\n\n"
                 "Only the scans already shown carry that column; the others would be "
-                "fitted on their own detector column instead. Set 'detector ROI' to "
+                "fitted on their own detector column instead. Set 'ROI' to "
                 f"{'PAD' if self.roi_columns[y] == 'pad' else 'Vortex'}, or choose another Y.")
         if kind == "vortex" and band is not None and tuple(band) != tuple(self.vortex_band()):
             self.var_vortex_lo.set(f"{min(band):.3f}")
@@ -3253,7 +3255,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                     return ", ".join(names[:12]) + (f" and {len(names) - 12} more"
                                                     if len(names) > 12 else "")
                 parts = []
-                what = "detector frames" if kind == "pad" else "fluorescence spectra"
+                what = "PAD frames" if kind == "pad" else "fluorescence spectra"
                 if none:
                     parts.append((f"{len(none)} of the scans have" if len(none) > 1 else
                                   "One of the scans has") +
@@ -3316,7 +3318,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
              self.batch_shared),
             # defaults from the main window's ROI ticks and ROIs, which are the
             # session's; a run may differ without changing the ticks
-            ("detector ROI",
+            ("ROI",
              (self.BATCH_ROI[self.BATCH_ROI_KIND.index(self.roi_kind())],
               list(self.BATCH_ROI))),
             ("PAD ROI: centre x, centre y, width x, width y (empty = beam centre, 20 x 20)",
@@ -3333,7 +3335,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                  "• average groups: N consecutive scans, or one group per range\n"
                  "• simultaneous: all scans fitted together, the shared parameters with "
                  "one common value\n"
-                 "• detector ROI: Y re-made from every scan's camera frames (PAD: blue or red "
+                 "• ROI: Y re-made from every scan's PAD frames (PAD: blue or red "
                  "scans) or fluorescence spectra (Vortex: green or red scans)\n"
                  "Details: Help > Batch fitting.")
         if not d.result:
