@@ -2307,13 +2307,13 @@ def test_a_single_image_file_is_read_as_one_frame(tmp_path):
     """A 2-D entry/data/data is one frame of a stack; h5py cannot np.newaxis it."""
     from pydiffit.images import ImageStack
 
-    img = np.arange(30 * 40, dtype=np.int32).reshape(30, 40)
+    img = np.arange(40 * 50, dtype=np.int32).reshape(40, 50)
     img[0, 0] = -5  # a masked pixel, to be clipped like any other
     path = tmp_path / "single.h5"
     with h5py.File(path, "w") as f:
         f.create_group("entry/data")["data"] = img
     stack = ImageStack(str(path))
-    assert stack.n_frames == 1 and (stack.ny, stack.nx) == (30, 40)
+    assert stack.n_frames == 1 and (stack.ny, stack.nx) == (40, 50)
     assert stack.frame(0).min() == 0.0
     assert stack.roi_sums(10, 8, 6, 4) == pytest.approx(
         [np.maximum(img, 0)[6:10, 7:13].sum()])
@@ -2692,4 +2692,139 @@ def test_autoscale_on_a_near_empty_photon_counting_frame(monkeypatch, tmp_path):
         assert hi > np.log1p(10)
     finally:
         w.image_window.close()
+        w.close()
+
+
+# ====== other detectors: Lambda, and files that are not images at all
+def _scan_with_files(tmp_path, k, n, files, record=True):
+    """Master scan_<k> with n points, and detector files given as
+    (name, relative path, array) -- recorded in the master in that order."""
+    master = tmp_path / f"scan_{k:06d}_master.hdf"
+    _bluesky_file(master, "huber_euler_k", n, 10.0)
+    lines = []
+    for name, rel, data in files:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        with h5py.File(tmp_path / rel, "w") as f:
+            f.create_group("entry/data")["data"] = data
+        lines.append(f"{name}: {rel}")
+    if record:
+        with h5py.File(master, "r+") as f:
+            f["entry/instrument/bluesky/metadata/detectors_file_relative_path"] = \
+                "\n".join(lines) + "\n"
+            for name, rel, _ in files:
+                f[f"entry/externals/{name}"] = h5py.ExternalLink(rel, "/entry/instrument")
+    return str(master)
+
+
+def _lambda_frames(n, spot=(200, 60)):
+    """uint32 frames like the Lambda's: near empty, one spot off-centre."""
+    a = np.zeros((n, 128, 256), np.uint32)
+    x, y = spot
+    a[:, y - 2:y + 3, x - 2:x + 3] = 500
+    return a
+
+
+def test_the_camera_is_chosen_over_a_vortex_file_recorded_first(tmp_path):
+    """A master names its Vortex (frames, elements, bins) cube like the camera's
+    file, at the same path inside; first-recorded must not mean 'the images'."""
+    from pydiffit.images import ImageStack, folder_has_frames, image_path_for_scan
+
+    vortex = np.zeros((21, 7, 4096), np.uint32)
+    master = _scan_with_files(tmp_path, 1, 21, [("vortex", "vortex/scan_000001.h5", vortex),
+                                                 ("lamb", "lamb/scan_000001.h5",
+                                                  _lambda_frames(21))])
+    assert image_path_for_scan(master).endswith("lamb/scan_000001.h5")
+    only_vortex = _scan_with_files(tmp_path, 2, 21, [("vortex", "vortex/scan_000002.h5", vortex)])
+    assert image_path_for_scan(only_vortex) is None
+    assert folder_has_frames(str(tmp_path)) == {"scan_000001"}  # lamb/ yes, vortex/ no
+    with pytest.raises(RuntimeError, match="not detector images"):
+        ImageStack(str(tmp_path / "vortex" / "scan_000002.h5"))
+
+
+def test_a_file_found_only_by_name_must_have_a_frame_per_point(tmp_path):
+    """32 'lamb/scan_NNNNNN.h5' in one run were single images taken hours away
+    from the scan of that number; the master had recorded nothing."""
+    from pydiffit.images import image_path_for_scan
+
+    stray = _scan_with_files(tmp_path, 1, 21, [("lamb", "lamb/scan_000001.h5",
+                                                _lambda_frames(1)[0])], record=False)
+    assert image_path_for_scan(stray) is None
+    genuine = _scan_with_files(tmp_path, 2, 21, [("lamb", "lamb/scan_000002.h5",
+                                                  _lambda_frames(21))], record=False)
+    assert image_path_for_scan(genuine).endswith("lamb/scan_000002.h5")
+
+
+def test_unsigned_frames_treat_the_largest_value_as_unmeasured(tmp_path):
+    from pydiffit.images import ImageStack
+
+    a = _lambda_frames(3)
+    a[:, 10, 10] = np.iinfo(np.uint32).max  # a pixel marked as not measured
+    _scan_with_files(tmp_path, 1, 3, [("lamb", "lamb/scan_000001.h5", a)])
+    st = ImageStack(str(tmp_path / "lamb" / "scan_000001.h5"))
+    assert st.frame(0)[10, 10] == 0
+    assert st.roi_sums(10, 10, 6, 6).tolist() == [0.0, 0.0, 0.0]
+    st.close()
+
+
+def test_lambda_without_a_beam_centre_starts_in_the_middle(tmp_path):
+    """Not where the counts are: on the real runs that was a hot pixel."""
+    from pydiffit.images import ImageStack
+
+    a = _lambda_frames(5)
+    a[:, 100, 30] = 900000  # a hot pixel, far brighter than the spot
+    _scan_with_files(tmp_path, 1, 5, [("lamb", "lamb/scan_000001.h5", a)])
+    st = ImageStack(str(tmp_path / "lamb" / "scan_000001.h5"))
+    assert st.beam_center is None
+    assert st.default_roi()[:2] == (128.0, 64.0)  # nx / 2, ny / 2
+    st.close()
+
+
+def test_hot_pixels_count_as_unmeasured_everywhere(tmp_path):
+    """The Lambda leaves its defective pixels in the data (one at 4.2 million
+    counts); they are zeroed for display and in the sums, like Eiger gaps --
+    and the pixel a hot one lights up beside it goes too."""
+    from pydiffit.images import ImageStack
+
+    a = _lambda_frames(3, spot=(200, 60))   # a real 5 x 5 spot of 500 each
+    a[:, 100, 30] = 900000                  # hot pixel
+    a[:, 100, 31] = 3000                    # ...and the neighbour it lights up
+    _scan_with_files(tmp_path, 1, 3, [("lamb", "lamb/scan_000001.h5", a)])
+    st = ImageStack(str(tmp_path / "lamb" / "scan_000001.h5"))
+    f = st.frame(0)
+    assert f[100, 30] == 0 and f[100, 31] == 0
+    assert f[60, 200] == 500                # the real spot is kept, whole
+    assert st.roi_sums(30, 100, 10, 10).tolist() == [0.0, 0.0, 0.0]
+    assert st.roi_sums(200, 60, 10, 10).tolist() == [25 * 500.0] * 3
+    st.close()
+
+
+def test_hot_pixels_at_the_edge_of_the_read_window_are_judged_fairly(tmp_path):
+    """The sums read a window around the ROI; a pixel on its edge must be
+    compared with its real neighbour outside the window, not with nothing."""
+    from pydiffit.images import CROP_SIZE, ImageStack
+
+    a = np.zeros((2, 400, 400), np.uint32)
+    edge = CROP_SIZE - 1                    # last column of the window read for x=60
+    a[:, 50, edge] = 1000                   # a real two-pixel feature across the edge
+    a[:, 50, edge + 1] = 1000
+    _scan_with_files(tmp_path, 1, 2, [("lamb", "lamb/scan_000001.h5", a)])
+    st = ImageStack(str(tmp_path / "lamb" / "scan_000001.h5"))
+    st.roi_sums(60, 60, 10, 10)             # puts the window at x = 0 ... CROP_SIZE
+    assert st._crop[0] == 0 and st._crop[2].shape[2] == CROP_SIZE
+    # columns edge-3 ... edge, still inside that window: the edge pixel survives
+    assert st.roi_sums(edge - 1, 50, 4, 3).tolist() == [1000.0, 1000.0]
+    assert st._crop[0] == 0                 # ...summed from the same window
+    st.close()
+
+
+def test_batch_on_the_roi_refuses_a_frame_count_that_differs(monkeypatch, tmp_path):
+    """A recorded detector file can still be short (an interrupted scan): its
+    scan could not get the ROI column, and would fall back to its own detector."""
+    _scan_with_files(tmp_path, 1, 21, [("lamb", "lamb/scan_000001.h5", _lambda_frames(21))])
+    _scan_with_files(tmp_path, 2, 21, [("lamb", "lamb/scan_000002.h5", _lambda_frames(5))])
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0, 1))
+    try:
+        with pytest.raises(ValueError, match=r"scan_000002 \(5 frames, 21 points\)"):
+            w.run_with_roi(w.batch_units([0, 1], ""), True, None, lambda: None)
+    finally:
         w.close()

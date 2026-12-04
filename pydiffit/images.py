@@ -2,11 +2,21 @@
 
 A POLAR / Bluesky ``*_master.hdf`` holds the scalar channels of a scan but not
 the area-detector frames.  Those go to a file of their own in a per-detector
-subdirectory -- ``<dir>/eiger/scan_000310.h5`` beside ``<dir>/scan_000310_master.hdf``
--- and the master keeps only what the EPICS stats plugins reduced them to while
-the scan ran (``eiger_stats1_total`` and friends).  The ROI those numbers were
+subdirectory -- ``<dir>/eiger/scan_000310.h5`` or ``<dir>/lamb/scan_000107.h5``
+beside ``<dir>/scan_000310_master.hdf`` -- and the master keeps only what the
+EPICS stats plugins reduced them to while the scan ran (``eiger_stats1_total``
+and friends).  The ROI those numbers were
 summed over is chosen at the beamline and is recorded nowhere, so a scan whose
 ROI was wrong can only be put right by going back to the frames.
+
+Detectors are told apart by what their files hold, not by name.  The Eiger
+(1028 x 1062, int32) and the Lambda (516 x 516, uint32) both write areaDetector
+files with the frames at ``entry/data/data``; so do the detectors that are not
+cameras at all -- the Vortex fluorescence detector writes (frames, elements,
+4096 energy bins) and pos_stream (points, 24 columns) at the very same path.  A
+master may name several of these, in any order, so the first file recorded is
+not necessarily the camera: a file counts as images only when its frames are
+two-dimensional pictures of at least MIN_IMAGE_SIDE pixels each way.
 
 What this module reads
   * ``entry/data/data`` in the detector file: ``(n_frames, ny, nx)``, indexed
@@ -26,8 +36,20 @@ h5py raises OSError naming a plugin directory, which on its own says nothing
 about what is missing -- hence register_filters() and PLUGIN_HINT below.
 
 Pixels the detector could not measure (module gaps, masked pixels) are written
-as negative values; they are clipped to zero before summing, or one gap crossing
-the ROI swamps the signal.
+as negative values by the Eiger (int32).  The Lambda writes uint32, which cannot
+hold -1: a detector of that kind marks such pixels with the largest value the
+type holds instead.  Both are made zero before summing, or one gap crossing the
+ROI swamps the signal.  (No Lambda frame checked here had any; the guard costs
+nothing.)
+
+Hot pixels are zeroed too.  The Lambda leaves its defective pixels in the data
+as ordinary values: in the EuAl4 runs some ten isolated pixels, the same in
+every scan, held 99-100% of all counts, one of them 4.2 million.  A pixel is
+taken for hot when it is isolated: at least HOT_FLOOR counts and more than
+HOT_RATIO times its brightest neighbour.  Twice over, because a hot pixel can
+light up the pixel beside it, which stands out once the first is gone.  On the
+Eiger frames checked this flagged nothing at all, and it leaves a sharp real
+reflection alone (UAs2 scan 120: core 23305, its neighbours 12220 and 5087).
 """
 
 import os
@@ -51,6 +73,17 @@ PVA_STREAMING_PATH = "entry/instrument/bluesky/metadata/pva_streaming"
 RECORDED_IMAGE_SOURCES = ((PVA_STREAMING_PATH, "file_name"), (DETECTORS_FILE_PATH, None))
 
 DEFAULT_ROI_WIDTH = 20  # pixels, the width the ROI starts at
+
+# Hot pixels (see the module docstring): isolated, at least HOT_FLOOR counts and
+# more than HOT_RATIO times the brightest of their eight neighbours.
+HOT_RATIO = 10.0
+HOT_FLOOR = 50.0
+
+# Smallest side of a frame that is taken for a detector image.  The things that
+# share entry/data/data with the cameras are narrow in one direction: the Vortex
+# has 4 or 7 elements, pos_stream 24 columns.  Cameras here are 516 (Lambda) and
+# 1028 (Eiger) pixels and more.
+MIN_IMAGE_SIDE = 32
 
 # A frame is one chunk, so a crop is no cheaper to read than the whole frame;
 # what the crop buys is holding the stack in memory, which the whole frames are
@@ -89,6 +122,107 @@ def register_filters():
 
 
 # ------------------------------------------------- finding the detector file
+def image_frame_shape(dset):
+    """(ny, nx) when ``dset`` holds detector images, else None."""
+    shape = getattr(dset, "shape", ())
+    if len(shape) not in (2, 3):
+        return None
+    ny, nx = shape[-2:]
+    return (int(ny), int(nx)) if min(ny, nx) >= MIN_IMAGE_SIDE else None
+
+
+def image_file_frames(path):
+    """Number of detector frames in ``path``, or None if it holds no images.
+
+    Reads only the dataset's shape, never the (compressed) data, so it is quick
+    and needs no compression filters.
+    """
+    import h5py
+
+    try:
+        with h5py.File(path, "r") as f:
+            d = f.get(IMAGE_DATA_PATH)
+            if not isinstance(d, h5py.Dataset) or image_frame_shape(d) is None:
+                return None
+            return int(d.shape[0]) if d.ndim == 3 else 1
+    except OSError:
+        return None
+
+
+def is_image_file(path):
+    """True when ``path`` is an HDF5 file with detector images at entry/data/data."""
+    return image_file_frames(path) is not None
+
+
+def scan_points(path):
+    """Number of points (rows) of the scan in master file ``path``, or None.
+
+    From the primary stream, where each signal is a group with 'value'; the
+    planned num_points would be wrong for dichroic scans, which measure every
+    point twice (41 planned, 82 rows).
+    """
+    import h5py
+    from collections import Counter
+
+    try:
+        with h5py.File(path, "r") as f:
+            prim = f.get("entry/instrument/bluesky/streams/primary")
+            if isinstance(prim, h5py.Group):
+                lengths = [g["value"].shape[0] for g in prim.values()
+                           if isinstance(g, h5py.Group)
+                           and isinstance(g.get("value"), h5py.Dataset) and g["value"].ndim >= 1]
+                if lengths:
+                    return max(lengths)
+            # no primary stream: the 1-D columns of the entry's data, as the
+            # scan reader takes them (the most common length)
+            data = f.get("entry/data")
+            if isinstance(data, h5py.Group):
+                lengths = [d.shape[0] for d in data.values()
+                           if isinstance(d, h5py.Dataset) and d.ndim == 1 and d.shape[0]]
+                if lengths:
+                    return Counter(lengths).most_common(1)[0][0]
+    except OSError:
+        return None
+    return None
+
+
+def hot_pixels(frame):
+    """Mask of the hot pixels of a 2-D frame (already free of negatives).
+
+    Neighbours outside the frame count as zero.  Two passes: a hot pixel can
+    light up the pixel beside it, which stands out only once the first is gone.
+    """
+    f = np.array(frame, dtype=np.float32)
+    mask = np.zeros(f.shape, bool)
+    ny, nx = f.shape
+    for _ in range(2):
+        p = np.pad(f, 1)
+        nb = np.zeros_like(f)
+        for dy in (0, 1, 2):
+            for dx in (0, 1, 2):
+                if (dy, dx) != (1, 1):
+                    np.maximum(nb, p[dy:dy + ny, dx:dx + nx], out=nb)
+        hot = (f >= HOT_FLOOR) & (f > HOT_RATIO * nb)
+        if not hot.any():
+            break
+        mask |= hot
+        f[hot] = 0.0
+    return mask
+
+
+def clean_frame(raw):
+    """Frame(s) as float32, pixels the detector could not measure set to zero:
+    negative ones (Eiger, int32), or the largest value an unsigned type holds."""
+    raw = np.asarray(raw)
+    if raw.dtype.kind == "u":
+        bad = raw == np.iinfo(raw.dtype).max
+        out = raw.astype(np.float32)
+        out[bad] = 0.0
+        return out
+    out = raw.astype(np.float32)
+    return np.maximum(out, 0.0, out=out)
+
+
 def _decode(value):
     """An h5py scalar that may be bytes or a 0-d array, as text."""
     value = np.asarray(value).reshape(-1)
@@ -179,22 +313,45 @@ def image_path_for_scan(path):
     if not path or not os.path.isfile(path):
         return None
     folder = os.path.dirname(os.path.abspath(path))
-    candidates = []
+    recorded_paths = []
     for recorded in _recorded_image_paths(path):
         if os.path.isabs(recorded):
             recorded = os.path.basename(recorded)
-        candidates.append(os.path.join(folder, recorded))
+        recorded_paths.append(os.path.join(folder, recorded))
+    candidates = list(recorded_paths)
 
-    # convention, for a master that recorded nothing
-    stem = os.path.splitext(os.path.basename(path))[0]
-    if stem.endswith("_master"):
-        stem = stem[: -len("_master")]
-    for sub in ("eiger", ""):
+    # convention, for a master that recorded nothing usable: <stem>.h5 in any
+    # subdirectory (eiger/, lamb/, ...), or beside the master
+    stem = scan_stem(path)
+    try:
+        subs = sorted(e.name for e in os.scandir(folder) if e.is_dir())
+    except OSError:
+        subs = []
+    for sub in subs + [""]:
         for ext in (".h5", ".hdf5", ".hdf"):
             candidates.append(os.path.join(folder, sub, stem + ext))
 
+    # The first that holds images: a master names its Vortex or pos_stream file
+    # just as it names the camera's, and they sit at the same path inside.
+    # A file found only by its name must also have one frame per scan point: a
+    # name proves nothing -- in one run here, 32 'lamb/scan_NNNNNN.h5' were each
+    # a single image taken hours away from the scan of that number.
+    seen = set()
+    points = []  # read once, and only if a file has to prove itself by its frames
     for candidate in candidates:
-        if os.path.isfile(candidate) and not os.path.samefile(candidate, path):
+        if candidate in seen or not os.path.isfile(candidate):
+            continue
+        seen.add(candidate)
+        if os.path.samefile(candidate, path):
+            continue
+        frames = image_file_frames(candidate)
+        if frames is None:
+            continue
+        if candidate in recorded_paths:
+            return candidate  # the master says so; a short scan still shows its frames
+        if not points:
+            points.append(scan_points(path))
+        if points[0] is None or frames == points[0]:
             return candidate
     return None
 
@@ -206,7 +363,7 @@ def scan_stem(path):
 
 
 def folder_has_frames(folder):
-    """Stems in ``folder`` that have a detector file, from two directory listings.
+    """Stems in ``folder`` that have detector images, from directory listings.
 
     For marking a scan list: image_path_for_scan is the authoritative answer but
     opens every master to read its external link, which costs 5.5 s for the 1254
@@ -220,13 +377,22 @@ def folder_has_frames(folder):
     the frames are opened.
     """
     found = set()
+    exts = (".h5", ".hdf5", ".hdf")
     try:
-        for name in os.listdir(os.path.join(folder, "eiger")):
-            stem, ext = os.path.splitext(name)
-            if ext in (".h5", ".hdf5", ".hdf"):
-                found.add(stem)
+        subs = [e.path for e in os.scandir(folder) if e.is_dir()]
     except OSError:
-        pass  # no eiger/ subdirectory: the pvapy layout, or no frames at all
+        subs = []
+    for sub in subs:
+        # A detector writes the same kind of file for every scan, so one file
+        # tells whether this subdirectory holds images (eiger/, lamb/) or
+        # spectra and streams (vortex/, pos_stream/): one open per detector,
+        # not one per scan.
+        try:
+            names = sorted(n for n in os.listdir(sub) if os.path.splitext(n)[1] in exts)
+        except OSError:
+            continue
+        if names and is_image_file(os.path.join(sub, names[-1])):
+            found.update(os.path.splitext(n)[0] for n in names)
     try:
         for name in os.listdir(folder):
             stem, ext = os.path.splitext(name)
@@ -258,9 +424,11 @@ class ImageStack:
             if dset is None or not isinstance(dset, h5py.Dataset):
                 raise RuntimeError(f"{os.path.basename(path)} has no frames at "
                                    f"'{IMAGE_DATA_PATH}'.")
-            if dset.ndim not in (2, 3):
-                raise RuntimeError(f"'{IMAGE_DATA_PATH}' is {dset.ndim}-dimensional; only "
-                                   "2-D images and 3-D stacks can be shown.")
+            if image_frame_shape(dset) is None:
+                raise RuntimeError(
+                    f"{os.path.basename(path)} holds {dset.shape} at '{IMAGE_DATA_PATH}': "
+                    "not detector images (spectra or a position stream?). Frames have "
+                    f"to be pictures of at least {MIN_IMAGE_SIDE} pixels each way.")
             shape = dset.shape if dset.ndim == 3 else (1,) + dset.shape
             self.n_frames, self.ny, self.nx = (int(v) for v in shape)
             self.beam_center = self._read_beam_center(f)
@@ -337,25 +505,32 @@ class ImageStack:
 
     def default_roi(self):
         """Where the ROI starts: a rectangle saved in the file, else the beam
-        centre, else the middle of the frame."""
+        centre, else the middle of the frame.
+
+        The Lambda records no beam centre, so it starts in the middle.  Searching
+        for the counts instead was tried and dropped: on the EuAl4 runs the
+        brightest spot was a hot pixel, and real reflections, in a few percent
+        of the scans, sat anywhere from y = 10 to 478.
+        """
         if self.stored_rois:
             return self.stored_rois[0]
+        w = float(DEFAULT_ROI_WIDTH)
         if self.beam_center:
-            cx, cy = self.beam_center
-        else:
-            cx, cy = self.nx / 2, self.ny / 2
-        return (cx, cy, float(DEFAULT_ROI_WIDTH), float(DEFAULT_ROI_WIDTH))
+            return (*self.beam_center, w, w)
+        return (self.nx / 2, self.ny / 2, w, w)
 
     # -- frames --------------------------------------------------------------
     def frame(self, i):
-        """One frame as float, unmeasured pixels (negative) clipped to zero."""
+        """One frame as float, pixels the detector could not measure as zero."""
         d = self._data()
         i = int(np.clip(i, 0, self.n_frames - 1))
         try:
-            raw = np.asarray(d[i], dtype=np.float32)
+            raw = d[i]
         except OSError as exc:
             raise RuntimeError(_read_error(exc)) from exc
-        return np.maximum(raw, 0.0, out=raw)
+        f = clean_frame(raw)
+        f[hot_pixels(f)] = 0.0
+        return f
 
     def bbox(self, cx, cy, w, h):
         """The ROI as integer pixel bounds (x0, x1, y0, y1), clipped to the frame.
@@ -399,12 +574,18 @@ class ImageStack:
 
         d = self._data()
         data = np.empty((self.n_frames, h, w), np.float32)
+        # one pixel more all round, so that hot pixels at the window's edge are
+        # judged against their real neighbours, the same as in a whole frame
+        ya, yb = max(cy0 - 1, 0), min(cy0 + h + 1, self.ny)
+        xa, xb = max(cx0 - 1, 0), min(cx0 + w + 1, self.nx)
         for i in range(self.n_frames):
             try:
-                raw = np.asarray(d[i, cy0:cy0 + h, cx0:cx0 + w], dtype=np.float32)
+                raw = d[i, ya:yb, xa:xb]
             except OSError as exc:
                 raise RuntimeError(_read_error(exc)) from exc
-            data[i] = np.maximum(raw, 0.0)
+            block = clean_frame(raw)
+            block[hot_pixels(block)] = 0.0
+            data[i] = block[cy0 - ya:cy0 - ya + h, cx0 - xa:cx0 - xa + w]
             if progress is not None and not progress(i + 1, self.n_frames):
                 return None
         self._crop = (cx0, cy0, data)

@@ -234,6 +234,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "shown from its frames, 'reset ROI'; batch runs on the ROI (refused if "
                      "a scan has no frames); the image window follows the scan list, with a "
                      "choice of colour tables; Ctrl+I."),
+        ("Dec 2026", "pydiffit 0.9.4: Lambda detector images; detectors told apart by what "
+                     "their files hold (Vortex and position-stream files are never taken for "
+                     "images); hot pixels count as unmeasured; autoscaling from the measured "
+                     "pixels; a batch on the ROI refuses scans whose frames and points differ."),
     ]
 
     def open_help(self, anchor=""):
@@ -2885,23 +2889,42 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                  "yes: re-sum the detector frames of every scan into eiger_roi")
 
     def roi_preflight(self, units):
-        """Scans of a batch run, averaged members included, without detector frames.
+        """Scans of a batch run, averaged members included, that cannot have an
+        ROI column, as (no frames, frame count differs) lists of names.
 
-        The authoritative check (it opens each master, about 5 ms a scan): a
-        batch is about to be fitted on the answer, so the file-name guess that
-        colours the list is not good enough here.
+        Not only 'is there a detector file': the column needs one frame per
+        scan point, and a scan cut short, or a camera that wrote more or fewer
+        frames, would quietly fall back to its own detector column in the run --
+        the very mix this check is for.  The authoritative check (it opens each
+        master and detector file, a few ms a scan): a batch is about to be
+        fitted on the answer, so the file-name guess that colours the list is
+        not good enough here.
         """
-        from .images import image_path_for_scan
+        from .images import image_file_frames, image_path_for_scan
 
-        by_name = {sc.name: sc for sc in self.scans}
-        missing = []
+        none, mismatched, seen = [], [], set()
         for i, group in units:
-            for sc in [self.scans[i]] + [by_name[n] for n in group if n in by_name]:
-                path = getattr(sc, "path", None)
+            index = {sc.name: j for j, sc in enumerate(self.scans)}
+            for j in [i] + [index[n] for n in group if n in index]:
+                # read it first: without average groups batch_units hands back
+                # list positions only, and a scan the background fill has not
+                # reached yet has no columns -- it would count as 0 points
+                self.resolve_scan(j)
+                sc = self.scans[j]
                 label = sc.name.split()[0]
-                if not (path and image_path_for_scan(path)) and label not in missing:
-                    missing.append(label)
-        return missing
+                if label in seen:
+                    continue
+                seen.add(label)
+                path = getattr(sc, "path", None)
+                images_path = image_path_for_scan(path) if path else None
+                if not images_path:
+                    none.append(label)
+                    continue
+                points = len(next(iter(sc.columns.values()), ()))
+                frames = image_file_frames(images_path)
+                if frames != points:
+                    mismatched.append(f"{label} ({frames} frames, {points} points)")
+        return none, mismatched
 
     def run_with_roi(self, units, roi_on, box, run):
         """Call ``run()`` with 'use ROI' set to ``roi_on`` for its duration.
@@ -2927,16 +2950,24 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                                        self.var_roi_h), box):
                     var.set(str(int(round(value))))
                 self.roi_sums_cache.clear()
-            missing = self.roi_preflight(units)
-            if missing:
-                shown = ", ".join(missing[:12]) + (f" and {len(missing) - 12} more"
-                                                   if len(missing) > 12 else "")
+            none, mismatched = self.roi_preflight(units)
+            if none or mismatched:
+                def listed(names):
+                    return ", ".join(names[:12]) + (f" and {len(names) - 12} more"
+                                                    if len(names) > 12 else "")
+                parts = []
+                if none:
+                    parts.append((f"{len(none)} of the scans have" if len(none) > 1 else
+                                  "One of the scans has") +
+                                 f" no detector frames: {listed(none)}.")
+                if mismatched:
+                    parts.append(("These scans have" if len(mismatched) > 1 else
+                                  "This scan has") + " a different number of frames "
+                                 f"than points: {listed(mismatched)}.")
                 raise ValueError(
-                    (f"{len(missing)} of the scans have" if len(missing) > 1 else
-                     "One of the scans has") + f" no detector frames: {shown}.\n\n"
-                    "They cannot be fitted on the ROI, and fitting them on another column "
-                    "would mix two quantities in one table. Leave them out of the scan "
-                    "range (scans with frames are blue in the list).")
+                    "\n".join(parts) + "\n\nThey cannot be fitted on the ROI, and fitting "
+                    "them on another column would mix two quantities in one table. Leave "
+                    "them out of the scan range (scans with frames are blue in the list).")
         self._roi_override = roi_on
         try:
             return run()
