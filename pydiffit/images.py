@@ -199,6 +199,44 @@ def image_path_for_scan(path):
     return None
 
 
+def scan_stem(path):
+    """'scan_000310_master.hdf' -> 'scan_000310', the stem a detector file shares."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return stem[: -len("_master")] if stem.endswith("_master") else stem
+
+
+def folder_has_frames(folder):
+    """Stems in ``folder`` that have a detector file, from two directory listings.
+
+    For marking a scan list: image_path_for_scan is the authoritative answer but
+    opens every master to read its external link, which costs 5.5 s for the 1254
+    scans of one run here and would undo the lazy folder listing entirely.  This
+    looks only at the file names, which is 0.001 s for the same folder and gave
+    the same answer for every one of a 150-scan sample.
+
+    A name is not a promise: the file may still be unreadable, and a master that
+    records a detector file under some other name is missed.  Nothing depends on
+    this being exact -- it decides a colour, and the real resolution happens when
+    the frames are opened.
+    """
+    found = set()
+    try:
+        for name in os.listdir(os.path.join(folder, "eiger")):
+            stem, ext = os.path.splitext(name)
+            if ext in (".h5", ".hdf5", ".hdf"):
+                found.add(stem)
+    except OSError:
+        pass  # no eiger/ subdirectory: the pvapy layout, or no frames at all
+    try:
+        for name in os.listdir(folder):
+            stem, ext = os.path.splitext(name)
+            if ext in (".h5", ".hdf5", ".hdf") and stem.startswith("pva"):
+                found.add(stem[4:] if stem.startswith("pva_") else stem[3:])
+    except OSError:
+        pass
+    return found
+
+
 # ----------------------------------------------------------------- the stack
 class ImageStack:
     """The frames of one detector file, read a frame at a time.

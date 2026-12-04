@@ -2360,3 +2360,230 @@ def test_the_drawn_roi_is_the_roi_that_is_summed(monkeypatch, tmp_path):
     finally:
         w.image_window.close()
         w.close()
+
+
+# ====== detector ROI, iteration 2: blue rows, 'use ROI', batch over the ROI
+def _roi_folder(tmp_path, frames=(1, 2, 4), plain=(3,), n=21):
+    """A scan folder where some scans have detector frames and some do not.
+
+    Mirrors the real layout: scan_NNNNNN_master.hdf, with eiger/scan_NNNNNN.h5
+    beside it for the scans that recorded frames.
+    """
+    (tmp_path / "eiger").mkdir(exist_ok=True)
+    for k in sorted(set(frames) | set(plain)):
+        master = tmp_path / f"scan_{k:06d}_master.hdf"
+        _bluesky_file(master, "huber_euler_mu", n, 10.0)
+        if k in frames:
+            rel = f"eiger/scan_{k:06d}.h5"
+            _eiger_file(tmp_path / rel, n, beam=(25, 20))
+            with h5py.File(master, "r+") as f:
+                f["entry/instrument/bluesky/metadata/detectors_file_relative_path"] = \
+                    f"eiger: {rel}\n"
+    return str(tmp_path)
+
+
+def test_folder_has_frames_agrees_with_the_resolver(tmp_path):
+    """The cheap file-name check colours the list; it must say what the
+    authoritative (but slow) resolver says."""
+    from pydiffit.images import folder_has_frames, image_path_for_scan, scan_stem
+
+    folder = _roi_folder(tmp_path, frames=(1, 2, 4), plain=(3, 5))
+    have = folder_has_frames(folder)
+    assert have == {"scan_000001", "scan_000002", "scan_000004"}
+    for k in range(1, 6):
+        master = os.path.join(folder, f"scan_{k:06d}_master.hdf")
+        assert (scan_stem(master) in have) == (image_path_for_scan(master) is not None), k
+    assert folder_has_frames(str(tmp_path / "no-such-folder")) == set()
+
+
+def test_scans_with_frames_are_blue_in_the_list(monkeypatch, tmp_path):
+    from PySide6.QtGui import QColor
+
+    folder = _roi_folder(tmp_path, frames=(1, 2, 4), plain=(3,))
+    w = _qt_app(monkeypatch, folder, scans=(3,))
+    try:
+        blue = QColor(w.FRAME_COLOR)
+        marked = [w.lst.w.item(i).foreground().color() == blue for i in range(4)]
+        assert marked == [True, True, False, True]
+        assert "frames" in w.lst.w.item(0).toolTip()
+    finally:
+        w.close()
+
+
+def test_use_roi_shows_the_roi_sums_as_y(monkeypatch, tmp_path):
+    folder = _roi_folder(tmp_path, frames=(1, 2, 4), plain=(3,))
+    w = _qt_app(monkeypatch, folder, scans=(3,))
+    try:
+        own_y = w.cb["y"].get()
+        w.var_use_roi.set(True)
+        w.roi_changed(retake_y=True)
+        assert w.cb["y"].get() == "eiger_roi" and w.cb["err"].get() == "eiger_roi_err"
+        # an unset ROI took the detector's default: beam centre, 20 x 20
+        assert w.roi_box() == (25.0, 20.0, 20.0, 20.0)
+        w.show_scan_index(2)  # scan 3: no frames, so its own columns
+        assert w.cb["y"].get() == own_y
+        assert "eiger_roi" not in w.scans[2].columns
+        w.show_scan_index(3)  # scan 4: frames again
+        assert w.cb["y"].get() == "eiger_roi"
+    finally:
+        w.close()
+
+
+def test_use_roi_overwrites_one_column_rather_than_numbering_new_ones(monkeypatch, tmp_path):
+    """A batch keeps one y for every scan; 'eiger_roi_2' on some scans would
+    send those back to their own detector column without a word."""
+    folder = _roi_folder(tmp_path, frames=(1, 2), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(1,))
+    try:
+        w.var_use_roi.set(True)
+        w.roi_changed(retake_y=True)
+        first = np.array(w.scan.columns["eiger_roi"])
+        w.var_roi_w.set("6")
+        w.roi_changed()
+        assert "eiger_roi_2" not in w.scan.columns
+        assert not np.array_equal(first, w.scan.columns["eiger_roi"])  # re-summed
+    finally:
+        w.close()
+
+
+def test_roi_caches_are_bounded_and_close_what_they_evict(monkeypatch, tmp_path):
+    from pydiffit import core
+
+    monkeypatch.setattr(core.Core, "ROI_SUMS", 2)
+    monkeypatch.setattr(core.Core, "ROI_STACKS", 2)
+    folder = _roi_folder(tmp_path, frames=(1, 2, 3, 4), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(3,))
+    try:
+        w.var_use_roi.set(True)
+        w.roi_changed(retake_y=True)
+        first = next(iter(w.roi_stacks.values()))
+        for i in (1, 2, 3):
+            w.show_scan_index(i)
+        assert len(w.roi_sums_cache) <= 2 and len(w.roi_stacks) <= 2
+        assert first._file is None  # evicted, and closed rather than leaked
+        # a cached answer is the same as a fresh read
+        cached = np.array(w.scan.columns["eiger_roi"])
+        w.roi_sums_cache.clear()
+        w.select_scan()
+        assert np.array_equal(cached, w.scan.columns["eiger_roi"])
+        w.roi_changed()
+        assert all(k[1] == w.roi_box() for k in w.roi_sums_cache)  # stale ones gone
+    finally:
+        w.close()
+
+
+def test_batch_over_the_roi_fits_every_scan_on_it(monkeypatch, tmp_path):
+    folder = _roi_folder(tmp_path, frames=(1, 2, 4), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(2,))
+    try:
+        w.estimate(quiet=True, n=1)
+        sel = [0, 1, 2]
+        units = w.batch_units(sel, "")
+        rows = w.run_with_roi(units, True, (25, 20, 10, 10),
+                              lambda: w.run_batch(sel, units, w.BATCH_START[1], 1))
+        assert len(rows) == 3
+        assert all(r["_state"]["columns"][1] == "eiger_roi" for r in rows)
+        assert all(r["roi"] == "25,20 10x10" for r in rows)
+        assert w.roi_box() == (25.0, 20.0, 10.0, 10.0)  # the run's ROI is the session's
+        assert not w.var_use_roi.get()  # the run's own choice did not flip the tick
+    finally:
+        w.close()
+
+
+def test_batch_over_the_roi_refuses_a_scan_without_frames(monkeypatch, tmp_path):
+    """Fitting it on its own detector column would mix two quantities in one
+    table with nothing to tell the rows apart."""
+    folder = _roi_folder(tmp_path, frames=(1, 2), plain=(3,))
+    w = _qt_app(monkeypatch, folder, scans=(2,))
+    try:
+        ran = []
+        with pytest.raises(ValueError, match="scan_000003"):
+            w.run_with_roi(w.batch_units([0, 1, 2], ""), True, None,
+                           lambda: ran.append(1))
+        assert not ran  # refused before anything was fitted
+        assert w._roi_override is None
+    finally:
+        w.close()
+
+
+def test_batch_without_the_roi_refuses_an_roi_y(monkeypatch, tmp_path):
+    """Only the scans already shown carry eiger_roi; the rest would quietly be
+    fitted on their own detector column."""
+    folder = _roi_folder(tmp_path, frames=(1, 2), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(1,))
+    try:
+        w.var_use_roi.set(True)
+        w.roi_changed(retake_y=True)
+        assert w.cb["y"].get() == "eiger_roi"
+        with pytest.raises(ValueError, match="not to use the ROI"):
+            w.run_with_roi(w.batch_units([0, 1], ""), False, None, lambda: None)
+    finally:
+        w.close()
+
+
+def test_averaging_on_the_roi_needs_frames_in_every_member(monkeypatch, tmp_path):
+    from pydiffit.gui_qt import QtBackend
+
+    folder = _roi_folder(tmp_path, frames=(1, 2), plain=(3,))
+    w = _qt_app(monkeypatch, folder, scans=(0, 2))  # shows scan 1, which has frames
+    said = []
+    monkeypatch.setattr(QtBackend, "showerror", lambda self, t, m, **k: said.append(m))
+    try:
+        w.var_use_roi.set(True)
+        w.roi_changed(retake_y=True)
+        w.ops["avg_scans"] = [w.scans[0].name, w.scans[1].name]
+        w.load_xy()
+        assert not said  # both have frames: the other member got the column too
+        assert "eiger_roi" in w.scans[1].columns
+        w.ops["avg_scans"] = [w.scans[0].name, w.scans[2].name]
+        w.load_xy()
+        assert "scan_000003 has no detector frames" in said[0]  # not a bare KeyError
+    finally:
+        w.ops["avg_scans"] = []
+        w.close()
+
+
+def test_session_keeps_the_roi_tick_and_box(monkeypatch, tmp_path):
+    folder = _roi_folder(tmp_path, frames=(1,), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(0,))
+    try:
+        w.var_use_roi.set(True)
+        for var, v in ((w.var_roi_cx, "30"), (w.var_roi_cy, "12"),
+                       (w.var_roi_w, "7"), (w.var_roi_h, "9")):
+            var.set(v)
+        fields = w.session_dict()["fields"]
+        assert fields["var_use_roi"] is True
+        assert [fields[k] for k in ("var_roi_cx", "var_roi_cy", "var_roi_w", "var_roi_h")] \
+            == ["30", "12", "7", "9"]
+        assert {"var_use_roi", "var_roi_cx"} <= set(w.procedure_dict()["fields"])
+    finally:
+        w.close()
+
+
+def test_image_window_follows_the_scan_list(monkeypatch, tmp_path):
+    pytest.importorskip("pyqtgraph")
+    folder = _roi_folder(tmp_path, frames=(1, 2, 4), plain=(3, 5))
+    w = _qt_app(monkeypatch, folder, scans=(0, 4))  # shows scan 1
+    try:
+        w.open_images()
+        win = w.image_window
+        assert win.windowTitle().endswith("scan_000001.h5")
+        w.show_scan_index(1)
+        assert win.windowTitle().endswith("scan_000002.h5")
+        w.show_scan_index(2)  # no frames: said so, nothing of scan 2 left on screen
+        assert "scan_000003 has none" in win.windowTitle()
+        assert win.compute() is None
+        w.show_scan_index(4)  # a second scan without frames straight after the first:
+        assert "scan_000005 has none" in win.windowTitle()  # None == None is not 'same'
+        w.show_scan_index(3)
+        assert win.windowTitle().endswith("scan_000004.h5")
+        # the ROI is the session's, so moving it here moves it in the main window
+        win.sp["cx"].setValue(30)
+        assert w.roi_box()[0] == 30.0
+        win.follow_box.setChecked(False)
+        w.show_scan_index(0)
+        assert win.windowTitle().endswith("scan_000004.h5")  # stayed put
+    finally:
+        if w.image_window is not None:
+            w.image_window.close()
+        w.close()

@@ -64,6 +64,8 @@ class FollowMixin:
                 tries = 0
             self.scans.append(PendingScan(path))
             self.lst.insert(END, self.scans[-1].name)
+            self._frame_folder = None  # its detector file is new too
+            self.mark_frames(END, self.scans[-1])
             n = len(self.scans)
             if not self.resolve_scan(n - 1) and len(self.scans) < n:
                 # unreadable for now (being written, locked): try again on the next ticks

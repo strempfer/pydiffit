@@ -116,7 +116,9 @@ class BatchCore:
             longest = max((r.get("peaks", "").split() for r in rows), key=len, default=[])
             self.peaks = longest
         self.npk = max([peak_of(k) or 0 for k in keys] + [0])
-        self.numeric = [k for k in keys if k not in ("scan", "ok", "peaks", "su_points_left_right")
+        # text columns: offered neither as a plot axis nor to np.isfinite
+        self.numeric = [k for k in keys
+                        if k not in ("scan", "ok", "peaks", "su_points_left_right", "roi")
                         and not k.endswith("_err")]
         self.temps = self.temperature_keys(self.numeric)
         self.x_choices = [k for k in self.numeric if k in ("scan_number", "list_index")

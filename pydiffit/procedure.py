@@ -18,7 +18,8 @@ from . import __version__
 from .common import NONE, FormDialog, filedialog, messagebox, scan_number
 
 PROC_FIELDS = ("var_norm", "var_wa", "var_wb", "cb_type", "var_nest", "cb_method",
-               "var_maxfev", "var_su_left", "var_su_right")
+               "var_maxfev", "var_su_left", "var_su_right",
+               "var_use_roi", "var_roi_cx", "var_roi_cy", "var_roi_w", "var_roi_h")
 
 
 class ProcedureMixin:
@@ -33,6 +34,8 @@ class ProcedureMixin:
         st.setdefault("su", [self.var_su_left.get(), self.var_su_right.get()])
         st.setdefault("scans", self.batch_scans)
         st.setdefault("groups", self.batch_groups)
+        st.setdefault("roi", self.use_roi())
+        st.setdefault("roi_box", None)  # None: the session's ROI (main-window fields)
         return st
 
     def procedure_dict(self):
@@ -160,11 +163,19 @@ class ProcedureMixin:
         run = b.get("run", self.BATCH_RUN[0])
         if run == self.BATCH_RUN[1]:
             su = b.get("su") or [5, 5]
-            return self.batch_summation(units, (int(su[0]), int(su[-1])))
-        if run == self.BATCH_RUN[2]:
-            return self.run_global(sel, units, b.get("shared", ""))
-        return self.run_batch(sel, units, b.get("start", self.BATCH_START[0]),
-                              int(b.get("npeaks", 0)), bool(b.get("keep_model", True)))
+
+            def go():
+                return self.batch_summation(units, (int(su[0]), int(su[-1])))
+        elif run == self.BATCH_RUN[2]:
+            def go():
+                return self.run_global(sel, units, b.get("shared", ""))
+        else:
+            def go():
+                return self.run_batch(sel, units, b.get("start", self.BATCH_START[0]),
+                                      int(b.get("npeaks", 0)), bool(b.get("keep_model", True)))
+        # same rules as the Batch run dialog: refused (ValueError) rather than
+        # fitting scans without frames on some other column
+        return self.run_with_roi(units, bool(b.get("roi", False)), b.get("roi_box"), go)
 
     def run_procedure(self, path=None):
         """Fit > Run procedure: apply a procedure to the open data and run its batch

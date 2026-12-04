@@ -75,6 +75,11 @@ from .readers import (
     temperature_columns,
 )
 
+# The column the detector ROI sums go into.  'use ROI' always writes this one
+# name so that every scan of a batch is fitted on the same quantity.
+ROI_COLUMN = "eiger_roi"
+
+
 def parse_ranges(txt):
     """Scan number ranges start1,end1,step1,start2,end2,step2,... (end and step
     of the last range may be left out) -> [(numbers, description), ...]."""
@@ -126,6 +131,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.batch_link = None  # (batch window, row dict) shown via a click in batch results
         self.results_window = None  # the one batch fit results window
         self.image_window = None  # the detector image window, while it is open
+        self.roi_sums_cache = {}  # (scan path, roi box) -> sums, for 'use ROI'
+        self.roi_stacks = {}      # path -> open ImageStack, the ROI_STACKS most recent
+        self._roi_override = None  # a batch run's own 'use ROI' while it runs
         self.x = self.y = self.e = self.counts = None
         self.model = FitModel(peaks=[], bg_order=1)
         self.params = self.model.make_params()
@@ -221,6 +229,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "a Bluesky scan, with a frame slider and an ROI whose sum becomes a "
                      "column of the scan, so the intensity can be re-made with an ROI of "
                      "your own instead of the one the beamline summed over."),
+        ("Dec 2026", "pydiffit 0.9.3: scans with detector frames blue in the list; one ROI "
+                     "for the session in the main window, 'use ROI' re-making every scan "
+                     "shown from its frames; batch runs on the ROI (refused if a scan has no "
+                     "frames); the image window follows the scan list; Ctrl+I."),
     ]
 
     def open_help(self, anchor=""):
@@ -427,8 +439,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         new = got if got != EMPTY else [PendingScan(sc.path, empty=True)]
         self.scans[i:i + 1] = new
         self.lst.set_text(i, new[0].name)
+        self.mark_frames(i, new[0])
         for k, extra in enumerate(new[1:], start=1):  # several entries in one HDF5 file
             self.lst.insert(i + k, extra.name)
+            self.mark_frames(i + k, extra)
         return not getattr(new[0], "pending", False)
 
     def pending_count(self):
@@ -521,6 +535,11 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.scans = scans = list(scans) + keep
         self.show_directory(path if self.folder_mode else os.path.dirname(os.path.abspath(path)))
         self.lbl_file.configure(text=label)
+        self._frame_folder = None  # Reload must see detector files written since
+        # Other data, or the same files re-read: the sums may be stale, and an
+        # open stack of a file rewritten since holds the old frames.
+        self.roi_sums_cache.clear()
+        self.close_roi_stacks()
         self.lst.delete(0, END)
         for s in scans:
             text = s.name
@@ -529,6 +548,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             if title and not self.folder_mode:
                 text += f"  {title}"
             self.lst.insert(END, text)
+            self.mark_frames(END, s)
         idx = min(max(idx, 0), len(scans) - 1)
         self.lst.selection_set(idx)
         self.lst.see(idx)
@@ -576,6 +596,212 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.image_window = win
         win.raise_window()
 
+    # 'use ROI' re-sums the frames of every scan it shows, so what it reads is
+    # worth keeping.  The two caches hold very different things: the sums are
+    # n_frames floats (about 1.3 kB for an 82-frame scan), while an open stack
+    # holds a crop of every frame, about 10 MB.  Hence 64 against 4.
+    ROI_SUMS = 64
+    ROI_STACKS = 4
+
+    FRAME_COLOR = "#1a6fc4"  # blue for scans whose detector frames are on disk
+
+    def frame_stems(self, folder):
+        """Which scans of ``folder`` have detector frames, read once per folder."""
+        from .images import folder_has_frames
+
+        if getattr(self, "_frame_folder", None) != folder:
+            self._frame_folder = folder
+            self._frame_stems = folder_has_frames(folder)
+        return self._frame_stems
+
+    def mark_frames(self, i, scan):
+        """Colour row ``i`` blue when that scan has detector frames.
+
+        By file name only (see images.folder_has_frames): the authoritative
+        answer opens every master, which costs seconds for a folder of a
+        thousand scans and would undo the lazy listing this rides on.
+        """
+        color = getattr(self.lst, "set_color", None)
+        path = getattr(scan, "path", None)
+        if color is None or not path:
+            return
+        from .images import scan_stem
+
+        folder = os.path.dirname(os.path.abspath(path))
+        if scan_stem(path) in self.frame_stems(folder):
+            color(i, self.FRAME_COLOR, tip="detector frames on disk (Ctrl+I to show them)")
+
+    def roi_box(self):
+        """The ROI as (centre x, centre y, width x, width y) from the GUI fields."""
+        return (self._float(self.var_roi_cx, 0.0), self._float(self.var_roi_cy, 0.0),
+                self._float(self.var_roi_w, 20.0), self._float(self.var_roi_h, 20.0))
+
+    def use_roi(self):
+        """'use ROI': the main-window tick, or a batch run's own choice while it runs."""
+        override = getattr(self, "_roi_override", None)
+        if override is not None:
+            return override
+        return bool(getattr(self, "var_use_roi", None) and self.var_use_roi.get())
+
+    def roi_note(self):
+        cx, cy, w, h = (int(round(v)) for v in self.roi_box())
+        return f"{cx},{cy} {w}x{h}"
+
+    def roi_is_set(self):
+        """False for the zeros a fresh session starts with, which are no ROI."""
+        cx, cy, w, h = self.roi_box()
+        return w >= 1 and h >= 1 and bool(cx or cy)
+
+    def ensure_roi(self, stack):
+        """Give an unset ROI this detector's default (a stored ROI, else 20 x 20
+        on the beam centre), so 'use ROI' never sums the corner of the frame."""
+        if self.roi_is_set():
+            return
+        for var, value in zip((self.var_roi_cx, self.var_roi_cy, self.var_roi_w,
+                               self.var_roi_h), stack.default_roi()):
+            var.set(str(int(round(value))))
+
+    def roi_changed(self, retake_y=False):
+        """The ROI moved, or the tick was flipped: the cached sums are stale now.
+
+        The open stacks are not: they hold the frames, not the sums, which is
+        what makes nudging the ROI cheap.  ``retake_y`` forgets a hand-picked y
+        column, so that ticking 'use ROI' actually shows the ROI rather than
+        silently losing to a column chosen earlier.
+        """
+        self.roi_sums_cache.clear()
+        if retake_y:
+            self.user_cols.discard("y")
+            self.user_cols.discard("err")
+        win = self.image_window
+        if win is not None and win.is_open():
+            win.follow_roi(self.roi_box())  # the rectangle follows the numbers
+        if self.use_roi() or retake_y:
+            self.select_scan()
+
+    def follow_image_window(self, scan):
+        """Show this scan's frames in the image window, if it is open and following.
+
+        Not during a batch: reading a frame per scan to draw it would slow the
+        run down and flicker through the scans for no benefit.
+        """
+        win = self.image_window
+        if win is None or getattr(self, "_batch_running", False) or not win.is_open() \
+                or not win.follows():
+            return
+        from .images import image_path_for_scan
+
+        path = getattr(scan, "path", None)
+        win.show_scan(scan, image_path_for_scan(path) if path else None)
+
+    def close_roi_stacks(self):
+        for st in self.roi_stacks.values():
+            st.close()
+        self.roi_stacks.clear()
+
+    def roi_stack(self, path):
+        """An open ImageStack for ``path``, keeping the ROI_STACKS most recent.
+
+        Holding a few open makes nudging the ROI on the scan being worked on
+        instant, because the crop is already in memory; evicting the rest keeps
+        that bounded at tens of MB rather than growing with the folder.
+        """
+        from .images import ImageStack
+
+        st = self.roi_stacks.pop(path, None)
+        if st is None:
+            st = ImageStack(path)
+        self.roi_stacks[path] = st  # reinserted last = most recently used
+        while len(self.roi_stacks) > self.ROI_STACKS:
+            self.roi_stacks.pop(next(iter(self.roi_stacks))).close()
+        return st
+
+    def roi_sums_for(self, scan):
+        """Per-frame ROI sums for ``scan``, or None if it has no frames.
+
+        Raises nothing: a scan whose frames cannot be read is treated as a scan
+        without frames, with the reason in the status bar, because this runs for
+        every scan shown and a dialog per scan would be unusable.
+        """
+        from .images import image_path_for_scan
+
+        path = getattr(scan, "path", None)
+        if not path:
+            return None
+        if self.roi_is_set():  # checked first: it saves opening the master
+            key = (path, self.roi_box())
+            if key in self.roi_sums_cache:
+                return self.roi_sums_cache[key]
+        images_path = image_path_for_scan(path)
+        if not images_path:
+            return None
+        try:
+            stack = self.roi_stack(images_path)
+            self.ensure_roi(stack)
+            key = (path, self.roi_box())
+            if key in self.roi_sums_cache:
+                return self.roi_sums_cache[key]
+            sums = stack.roi_sums(*self.roi_box())
+        except Exception as exc:  # unreadable frames, missing filter, ...
+            bad = self.roi_stacks.pop(images_path, None)
+            if bad is not None:
+                bad.close()
+            self.set_status(f"{scan.name}: could not read the detector frames ({exc})")
+            return None
+        self.roi_sums_cache[key] = sums
+        while len(self.roi_sums_cache) > self.ROI_SUMS:
+            del self.roi_sums_cache[next(iter(self.roi_sums_cache))]
+        return sums
+
+    def apply_roi(self, scan, compute=True):
+        """With 'use ROI' on, put this scan's ROI sums in as eiger_roi.
+
+        ``compute=False`` uses only sums already cached, for drawing the other
+        marked scans: reading every one of 50 marked scans on a click would hold
+        the window for many seconds.
+
+        Always the same column name, overwritten: the batch keeps the columns
+        shown at the start for every scan, so a scan that ended up with
+        'eiger_roi_2' instead would quietly be fitted on its own detector column.
+        Returns the name, or None when the scan has no frames.
+        """
+        if not self.use_roi():
+            return None
+        if compute:
+            sums = self.roi_sums_for(scan)
+        else:
+            sums = self.roi_sums_cache.get((getattr(scan, "path", None), self.roi_box()))
+        if sums is None:
+            return None
+        return self.put_roi_column(scan, sums, name=ROI_COLUMN, quiet=True)
+
+    def put_roi_column(self, scan, values, name=ROI_COLUMN, quiet=False):
+        """Write ROI sums into ``scan`` as ``name``, with Poisson errors.
+
+        The quiet half of add_roi_column: columns only, no dialogs and no column
+        selection, so it can be called from select_scan without recursing.
+        Returns the name, or None when the lengths do not match.
+        """
+        values = np.asarray(values, float)
+        n = len(next(iter(scan.columns.values()), ()))
+        if len(values) != n:
+            # 1:1 everywhere seen so far, including dichroic scans, where a
+            # 41-point scan has 82 rows and 82 frames.  Where it is not, the
+            # frames would have to be matched to the points by time.
+            msg = (f"The detector file has {len(values)} frames but {scan.name} has "
+                   f"{n} points, so the ROI sums cannot be used as a column.")
+            if quiet:
+                self.set_status(msg)
+            else:
+                messagebox.showerror("Detector images", msg)
+            return None
+        scan.columns[name] = values
+        # Poisson errors of a sum of counts; a sum of 0 would give a zero error
+        # and an infinite weight in the fit, so the floor is one count.
+        scan.columns[name + "_err"] = np.sqrt(np.maximum(values, 1.0))
+        scan.meta["error_column"] = name + "_err"  # the convention select_scan reads
+        return name
+
     def add_roi_column(self, scan, values, note=""):
         """Put per-frame ROI sums into ``scan`` as a new column and show them.
 
@@ -587,28 +813,15 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         the column back either; 'Write data + fit' is what keeps the numbers.
         Returns the name it was given, or None.
         """
-        values = np.asarray(values, float)
-        n = len(next(iter(scan.columns.values()), ()))
-        if len(values) != n:
-            # 1:1 everywhere seen so far, including dichroic scans, where a
-            # 41-point scan has 82 rows and 82 frames.  Where it is not, the
-            # frames would have to be matched to the points by time.
-            messagebox.showerror(
-                "Detector images",
-                f"The detector file has {len(values)} frames but the scan has {n} "
-                "points, so the ROI sums cannot be used as a column.")
-            return None
-
-        name = "eiger_roi"
+        # A second ROI added by hand gets its own column, so two can be compared.
+        # The automatic path (apply_roi) does the opposite and always overwrites.
+        name = ROI_COLUMN
         k = 1
         while name in scan.columns:
             k += 1
-            name = f"eiger_roi_{k}"
-        scan.columns[name] = values
-        # Poisson errors of a sum of counts; a sum of 0 would give a zero error
-        # and an infinite weight in the fit, so the floor is one count.
-        scan.columns[name + "_err"] = np.sqrt(np.maximum(values, 1.0))
-        scan.meta["error_column"] = name + "_err"  # the convention select_scan reads
+            name = f"{ROI_COLUMN}_{k}"
+        if self.put_roi_column(scan, values, name=name) is None:
+            return None
 
         if scan is self.scan:
             self.user_cols.discard("y")
@@ -727,6 +940,13 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             self.set_status(f"{os.path.basename(self.scan.path)}: no data (yet)")
             return
         scan = self.scans[sel[0]]
+        # 'use ROI': re-sum the detector frames into eiger_roi before the column
+        # lists are built, so it is offered and can be picked like any column.
+        # Every route that shows a scan comes through here, the batch loop too.
+        roi_name = self.apply_roi(scan)
+        if self.use_roi() and roi_name is None and not getattr(self, "_batch_running", False):
+            self.set_status(f"{scan.name}: no detector frames, showing its own columns")
+        self.follow_image_window(scan)
         old = {k: c.get() for k, c in self.cb.items()}
         labels = scan.labels()
         self.cb["x"]["values"] = labels
@@ -736,6 +956,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         defaults = {"x": scan.default_x, "y": scan.default_y,
                     "mon": scan.default_mon or NONE,
                     "err": scan.meta.get("error_column", NONE)}
+        if roi_name:  # the point of 'use ROI' is to plot and fit the ROI sums
+            defaults["y"] = roi_name
+            defaults["err"] = roi_name + "_err"
         # Columns follow each scan's own defaults (Bluesky hints: scanned motor,
         # detector, monitor) unless chosen by hand; hand-picked columns are kept as
         # long as the scan has them.  x always follows when the scanned motor changes.
@@ -748,6 +971,11 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             if k == "x" and keep and (new_motor or np.ptp(scan.columns[keep]) == 0):
                 keep = None  # different scanned motor, or the kept column does not move
             c.set(keep or defaults[k])
+        if roi_name and getattr(self, "_batch_running", False):
+            # run_batch keeps the columns shown at the start for every scan, which
+            # would keep a detector column when the run was asked to use the ROI
+            self.cb["y"].set(roi_name)
+            self.cb["err"].set(roi_name + "_err")
         new_scan = scan is not self.scan
         if new_scan:
             self.removed = set()
@@ -824,7 +1052,15 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             sets = []
             for j in avg_idx:
                 if self.resolve_scan(j):
-                    sets.append(get_xy(self.scans[j], xc, yc, mc, ec,
+                    member = self.scans[j]
+                    # get_xy takes the same y from every member and has no fallback,
+                    # so a member without the ROI column would fail with a bare
+                    # KeyError: give it the column, or say plainly why it cannot
+                    if yc == ROI_COLUMN and self.use_roi() and self.apply_roi(member) is None:
+                        raise ValueError(f"{member.name.split()[0]} has no detector frames, "
+                                         "so it cannot be averaged on the ROI sums "
+                                         "('use ROI').")
+                    sets.append(get_xy(member, xc, yc, mc, ec,
                                        self._float(self.var_norm, 1.0),
                                        self._float(self.var_wa, 1.0),
                                        self._float(self.var_wb, 0.0)))
@@ -884,9 +1120,14 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             if i < len(self.scans):
                 self.resolve_scan(i)
         out = []
+        roi = self.use_roi() and self.current_columns()[1] == ROI_COLUMN
+        not_yet = 0
         for i in self.lst.curselection():
             sc = self.scans[i] if i < len(self.scans) else None
             if sc is None or sc is self.scan or getattr(sc, "pending", False):
+                continue
+            if roi and self.apply_roi(sc, compute=False) is None:
+                not_yet += 1  # sums not read yet: drawn once shown, or after a batch
                 continue
             try:
                 x, y, _, _ = self.scan_data(sc)
@@ -894,6 +1135,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 continue
             if len(x):
                 out.append((sc.name, np.asarray(x, float), np.asarray(y, float)))
+        if not_yet:
+            self.set_status(f"{not_yet} marked scans not drawn: their ROI sums are read "
+                            "when each is shown, or by the batch run")
         return out
 
     def avg_label(self):
@@ -2424,6 +2668,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         """Scan identification, column averages, temperatures and metadata."""
         row = {"scan": scan.name, "scan_number": scan_number(scan, index), "list_index": index,
                "_source": getattr(scan, "path", None) or self.path}
+        if self.use_roi() and self.current_columns()[1] == ROI_COLUMN:
+            row["roi"] = self.roi_note()  # which pixels the fitted intensity came from
         avg = [self.scans[j].name for j in self.avg_indices()]
         if len(avg) > 1 and scan is self.scan:
             # its own row in the results, apart from the single scan
@@ -2607,6 +2853,67 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
     BATCH_RUN = ("fit", "summation", "simultaneous fit (shared parameters)")
     BATCH_MODEL = ("no: estimates may change the model",
                    "yes: keep current model, constraints, fixed parameters and bounds")
+    BATCH_ROI = ("no: fit the columns shown",
+                 "yes: re-sum the detector frames of every scan into eiger_roi")
+
+    def roi_preflight(self, units):
+        """Scans of a batch run, averaged members included, without detector frames.
+
+        The authoritative check (it opens each master, about 5 ms a scan): a
+        batch is about to be fitted on the answer, so the file-name guess that
+        colours the list is not good enough here.
+        """
+        from .images import image_path_for_scan
+
+        by_name = {sc.name: sc for sc in self.scans}
+        missing = []
+        for i, group in units:
+            for sc in [self.scans[i]] + [by_name[n] for n in group if n in by_name]:
+                path = getattr(sc, "path", None)
+                label = sc.name.split()[0]
+                if not (path and image_path_for_scan(path)) and label not in missing:
+                    missing.append(label)
+        return missing
+
+    def run_with_roi(self, units, roi_on, box, run):
+        """Call ``run()`` with 'use ROI' set to ``roi_on`` for its duration.
+
+        Refuses, with ValueError, a run that would fit two different quantities
+        under one heading.  The batch keeps the columns shown at the start for
+        every scan *that has them*, and quietly gives the others their own
+        default -- so a scan without frames would be fitted on the beamline's
+        eiger_stats1_total next to rows of ROI sums, with nothing to tell them
+        apart.  Hence: with the ROI, every scan must have frames; without it, y
+        must not be an ROI column that only the scans visited so far carry.
+        """
+        y = self.current_columns()[1] or ""
+        if not roi_on and y.startswith(ROI_COLUMN):
+            raise ValueError(
+                f"Y is '{y}', the detector ROI, but this run is set not to use the ROI.\n\n"
+                "Only the scans already shown carry that column; the others would be "
+                "fitted on their own detector column instead. Set 'detector ROI' to yes, "
+                "or choose another Y.")
+        if roi_on:
+            if box is not None and tuple(box) != tuple(self.roi_box()):
+                for var, value in zip((self.var_roi_cx, self.var_roi_cy, self.var_roi_w,
+                                       self.var_roi_h), box):
+                    var.set(str(int(round(value))))
+                self.roi_sums_cache.clear()
+            missing = self.roi_preflight(units)
+            if missing:
+                shown = ", ".join(missing[:12]) + (f" and {len(missing) - 12} more"
+                                                   if len(missing) > 12 else "")
+                raise ValueError(
+                    (f"{len(missing)} of the scans have" if len(missing) > 1 else
+                     "One of the scans has") + f" no detector frames: {shown}.\n\n"
+                    "They cannot be fitted on the ROI, and fitting them on another column "
+                    "would mix two quantities in one table. Leave them out of the scan "
+                    "range (scans with frames are blue in the list).")
+        self._roi_override = roi_on
+        try:
+            return run()
+        finally:
+            self._roi_override = None
 
     def batch_fit(self):
         """Batch run over the selected scans (one is enough, e.g. with average
@@ -2648,7 +2955,15 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
              (self.BATCH_MODEL[1] if last.get("keep_model") else self.BATCH_MODEL[0],
               list(self.BATCH_MODEL))),
             ("simultaneous: shared parameters (e.g. p*_hwhm, p1_shape, bg)",
-             self.batch_shared)],
+             self.batch_shared),
+            # defaults from the main window's 'use ROI' and its ROI, which are the
+            # session's; a run may differ without changing the tick
+            ("detector ROI",
+             (self.BATCH_ROI[1] if self.use_roi() else self.BATCH_ROI[0],
+              list(self.BATCH_ROI))),
+            ("ROI: centre x, centre y, width x, width y (empty = beam centre, 20 x 20)",
+             ", ".join(str(int(round(v))) for v in self.roi_box())
+             if self.roi_is_set() else "")],
             note="• previous result: each fit starts from the last one (slowly changing "
                  "series)\n"
                  "• same starting parameters: every fit starts from the current model\n"
@@ -2658,6 +2973,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                  "• average groups: N consecutive scans, or one group per range\n"
                  "• simultaneous: all scans fitted together, the shared parameters with "
                  "one common value\n"
+                 "• detector ROI: Y re-made from the frames of every scan (all must have "
+                 "frames: the blue scans)\n"
                  "Details: Help > Batch fitting.")
         if not d.result:
             return
@@ -2689,6 +3006,26 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             "keep_model": d.result[6] == self.BATCH_MODEL[1], "shared": shared_txt,
             "su": su_txt[:1] + su_txt[-1:] if su_txt else [5, 5],
             "scans": self.batch_scans, "groups": self.batch_groups}
+        roi_on = len(d.result) > 8 and d.result[8] == self.BATCH_ROI[1]
+        box = None
+        roi_txt = d.result[9].strip() if len(d.result) > 9 else ""
+        if roi_on and roi_txt:
+            try:
+                box = [float(v) for v in re.split(r"[,\s]+", roi_txt) if v]
+                if len(box) != 4 or box[2] < 1 or box[3] < 1:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Batch run", "ROI: give centre x, centre y, width x, "
+                                     "width y in pixels, e.g. '854, 506, 20, 20'.")
+                return
+        self.last_batch["roi"] = roi_on
+        self.last_batch["roi_box"] = box
+
+        def go(run):
+            try:
+                return self.run_with_roi(units, roi_on, box, run)
+            except ValueError as exc:  # refused before anything was fitted
+                messagebox.showerror("Batch run", str(exc))
         if d.result[0] == self.BATCH_RUN[1]:
             try:
                 parts = [int(v) for v in re.split(r"[,\s]+", d.result[3].strip()) if v]
@@ -2697,17 +3034,21 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 messagebox.showerror("Batch run", "Summation: give the background points, "
                                      "e.g. '5, 5'.")
                 return
-            self.batch_summation(units, su)
+            go(lambda: self.batch_summation(units, su))
             return
         if d.result[0] == self.BATCH_RUN[2]:
             self.batch_shared = shared_txt
-            try:
-                self.run_global(sel, units, self.batch_shared)
-            except ValueError as exc:
-                messagebox.showerror("Simultaneous fit", str(exc))
+
+            def simultaneous():
+                try:
+                    self.run_global(sel, units, self.batch_shared)
+                except ValueError as exc:
+                    messagebox.showerror("Simultaneous fit", str(exc))
+            go(simultaneous)
             return
         nfix = 0 if d.result[2] == count_choices[0] else int(d.result[2].split()[1])
-        self.run_batch(sel, units, d.result[1], nfix, d.result[6] == self.BATCH_MODEL[1])
+        go(lambda: self.run_batch(sel, units, d.result[1], nfix,
+                                  d.result[6] == self.BATCH_MODEL[1]))
 
     def run_batch(self, sel, units, mode, nfix=0, keep_model=False):
         """See _run_batch; reading the folder in the background pauses meanwhile (it could

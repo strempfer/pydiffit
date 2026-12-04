@@ -13,7 +13,9 @@ class SessionMixin:
                       "var_auto_est", "var_auto_fit",
                       "cb_type", "cb_method", "var_maxfev", "var_su_left", "var_su_right",
                       "var_step", "var_logy", "var_logx", "var_deriv", "var_peaks", "var_resid",
-                      "var_show_marked")
+                      "var_show_marked",
+                      "var_use_roi", "var_roi_cx", "var_roi_cy",
+                      "var_roi_w", "var_roi_h")
 
     def session_dict(self):
         """Everything needed to continue later: data, scan and columns, data

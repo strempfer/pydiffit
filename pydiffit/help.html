@@ -187,23 +187,47 @@ plugins made of them while the scan ran (<code>eiger_stats1_total</code> and so 
 summed over an ROI chosen at the beamline, and that ROI is not recorded anywhere. If it sat in the
 wrong place, or was larger or smaller than the peak deserved, the scan can only be put right by going
 back to the frames.</p>
-<p><i>File &gt; Detector images (ROI)...</i> opens them:</p>
+<p><b>Which scans have frames.</b> Scans whose detector file is on disk are
+<span style="color:#1a6fc4">blue</span> in the scan list (and say so in their tooltip). This is read from the
+file names alone, so a folder of a thousand scans still opens at once.</p>
+<p><b>One ROI for the session.</b> The ROI is given as a <i>centre</i> and a <i>width</i> in detector
+pixels, in the two rows under the weights in the left column. The image window shows the same ROI as a
+rectangle: move either and the other follows. It is saved with a session and with a procedure. Until
+it is set, it starts on a rectangle saved in the detector file if there is one, otherwise 20 × 20
+pixels on the beam centre the detector recorded &mdash; which is where the beamline's own ROI usually
+sits.</p>
+<p><b>use ROI.</b> Ticked, every scan you show is re-made from its frames: the ROI is summed over each
+frame into the column <code>eiger_roi</code>, with <code>eiger_roi_err</code> (square root of the
+counts) as its errors, and both are selected as Y and Error. Prev/Next recompute as you step; scans
+already visited come back at once, from a cache. A scan without frames keeps its own columns, and the
+status bar says so. Averaging marked scans on the ROI needs frames in every one of them.</p>
+<p><b>The image window</b> (<i>File &gt; Detector images (ROI)...</i>, <kbd>Ctrl</kbd>+<kbd>I</kbd>):</p>
 <ul>
   <li>The frames are shown one at a time with a slider, which also reads out the scan's X value at that
   point. <i>log</i> shows log(1 + counts), for a weak feature beside a strong peak.</li>
-  <li>The yellow rectangle is the ROI. Drag or resize it on the image, or type its <i>centre</i> and
-  <i>width</i> in x and y. The two always agree; the pixel range and the pixel count are in the status
-  line.</li>
-  <li>It starts on a rectangle saved in the file if there is one, otherwise 20 × 20 pixels on the beam
-  centre the detector recorded. The beam centre is where the beamline's own ROI usually sits.</li>
-  <li><i>Add column to the scan</i> sums the ROI over every frame and puts the result in the scan as
-  <code>eiger_roi</code>, with <code>eiger_roi_err</code> (square root of the counts) as its error
-  column. Both are selected at once, so the new intensity is plotted and ready to fit.</li>
-  <li>Add a second ROI and it becomes <code>eiger_roi_2</code>, so two ROIs can be compared in one plot
-  instead of replacing each other.</li>
+  <li>With <i>follow scan list</i> (on by default) it shows the frames of whichever scan is selected in
+  the main window, keeping the ROI where it is. For a scan without frames it says so rather than leaving
+  the last scan's frames on screen.</li>
+  <li>The yellow rectangle is the ROI. Drag or resize it on the image, or type its centre and width. It
+  is drawn exactly on the pixels that are summed; the pixel range and count are in the status line.</li>
+  <li><i>Add column to the scan</i> is the one-off version of <i>use ROI</i>: it adds the sums to the
+  shown scan only. A second one becomes <code>eiger_roi_2</code>, so two ROIs can be compared in one
+  plot. (<i>use ROI</i> always rewrites <code>eiger_roi</code> instead &mdash; see the batch below.)</li>
   <li>Pixels the detector could not measure &mdash; module gaps, masked pixels, written as negative
   numbers &mdash; count as zero. One gap crossing the ROI would otherwise swamp the signal.</li>
 </ul>
+<p><b>Batch runs.</b> The <i>Batch run</i> dialog has a <i>detector ROI</i> choice, set from the
+<i>use ROI</i> tick, and the ROI itself, set from the left column; a run may differ from the tick
+without changing it. With the ROI, every scan is fitted on its own <code>eiger_roi</code> &mdash; for
+fits, summation and simultaneous fits alike &mdash; and every result row records the ROI it was summed
+over in a <code>roi</code> column, such as <code>854,506 20x20</code>.</p>
+<div class="note">A batch on the ROI <b>refuses to start</b> if any of its scans has no detector frames,
+and names them. It is not being fussy: a batch keeps the columns shown at the start for every scan that
+has them, and silently gives the others their own default &mdash; so a scan without frames would be
+fitted on the beamline's <code>eiger_stats1_total</code> next to rows of ROI sums, with nothing in the
+table to tell them apart. For the same reason a run set <i>not</i> to use the ROI refuses while Y is
+<code>eiger_roi</code>, which only the scans already shown carry. Pick the blue scans, or choose
+another Y.</div>
 <div class="note">The new column is never written to the data file. It survives <i>Reload</i>, which
 hands back the scan already read, but not a scan read afresh &mdash; another folder, or the file
 changing on disk. A session records which column was shown, not its numbers, so it does not bring the

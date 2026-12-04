@@ -135,11 +135,14 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
 * ASCII columns, optional header; a 3rd column is offered as the error.
 * **Detector images (ROI)**: an area detector writes its frames beside the scan file
   (`eiger/scan_000310.h5`), and the scan keeps only the totals the EPICS stats plugins
-  made of them over an ROI that is recorded nowhere. *File > Detector images (ROI)...*
-  shows the frames with a slider and an ROI given as centre and width (starting 20x20 on
-  the recorded beam centre); *Add column to the scan* sums it over every frame and adds
-  `eiger_roi` with its errors, so the intensity can be re-made with your own ROI and
-  fitted. Needs the `images` extra (`pip install pydiffit[images]`: hdf5plugin, pyqtgraph).
+  made of them over an ROI that is recorded nowhere. Scans with frames are **blue** in the
+  list. The ROI (centre and width, starting 20x20 on the recorded beam centre) sits under
+  the weights; tick *use ROI* and every scan shown is re-made from its frames as
+  `eiger_roi` with its errors, ready to fit. *File > Detector images (ROI)...* (Ctrl+I)
+  shows the frames with a slider, the ROI as a rectangle, and follows the scan list. Batch
+  runs can use the ROI too, and refuse to start if a selected scan has no frames rather than
+  fit it on another column. Needs the `images` extra (`pip install pydiffit[images]`:
+  hdf5plugin, pyqtgraph).
 * Prev / Next step through the scans; the *step* field sets by how many (default 1).
 * Optional monitor normalization (y/mon*norm). Errors default to sqrt(counts).
 

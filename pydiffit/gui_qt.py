@@ -177,6 +177,22 @@ class ListAdapter:
         if it is not None:
             it.setText(text)
 
+    def set_color(self, i, color=None, tip=None):
+        """Colour one row's text, or reset it with color=None.
+
+        The text, not the background: a selected row is drawn on a blue
+        highlight, which a blue background would disappear into.  Qt keeps this
+        with the item, so a re-label when the lazy fill reads the scan does not
+        undo it.
+        """
+        it = self.w.item(self._idx(i))
+        if it is None:
+            return
+        it.setForeground(QtGui.QBrush(QtGui.QColor(color)) if color
+                         else W.QApplication.palette().text())
+        if tip is not None:
+            it.setToolTip(tip)
+
     def visible_rows(self):
         """Rows shown in the list now (read first while a folder is filled in)."""
         vp = self.w.viewport()
@@ -594,7 +610,7 @@ class App(Core, W.QMainWindow):
         self.recent_menu = m.addMenu("Open recent")
         self._action(m, "Reload (also finds new scans)", self.reload, "Ctrl+R")
         self._action(m, "HDF5 tree...", self.inspect_hdf5)
-        self._action(m, "Detector images (ROI)...", self.open_images)
+        self._action(m, "Detector images (ROI)...", self.open_images, "Ctrl+I")
         m.addSeparator()
         self._action(m, "Open session...", self.open_session)
         self._action(m, "Save session...", self.save_session, "Ctrl+S")
@@ -795,6 +811,24 @@ class App(Core, W.QMainWindow):
         note = W.QLabel("weights A/(sigma^2+B); diffit used A=1, B=10")
         note.setStyleSheet("color: gray;")
         L.addWidget(note)
+
+        # detector ROI: two short rows, because the left panel is only as narrow
+        # as its widest child (set_default_panes) and the scan list shares it
+        roi = W.QCheckBox("use ROI")
+        roi.setToolTip("Y from the detector frames: sum the ROI below over the frames of "
+                       "every scan shown, as the column 'eiger_roi'.\nScans with frames are "
+                       "blue in the list; File > Detector images (Ctrl+I) places the ROI.")
+        roi.toggled.connect(lambda _on: self.roi_changed(retake_y=True))
+        self.var_use_roi = CheckVar(roi)
+        L.addWidget(roi)
+        es = [line(v, width=48, on_return=self.roi_changed) for v in ("0", "0", "20", "20")]
+        self.var_roi_cx, self.var_roi_cy, self.var_roi_w, self.var_roi_h = \
+            (LineVar(e) for e in es)
+        for e, tip in zip(es, ("ROI centre, detector x in pixels", "ROI centre, detector y",
+                               "ROI width in x", "ROI width in y")):
+            e.setToolTip(tip + " (Enter applies)")
+        L.addWidget(hbox("centre", es[0], es[1], "width", es[2], es[3]))
+
         ops = W.QLabel("")
         ops.setWordWrap(True)
         ops.setStyleSheet("color: firebrick;")
@@ -1328,6 +1362,7 @@ class App(Core, W.QMainWindow):
                 w.close()
             except RuntimeError:
                 pass
+        self.close_roi_stacks()  # the detector files 'use ROI' and the image window held
         ev.accept()
 
 

@@ -449,10 +449,15 @@ class GuiTools:
             units = a.batch_units(sel, average_groups)
             if units is None:
                 raise ValueError("average groups not understood")
+            # with 'use ROI' ticked every scan is fitted on its ROI sums, and a scan
+            # without frames refuses the run rather than being fitted on another column
             if shared.strip():
-                rows = a.run_global(sel, units, shared)
+                rows = a.run_with_roi(units, a.use_roi(), None,
+                                      lambda: a.run_global(sel, units, shared))
             else:
-                rows = a.run_batch(sel, units, start, int(npeaks), keep_model)
+                rows = a.run_with_roi(units, a.use_roi(), None,
+                                      lambda: a.run_batch(sel, units, start, int(npeaks),
+                                                          keep_model))
         finally:
             a.ops["avg_scans"] = avg
         rows, tracks, _ = match_peaks(rows)
@@ -608,7 +613,8 @@ class GuiTools:
             units = a.batch_units(sel, average_groups)
             if units is None:
                 raise ValueError("average groups not understood")
-            a.batch_summation(units, (int(left), int(right)))
+            a.run_with_roi(units, a.use_roi(), None,
+                           lambda: a.batch_summation(units, (int(left), int(right))))
         finally:
             a.ops["avg_scans"] = avg
         return {"rows": [{k: r.get(k) for k in ("scan", "scan_number", "ok", "su_integral",

@@ -12,8 +12,6 @@ import numpy as np
 from PySide6 import QtWidgets
 from PySide6.QtCore import Qt
 
-from .images import ImageStack
-
 W = QtWidgets
 
 PYQTGRAPH_HINT = (
@@ -32,14 +30,16 @@ class ImageWindowQt(W.QWidget):
         W.QWidget.__init__(self, master, Qt.Window)
         self.master_app = master
         self.scan = scan
-        self.stack = ImageStack(path)
+        self.stack = master.roi_stack(path)  # shared with 'use ROI', so opened once
         self.sums = None            # last computed ROI sums, for the Add button
         self._updating = False      # spin boxes <-> rectangle, without a loop
         self._relevel = False       # rescale the display at the next frame
         self._busy = False          # reading frames; processEvents lets clicks in
         self._closing = False       # close was asked for while reading
+        self._following = False     # being set from the main window: do not echo back
 
         self.setWindowTitle(f"Detector images: {os.path.basename(path)}")
+        self.path = path
         self.resize(900, 760)
         g = master.settings.get("image_geometry")
         if g and len(g) == 4:  # where it was placed last time
@@ -69,6 +69,11 @@ class ImageWindowQt(W.QWidget):
         self.log_box.setToolTip("show log(1 + counts): weak features beside a strong peak")
         self.log_box.toggled.connect(self.log_toggled)
         row.addWidget(self.log_box)
+        self.follow_box = W.QCheckBox("follow scan list")
+        self.follow_box.setChecked(True)
+        self.follow_box.setToolTip("show the frames of whichever scan is selected in the "
+                                   "main window, keeping the ROI")
+        row.addWidget(self.follow_box)
         box.addLayout(row)
 
         # -- ROI, as a centre and a width
@@ -102,7 +107,7 @@ class ImageWindowQt(W.QWidget):
         box.addLayout(row)
 
         # -- the rectangle on the image
-        cx, cy, w, h = self.stack.default_roi()
+        cx, cy, w, h = self.roi_from_app()
         # RectROI comes with a bottom-right scale handle of its own
         self.roi = pg.RectROI([cx - w / 2, cy - h / 2], [w, h], pen=pg.mkPen("y", width=2))
         self.view.addItem(self.roi)
@@ -110,8 +115,86 @@ class ImageWindowQt(W.QWidget):
         # would re-read the frames while the rectangle is still being dragged.
         self.roi.sigRegionChangeFinished.connect(self.boxes_from_roi)
 
-        self.set_roi(cx, cy, w, h)
+        self._following = True
+        try:
+            self.set_roi(cx, cy, w, h)
+        finally:
+            self._following = False
         self.show_frame(0)
+
+    # --------------------------------------------- the ROI the main window holds
+    def roi_from_app(self):
+        """The ROI of the main window, or this detector's default if it has none.
+
+        One ROI for the whole session: the main window shows it as numbers, this
+        window as a rectangle, and 'use ROI' and the batch sum over it.  A fresh
+        session starts with zeros, which is no ROI at all -- fall back to the
+        beam centre then, and write it back so both agree from the first frame.
+        """
+        self.master_app.ensure_roi(self.stack)
+        return self.master_app.roi_box()
+
+    def roi_to_app(self, cx, cy, w, h):
+        """Put this rectangle in the main window's fields and drop its cached sums."""
+        app = self.master_app
+        for var, value in ((app.var_roi_cx, cx), (app.var_roi_cy, cy),
+                           (app.var_roi_w, w), (app.var_roi_h, h)):
+            var.set(str(int(round(value))))
+        app.roi_sums_cache.clear()
+
+    def show_scan(self, scan, path):
+        """Follow the main window to another scan, keeping the ROI and the view.
+
+        ``path`` is None for a scan with no frames: say so rather than leaving
+        another scan's frames on screen under its name.
+        """
+        if self._busy:
+            return  # mid-read: the frames are not to be swapped under it
+        if path is not None and path == self.path:
+            self.scan = scan  # same frames, perhaps a re-read scan object
+            return
+        # (two scans without frames in a row both have path None, and must still
+        # change the title: 'None == None' is not 'showing the same scan')
+        self.scan = scan
+        self.sums = None
+        if not path:
+            self.path = None
+            self.setWindowTitle(f"Detector images: {scan.name.split()[0]} has none")
+            self.status.setText("this scan has no detector frames")
+            self.slider.setEnabled(False)
+            self.view.clear()
+            return
+        self.path = path
+        self.stack = self.master_app.roi_stack(path)
+        self.setWindowTitle(f"Detector images: {os.path.basename(path)}")
+        self.slider.setEnabled(True)
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, max(0, self.stack.n_frames - 1))
+        self.slider.setValue(0)
+        self.slider.blockSignals(False)
+        self._following = True  # the ROI is the app's already: nothing to echo
+        try:
+            for key, hi in (("cx", self.stack.nx), ("cy", self.stack.ny),
+                            ("w", self.stack.nx), ("h", self.stack.ny)):
+                self.sp[key].setMaximum(hi)
+            self.roi_from_boxes()
+        finally:
+            self._following = False
+        self._relevel = True  # another scan, another exposure: rescale
+        self.show_frame(0)
+
+    def follows(self):
+        return self.follow_box.isChecked()
+
+    def follow_roi(self, box):
+        """The ROI was changed in the main window: move the rectangle to match."""
+        if self._busy or tuple(box) == tuple(self.roi_values()):
+            return
+        self._following = True
+        try:
+            self.set_roi(*box)
+        finally:
+            self._following = False
 
     # ------------------------------------------------------------ the frames
     def log_toggled(self, _on):
@@ -120,6 +203,8 @@ class ImageWindowQt(W.QWidget):
         self.show_frame(self.slider.value())
 
     def show_frame(self, i):
+        if self.path is None:
+            return  # this scan has no frames; the last stack belongs to another
         i = int(i)
         try:
             frame = self.stack.frame(i)
@@ -220,12 +305,16 @@ class ImageWindowQt(W.QWidget):
                 self.sp["w"].value(), self.sp["h"].value())
 
     def roi_changed(self):
-        """The ROI moved, so the sums no longer belong to it."""
+        """The ROI moved: the sums no longer belong to it, and the main window
+        holds the one ROI of the session, so it hears about it too."""
         self.sums = None
         x0, x1, y0, y1 = self.stack.bbox(*self.roi_values())
         n = (x1 - x0) * (y1 - y0)
         self.status.setText(f"ROI x {x0}-{x1}, y {y0}-{y1}  ({n} pixels)" if n
                             else "the ROI is outside the detector")
+        if not self._following:
+            self.roi_to_app(*self.roi_values())
+            self.master_app.roi_changed()
 
     # -------------------------------------------------------- back to pydiffit
     def compute(self):
@@ -240,6 +329,9 @@ class ImageWindowQt(W.QWidget):
         if self.sums is not None:
             return self.sums
         if self._busy:
+            return None
+        if self.path is None:
+            self.status.setText("this scan has no detector frames")
             return None
 
         def progress(done, total):
@@ -303,7 +395,8 @@ class ImageWindowQt(W.QWidget):
         from . import core  # through core, so tests can keep ~/.pydiffit.json
 
         core.save_settings(self.master_app.settings)
-        self.stack.close()
+        # self.stack is not closed here: it belongs to the app's cache of open
+        # stacks, which 'use ROI' shares and which closes it on eviction or quit
         if self.master_app.image_window is self:
             self.master_app.image_window = None  # do not hand out a closed window
         ev.accept()
