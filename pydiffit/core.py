@@ -244,6 +244,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "their files hold (Vortex and position-stream files are never taken for "
                      "images); hot pixels count as unmeasured; autoscaling from the measured "
                      "pixels; a batch on the ROI refuses scans whose frames and points differ."),
+        ("Dec 2026", "pydiffit 0.9.5: README brought up to date (peak type atan, Stokes fit, "
+                     "averaging, simultaneous fit, absorption from fluorescence, Ask Claude, "
+                     "the diffit command table); diffit command list in the help corrected."),
     ]
 
     def open_help(self, anchor=""):

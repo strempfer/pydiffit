@@ -111,7 +111,7 @@ conda env create -f environment.yml      # once
 conda activate pydiffit
 python -m pip install -e .               # optional: a 'pydiffit' command
 ./pydiffit.sh [file or folder]           # or: pydiffit [file or folder]</pre>
-<p>Update with <code>git pull</code>; <code>git checkout v0.9.4</code> gives a released version. Without git, use
+<p>Update with <code>git pull</code>; <code>git checkout v0.9.5</code> gives a released version. Without git, use
 <i>Code &gt; Download ZIP</i> on GitHub. Without conda, <code>python -m pip install -r requirements.txt</code> and
 <code>python -m pydiffit</code>. <code>conda env create -f environment-git.yml</code> makes the environment with
 pydiffit in one step.</p>
@@ -633,6 +633,7 @@ It comes as is, without warranty. The full text is in the file <code>LICENSE</co
   <tr><td>Dec 2026</td><td>pydiffit 0.9.2: <a href="#images">detector images (ROI)</a>: the area-detector frames beside a Bluesky scan, with a frame slider and an ROI whose sum becomes a column of the scan, so the intensity can be re-made with an ROI of your own; optional <code>pyqtgraph</code> and <code>hdf5plugin</code>; <a href="#stokes">Stokes fit</a> of analyzer &eta;&prime; scans (P1, P2, |P3|); peak type <code>atan</code> for XAS edges; batch runs keep the columns shown; FIO detector chosen by its peak; y axis labels no longer cut off.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.3: scans with detector frames blue in the list; one ROI for the session with <i>use ROI</i> and <i>reset ROI</i>; batch runs on the ROI (refused if a scan has no frames); the image window follows the scan list, with a choice of colour tables; <kbd>Ctrl</kbd>+<kbd>I</kbd>.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.4: <a href="#images">Lambda detector images</a>, the ROI column named after the detector (<code>eiger_roi</code>, <code>lamb_roi</code>); blue scans checked once read; detectors told apart by what their files hold, so Vortex and position-stream files are never taken for images; hot pixels count as unmeasured; autoscaling from the measured pixels, for near-empty photon-counting frames; a batch on the ROI also refuses scans whose frames and points differ.</td></tr>
+  <tr><td>Dec 2026</td><td>pydiffit 0.9.5: README brought up to date (peak type <code>atan</code>, Stokes fit, averaging, simultaneous fit, absorption from fluorescence, Ask Claude, the diffit command table); diffit command list in the help corrected.</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
 corrections, so results can be compared with fits made with the Fortran program.</p>
