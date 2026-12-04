@@ -208,8 +208,10 @@ status bar says so. Averaging marked scans on the ROI needs frames in every one 
   table is chosen beside it (gray, viridis, inferno, magma, plasma, cividis, turbo, jet) and kept for
   the next time.</li>
   <li>The intensity scale is set from the data when the window opens, when <i>log</i> is switched and
-  when another scan is shown: 0 up to the 99.9th percentile, so a few hot pixels do not black out the
-  rest. It then stays put while you step through the frames, so a change in brightness is the
+  when another scan is shown: up to the 99.9th percentile, so a few hot pixels do not black out the
+  rest. Linear starts at 0; <i>log</i> starts at the 1st percentile of the measured pixels, because
+  on a log scale the background is far from zero and starting at 0 would show the whole detector in
+  one colour. It then stays put while you step through the frames, so a change in brightness is the
   sample's, not the display's. Drag the handles of the histogram on the right to set it by hand.</li>
   <li>With <i>follow scan list</i> (on by default) it shows the frames of whichever scan is selected in
   the main window, keeping the ROI where it is. For a scan without frames it says so rather than leaving

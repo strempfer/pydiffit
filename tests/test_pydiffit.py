@@ -2614,3 +2614,25 @@ def test_image_window_colour_tables(monkeypatch, tmp_path):
         if w.image_window is not None:
             w.image_window.close()
         w.close()
+
+
+def test_log_scale_starts_at_a_low_percentile_of_the_measured_pixels(monkeypatch, tmp_path):
+    """From 0, a log scale spends most colours below the background; module
+    gaps (0) must not count, or they would pull the start back to 0."""
+    pytest.importorskip("pyqtgraph")
+    folder = _roi_folder(tmp_path, frames=(1,), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(0,))
+    try:
+        w.open_images()
+        win = w.image_window
+        assert win.view.getLevels()[0] == 0  # linear: from 0
+        win.log_box.setChecked(True)
+        f = np.log1p(win.stack.frame(0))
+        lo, hi = win.view.getLevels()
+        assert lo == pytest.approx(np.percentile(f[f > 0], 1.0))
+        assert 0 < lo < hi
+        win.log_box.setChecked(False)
+        assert win.view.getLevels()[0] == 0  # and back
+    finally:
+        w.image_window.close()
+        w.close()

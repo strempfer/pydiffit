@@ -271,8 +271,20 @@ class ImageWindowQt(W.QWidget):
         hi = float(np.percentile(frame, 99.9))
         if hi <= 0:
             hi = float(frame.max()) or 1.0
-        self.view.setLevels(0.0, hi)
-        self.view.getHistogramWidget().setHistogramRange(0.0, hi)
+        lo = 0.0
+        if self.log_box.isChecked():
+            # On a log scale the background is far from zero (about 4.5 for the
+            # ~100 counts a pixel sees here), so starting at 0 spends most of
+            # the colour table on nothing and shows the detector in one flat
+            # colour.  Start at a low percentile of the measured pixels instead
+            # -- not of all of them: module gaps are 0 and would pull it back.
+            measured = frame[frame > 0]
+            if measured.size:
+                lo = float(np.percentile(measured, 1.0))
+            if lo >= hi:
+                lo = 0.0
+        self.view.setLevels(lo, hi)
+        self.view.getHistogramWidget().setHistogramRange(lo, hi)
 
     def point_label(self, i):
         """The scan's x value at this frame, so the slider reads in motor units."""
