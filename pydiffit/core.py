@@ -251,13 +251,15 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         ("Dec 2026", "pydiffit 0.9.5: README brought up to date (peak type atan, Stokes fit, "
                      "averaging, simultaneous fit, absorption from fluorescence, Ask Claude, "
                      "the diffit command table); diffit command list in the help corrected."),
-        ("Dec 2026", "pydiffit 0.9.6: fluorescence spectra of multi-element detectors "
+        ("Dec 2026", "pydiffit 0.9.6: EPICS scan files (.mda, 1-D scans); fluorescence "
+                     "spectra of multi-element detectors "
                      "(Vortex, 1, 4 or 7 elements): spectra per element against energy, an "
                      "energy band as ROI, dead-time corrected sums as a column (Ctrl+E); "
                      "'use Vortex ROI' beside 'use PAD ROI', for fits and batch runs (the "
                      "batch 'ROI' chooses PAD or Vortex); scans coloured by the detector "
                      "files they have; 'PAD' for the Eiger and Lambda throughout, as the "
-                     "Vortex is a detector too."),
+                     "Vortex is a detector too; a taller scan list (Up/Down step through "
+                     "it)."),
     ]
 
     def open_help(self, anchor=""):
