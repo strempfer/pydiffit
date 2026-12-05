@@ -341,8 +341,7 @@ def read_spec(path):
 # ---------------------------------------------------------------- HDF5
 HDF5_EXT = (".h5", ".hdf5", ".hdf", ".nxs", ".nx5", ".he5")
 TEMP_PATTERN = re.compile(r"temp|samp.?k$|cont.?k$|^t$|_t$|^t_?sample|kelvin|lakeshore|cryo"
-                          r"|deg.?k$|:tc\d+:getval", re.I)  # T-DegK: NSLS-II 4-ID SPEC;
-# :tc1:getVal_A: EPICS temperature controller (MDA files of APS 29-ID)
+                          r"|deg.?k$", re.I)  # T-DegK: NSLS-II 4-ID SPEC
 BASELINE_TEMP = re.compile(r"temp|lakeshore|kelvin|cryo", re.I)
 
 

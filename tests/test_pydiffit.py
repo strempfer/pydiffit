@@ -962,7 +962,9 @@ def test_mda_reader(tmp_path):
     assert (s.default_x, s.default_y, s.default_mon) == ("29idmono:ENERGY_MON", "29idd:ca2:read", "")
     assert list(s.columns[s.default_x]) == [850, 851, 852, 853, 854]
     assert s.meta["md:29idKappa:m9.RBV"] == 12.5 and s.meta["scan_number"] == 17
-    assert s.meta["T_29idd:tc1:getVal_A.VAL (header)"] == 10.5
+    # a 29-ID temperature controller reading is metadata, not offered as a temperature
+    assert s.meta["md:29idd:tc1:getVal_A.VAL"] == 10.5
+    assert "T_29idd:tc1:getVal_A.VAL (header)" not in s.meta
     assert len(read_file(str(tmp_path / "mda_0018.mda"))[0].columns["29idd:ca2:read"]) == 3
     with pytest.raises(ValueError, match="2-D"):
         read_file(str(tmp_path / "map_0001.mda"))
