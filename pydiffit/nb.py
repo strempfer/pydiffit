@@ -18,9 +18,10 @@ import re
 import numpy as np
 
 from .batch import match_peaks
+from .results import add_intensity
 from .dataops import average as average_points
 from .dataops import average_scans, combine, transform
-from .common import scan_number
+from .common import peak_of, scan_number
 from .estimate import edge_guesses, find_peak_guesses, kiessig_guess, power_guess
 from .mcp_server import _scans
 from .models import PEAK_TYPES, SHAPE_PARAMS, STEP_RISE, STEP_TYPES, FitModel
@@ -786,6 +787,196 @@ def estimate(x, y=None, err=None, peaks="gauss", n=0, bg=1, method="leastsq", at
     return Fit(model, params, x, y, err, method)
 
 
+# ------------------------------------------------------------------ batch results
+def _rows(table):
+    """A batch result (pandas DataFrame, Rows or list of dicts) as a list of dicts."""
+    if hasattr(table, "to_dict"):
+        return table.to_dict("records")
+    return [dict(r) for r in table]
+
+
+def _num(v):
+    return isinstance(v, (int, float, np.number)) and not isinstance(v, (bool, np.bool_))
+
+
+def _keys(rows, y):
+    """The quantities to plot: y as a key, list or wildcards ('p*_center'); default
+    the integrals of all peaks (summation rows: su_integral)."""
+    import fnmatch
+
+    keys = []
+    for r in rows:
+        keys += [k for k in r if k not in keys]
+    numeric = [k for k in keys if not k.endswith("_err")
+               and any(_num(r.get(k)) for r in rows)]
+    if y is None:
+        y = [k for k in numeric if peak_of(k) and k.endswith("_integral")] or \
+            [k for k in ("su_integral",) if k in numeric]
+        if not y:
+            raise ValueError("no integrals in these rows: give y, e.g. y='p1_center'")
+        return y
+    out = []
+    for pat in [y] if isinstance(y, str) else list(y):
+        hit = [k for k in numeric if fnmatch.fnmatchcase(k, pat)]
+        if not hit:
+            raise ValueError(f"{pat!r}: no such column; columns: " + ", ".join(numeric))
+        out += [k for k in hit if k not in out]
+    return out
+
+
+def _xkey(rows, x):
+    if x is not None:
+        return x
+    t = _col(rows, "temperature")
+    return "temperature" if np.isfinite(t).sum() > 1 and np.nanstd(t) > 0 else "scan"
+
+
+def _col(rows, key):
+    return np.array([float(r[key]) if _num(r.get(key)) else np.nan for r in rows], float)
+
+
+def _good(rows, key, where=None):
+    """Rows whose value of key counts: a good fit (a finite value for su_integral
+    and intensity), within `where` = (column, lo, hi)."""
+    if key in ("su_integral", "intensity"):
+        ok = np.isfinite(_col(rows, key))
+    else:
+        ok = np.array([bool(r.get("ok", True)) for r in rows], bool)
+    if where:
+        k, lo, hi = where
+        v = _col(rows, k)
+        ok &= np.isfinite(v) & (v >= (-np.inf if lo is None else lo)) \
+            & (v <= (np.inf if hi is None else hi))
+    return ok
+
+
+def result_data(rows, y, x=None, where=None):
+    """One result column against x as data to fit, as 'Send to main window' in the
+    results window: x, y, err of the good rows, sorted in x (errors from <y>_err,
+    else ones).  E.g. x, y, e = nb.result_data(rows, "p1_integral");
+    nb.fit(x, y, e, peaks="powerbelow").  where=(column, lo, hi): only those rows."""
+    rows = _rows(rows)
+    xk = _xkey(rows, x)
+    xs, ys, es = _col(rows, xk), _col(rows, y), _col(rows, y + "_err")
+    ok = _good(rows, y, where) & np.isfinite(xs) & np.isfinite(ys)
+    es = np.where(np.isfinite(es) & (es > 0), es, 1.0)
+    o = np.argsort(xs[ok], kind="stable")
+    return xs[ok][o], ys[ok][o], es[ok][o]
+
+
+def plot_results(rows, y=None, x=None, layout="panels", err=True, logy=False, failed=False,
+                 line=False, where=None, ax=None):
+    """Batch results against x, as the plot of the results window.
+
+    rows: nb.batch / batch_summation / load_results, or several runs to compare as
+    {"label": rows, ...} (the others with open symbols, dashed).  y: a key, a list or
+    wildcards ('p*_center', 'p1_*', 'intensity', 'su_integral'); default the
+    integrals.  x: any column (default temperature if it varies, else scan).
+    layout: 'panels' (one panel per quantity), 'single', 'normalized' (to the first
+    good value).  failed=True also draws failed fits (open symbols); line=True joins
+    the points; where=(column, lo, hi) only those scans.  Returns the axes."""
+    import matplotlib
+    import matplotlib.pyplot as plt
+
+    from .common import MARKERS
+
+    runs = list(rows.items()) if isinstance(rows, dict) else [(None, rows)]
+    runs = [(label, _rows(r)) for label, r in runs]
+    first = runs[0][1]
+    keys = _keys(first, y)
+    xk = _xkey(first, x)
+    if layout not in ("panels", "single", "normalized"):
+        raise ValueError("layout: 'panels', 'single' or 'normalized'")
+    groups = {}
+    for k in keys:
+        q = k.split("_", 1)[1] if peak_of(k) else k
+        groups.setdefault(q if layout == "panels" else "all", []).append(k)
+    if ax is None:
+        _, axes = plt.subplots(len(groups), 1, sharex=True, squeeze=False,
+                               figsize=(7, 2.6 * len(groups) + 0.6))
+        axes = list(axes[:, 0])
+    else:
+        axes = list(np.atleast_1d(ax))
+        if len(axes) != len(groups):
+            raise ValueError(f"{len(groups)} panels needed, {len(axes)} axes given")
+    colors = matplotlib.rcParams["axes.prop_cycle"].by_key()["color"]
+    styles = ("--", ":", "-.")
+    for a, (g, gkeys) in zip(axes, groups.items()):
+        for j, k in enumerate(gkeys):
+            pk = peak_of(k)
+            q = k.split("_", 1)[1] if pk else None
+            color = colors[(pk - 1) % len(colors)] if pk else colors[(j + 3) % len(colors)]
+            marker = MARKERS.get(q, "o") if layout != "panels" else "o"
+            for ri, (label, rr) in enumerate(runs):
+                xs, ys, es = _col(rr, xk), _col(rr, k), _col(rr, k + "_err")
+                ok = _good(rr, k, where) & np.isfinite(xs) & np.isfinite(ys)
+                o = np.argsort(xs, kind="stable")
+                xs, ys, es, ok = xs[o], ys[o], es[o], ok[o]
+                if layout == "normalized" and ok.any():
+                    ref = next((v for v in ys[ok] if v != 0), 1.0)
+                    ys, es = ys / ref, es / abs(ref)
+                name = k if label is None else f"{k} [{label}]"
+                if ri == 0:
+                    if line:
+                        a.plot(xs[ok], ys[ok], "-", color=color, lw=0.8, alpha=0.6)
+                    a.errorbar(xs[ok], ys[ok],
+                               np.where(np.isfinite(es[ok]), es[ok], 0) if err else None,
+                               fmt=marker, ms=5, color=color, capsize=2, linestyle="none",
+                               label=name)
+                    if failed:
+                        bad = ~ok & np.isfinite(xs) & np.isfinite(ys)
+                        if bad.any():
+                            a.plot(xs[bad], ys[bad], marker, ms=6, mfc="none", color=color)
+                else:
+                    a.plot(xs[ok], ys[ok], marker, ms=5, mfc="none", color=color,
+                           ls=styles[(ri - 1) % 3], lw=0.8, alpha=0.8, label=name)
+        if layout == "normalized":
+            a.set_ylabel("relative to first good value")
+        else:
+            a.set_ylabel({"hwhm": "width (hwhm)", "all": "value"}.get(g, g))
+        if logy:
+            a.set_yscale("log")
+        a.legend(fontsize=8, ncol=2 if len(gkeys) * len(runs) > 4 else 1)
+        a.grid(alpha=0.3)
+    axes[-1].set_xlabel(xk.strip("<>"))
+    if ax is None:
+        axes[0].figure.tight_layout()
+    return axes[0] if len(axes) == 1 else axes
+
+
+def load_results(path):
+    """Batch results saved in the window (Save results, or pydiffit --run: a
+    *_batch.json) or as CSV (Save CSV), as nb rows for plot_results / result_data:
+    peaks matched across scans, intensity added."""
+    path = os.path.expanduser(str(path))
+    if path.lower().endswith(".csv"):
+        import csv
+
+        def num(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return {"True": True, "False": False}.get(v, v)
+
+        with open(path, newline="") as f:
+            rows = [{k: num(v) for k, v in r.items()} for r in csv.DictReader(f)]
+        return _table(rows)
+    from .results import batch_rows
+
+    with open(path) as f:
+        st = json.load(f)
+    if not (isinstance(st, dict) and st.get("pydiffit_batch") and st.get("rows")):
+        raise ValueError(f"{path} is not a pydiffit batch results file")
+    rows, _, _ = batch_rows(st["rows"])
+    out = []
+    for r in rows:
+        r = {k: v for k, v in r.items() if not k.startswith("_")}
+        add_intensity(r)
+        if "scan_number" in r and "scan" in r:  # nb naming: scan = the number
+            r["name"], r["scan"] = r["scan"], r.pop("scan_number")
+        out.append(r)
+    return _table(out)
+
 FUNCTIONS = """\
 Scans and data
   nb.count(path)                      number of scans (folder: from the file names, instant)
@@ -809,6 +1000,9 @@ Fits
                                       chain=True, pad_roi=, vortex_roi=
   nb.summation(x, y, e, left, right)  integral by summation (SUM), plot=True: show it
   nb.batch_summation(path, scans, left, right, ...)   summation of many scans
+  nb.plot_results(rows, y, x, layout) batch results against x (results window plot)
+  nb.result_data(rows, y, x)          one result column as x, y, err to fit (Send to main)
+  nb.load_results(file)               batch results saved in the window (_batch.json, CSV)
   nb.peak_types()                     the peak types
   nb.load_params(file)                a parameter file -> (model, parameters)
   nb.functions()                      this list
@@ -861,6 +1055,28 @@ def _choose(path, which, first=None, last=None):
             continue
         out.append((0 if i is None else i, s))
     return out
+
+
+def _add_meta(row, s):
+    """What the window's batch rows hold besides the fit, so any of it can be the x
+    of plot_results: the mean of every column <col> (with the spread <col>_err for
+    temperatures) and the T_... and md:... values of the scan."""
+    temps = set(temperature_columns(s))
+    for col, arr in s.columns.items():
+        if col.endswith("_err"):
+            continue
+        try:
+            v = np.asarray(arr, float)
+        except (TypeError, ValueError):
+            continue
+        if v.size and np.any(np.isfinite(v)):
+            row[f"<{col}>"] = float(np.nanmean(v))
+            if col in temps:
+                row[f"<{col}>_err"] = float(np.nanstd(v))
+    for key, val in (getattr(s, "meta", {}) or {}).items():
+        if key.startswith(("T_", "md:")) and isinstance(val, (int, float)) \
+                and not isinstance(val, bool):
+            row[key] = float(val)
 
 
 def _row_start(s, i, temperature=None):
@@ -948,7 +1164,10 @@ def batch_summation(path, scans=None, left=5, right=5, x=None, y=None, mon=None,
         except Exception as exc:
             row.update(ok=False, error=str(exc), su_integral=np.nan, su_integral_err=np.nan)
         row["su_points_left_right"] = f"{left}+{right}"
+        _add_meta(row, s)
         rows.append(row)
+    for r in rows:
+        add_intensity(r)
     return _table(rows)
 
 
@@ -991,10 +1210,14 @@ def batch(path, scans=None, peaks="gauss", n=0, x=None, y=None, mon=None, xmin=N
             row.update(f.row())
         except Exception as exc:
             row.update(ok=False, error=str(exc), peaks="")
+        _add_meta(row, s)
         if start is not None:
             row["_max_peaks"] = len(start0[0].peaks)
         elif n or isinstance(peaks, (list, tuple)) or kw.get("at") is not None:
             row["_max_peaks"] = n or len(np.atleast_1d(kw.get("at", peaks)))
         rows.append(row)
     rows, _, _ = match_peaks(rows)
-    return _table([{k: v for k, v in r.items() if not k.startswith("_")} for r in rows])
+    rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
+    for r in rows:
+        add_intensity(r)  # sum of the peak integrals, as in the results window
+    return _table(rows)

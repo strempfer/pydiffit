@@ -3767,3 +3767,55 @@ def test_nb_summation_and_negative_peak():
     assert f.values["p2_center"] == pytest.approx(30.14, abs=0.03)
     g = nb.fit(xd, yd, ed, at=[30.0, 30.17])
     assert g.values["p2_height"] == pytest.approx(f.values["p2_height"], rel=0.01)
+
+
+def test_nb_plot_results_result_data_load_results(tmp_path, monkeypatch):
+    """plot_results: panels per quantity, single and normalized layouts, wildcards,
+    a comparison of two runs, where=; result_data gives the good rows sorted in x,
+    to fit (the order parameter of the example series vanishes near 90 K); batch rows
+    carry the column means and the intensity; load_results reads a window batch file."""
+    import json
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from pydiffit import nb
+
+    rows = nb.batch(EXAMPLE_H5, "1-10", "gauss", n=2)
+    rl = rows.to_dict("records") if hasattr(rows, "to_dict") else rows
+    assert "<data/temperature>" in rl[0] and rl[0]["intensity"] == pytest.approx(
+        rl[0]["p1_integral"] + rl[0]["p2_integral"])
+    axes = nb.plot_results(rows, y=["p*_center", "p*_hwhm"])
+    assert len(axes) == 2 and len(axes[0].get_legend().get_texts()) == 2
+    assert axes[1].get_xlabel() == "temperature"
+    ax = nb.plot_results(rows, layout="single")
+    assert len(ax.get_legend().get_texts()) == 2  # default: the two integrals
+    ax = nb.plot_results(rows, y="p1_integral", layout="normalized", where=("temperature", 30, 70))
+    assert ax.get_legend() is not None
+    s = nb.batch_summation(EXAMPLE_H5, "1-10", 5, 5, xmin=29.5, xmax=30.7)
+    ax = nb.plot_results({"fit": rows, "sum": s}, y="intensity", x="scan")
+    assert sorted(t.get_text() for t in ax.get_legend().get_texts()) == [
+        "intensity [fit]", "intensity [sum]"]
+    with pytest.raises(ValueError, match="no such column"):
+        nb.plot_results(rows, y="p9_center")
+    plt.close("all")
+    x, y, e = nb.result_data(rows, "p1_integral")
+    assert list(x) == sorted(x) and len(x) == 10 and np.all(e > 0)
+    x2, _, _ = nb.result_data(rows, "p1_integral", where=("temperature", None, 50))
+    assert list(x2) == [10, 20, 30, 40, 50]
+    f = nb.fit(x, y, e, peaks="powerbelow", bg=0)
+    assert f.ok and 85 < f.values["p1_center"] < 100
+    # a batch results file as the window writes it (Save results)
+    raw = [dict(r, scan_number=r["scan"], scan=r["name"], _state={"peaks": r["peaks"].split()})
+           for r in rl]
+    path = tmp_path / "x_batch.json"
+    with open(path, "w") as fh:
+        json.dump({"pydiffit_batch": 1, "rows": raw}, fh, default=float)
+    back = nb.load_results(path)
+    back = back.to_dict("records") if hasattr(back, "to_dict") else back
+    assert [r["scan"] for r in back] == list(range(1, 11))
+    assert back[3]["p1_center"] == pytest.approx(rl[3]["p1_center"])
+    with pytest.raises(ValueError, match="not a pydiffit batch"):
+        (tmp_path / "bad.json").write_text("{}")
+        nb.load_results(tmp_path / "bad.json")

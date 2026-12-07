@@ -695,6 +695,24 @@ pandas installed the result is a DataFrame (<code>rows.plot("temperature", "p1_c
 <pre>T = [r["temperature"] for r in rows]
 c = [r["p1_center"] for r in rows]
 plt.errorbar(T, c, [r["p1_center_err"] for r in rows], fmt="o")</pre>
+<h3 id="nb-results">Plot and fit batch results</h3>
+<pre>nb.plot_results(rows)                      # the integrals against temperature (the results window plot)
+nb.plot_results(rows, y=["p*_center", "p*_hwhm", "intensity"])   # one panel per quantity
+nb.plot_results(rows, y="p1_*", layout="single", x="&lt;data/field&gt;")   # any column as x
+nb.plot_results(rows, layout="normalized", where=("temperature", 10, 80), failed=True)
+nb.plot_results({"cooling": rows1, "warming": rows2}, y="p1_center")    # compare runs
+
+x, y, e = nb.result_data(rows, "p1_integral")   # one result as data (Send to main window)
+f = nb.fit(x, y, e, peaks="powerbelow", bg=0)   # e.g. the order parameter: p1_center = T_c
+f.plot()
+
+rows = nb.load_results("TiSe2_p742_batch.json")   # batch results saved in the window, or a .csv</pre>
+<p><code>y</code>: a column, a list or wildcards; <code>intensity</code> is the sum of the peak integrals (summation
+rows: the summed integral). <code>x</code>: any column, default the temperature if it varies, else the scan number.
+The rows also hold the mean of every scan column (<code>&lt;col&gt;</code>) and the <code>T_</code> / <code>md:</code>
+values. Failed fits are left out (<code>failed=True</code>: open symbols); <code>where</code> keeps the scans with a
+column in a range, as <i>Select scans</i>. <code>result_data</code> gives the good rows, sorted in x, with their
+errors.</p>
 <p>Beyond this, <code>f.model</code> (the pydiffit <code>FitModel</code>), <code>f.params</code> and <code>f.result</code>
 (lmfit) are at hand. The window itself can also be driven from a notebook: <code>%gui qt</code>, then
 <code>from pydiffit.gui_qt import make_app; w = make_app()</code>.</p>
