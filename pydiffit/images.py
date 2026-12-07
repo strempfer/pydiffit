@@ -679,6 +679,34 @@ class ImageStack:
         sub = data[:, y0 - oy:y1 - oy, x0 - ox:x1 - ox]
         return sub.sum(axis=(1, 2), dtype=np.float64)
 
+    def roi_sums_many(self, boxes, progress=None):
+        """roi_sums of several (cx, cy, w, h) boxes, as a list, from one read.
+
+        The crop is taken over all of them at once: one at a time, two ROIs
+        far apart would each push the other's window out and re-read the
+        stack every time.  None if ``progress`` aborted the read.
+        """
+        if len(boxes) == 1:  # the usual case, ROI 1 alone
+            got = self.roi_sums(*boxes[0], progress=progress)
+            return None if got is None else [got]
+        bounds = [self.bbox(*b) for b in boxes]
+        hit = [(x0, x1, y0, y1) for x0, x1, y0, y1 in bounds if x1 > x0 and y1 > y0]
+        cached = None
+        if hit:
+            cached = self._cached_crop(min(b[0] for b in hit), max(b[1] for b in hit),
+                                       min(b[2] for b in hit), max(b[3] for b in hit), progress)
+            if cached is None:
+                return None
+        out = []
+        for x0, x1, y0, y1 in bounds:
+            if x1 <= x0 or y1 <= y0:
+                out.append(np.zeros(self.n_frames))
+                continue
+            ox, oy, data = cached
+            out.append(data[:, y0 - oy:y1 - oy, x0 - ox:x1 - ox].sum(axis=(1, 2),
+                                                                    dtype=np.float64))
+        return out
+
 
 def _read_error(exc):
     """Why a frame would not decode.

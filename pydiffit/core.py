@@ -141,6 +141,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         # every ROI column made in this session -> 'pad' or 'vortex': recognised
         # here, not by its spelling -- a beamline column may well end in 'roi'
         self.roi_columns = {}
+        self.extra_roi_columns = {}  # '<det>_roi2' -> ('pad' | 'vortex', k): ROI k + 2
         self.x = self.y = self.e = self.counts = None
         self.model = FitModel(peaks=[], bg_order=1)
         self.params = self.model.make_params()
@@ -160,6 +161,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.folder_mode = False  # True: one scan file per scan, path is the folder
         self.show_model = False  # model curve hidden until estimate / add / fit / load
         self.settings = load_settings()
+        # ROIs 2-4 of each detector: placed in the PAD / spectra windows, used
+        # with 'use PAD ROI' / 'use Vortex ROI' beside ROI 1 (the main window's)
+        self.extra_rois = self.read_extra_rois(self.settings.get("extra_rois"))
         self.user_cols = set()  # columns (x/y/mon/err) chosen by hand in the dropdowns
 
     # hooks with harmless defaults
@@ -879,6 +883,22 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         cx, cy, w, h = (int(round(v)) for v in self.roi_box())
         return f"{cx},{cy} {w}x{h}"
 
+    def roi_base(self, name):
+        """ROI 1's column of the detector an ROI column comes from: 'eiger_roi'
+        for 'eiger_roi3', itself for ROI 1's own."""
+        return name[:-1] if name in self.extra_roi_columns else name
+
+    def extra_roi_note(self, kind, k):
+        """ROI k + 2 as roi_note / vortex_note write ROI 1."""
+        _, v = self.extra_roi(kind, k)
+        if v is None:
+            return f"ROI {k + 2}"
+        if kind == "pad":
+            cx, cy, w, h = (int(round(a)) for a in v)
+            return f"ROI {k + 2}: {cx},{cy} {w}x{h}"
+        el = (self.var_vortex_el.get() or "all").strip()
+        return f"ROI {k + 2}: {v[0]:.3f}-{v[1]:.3f} keV el {el}"
+
     def roi_is_set(self):
         """False for the zeros a fresh session starts with, which are no ROI."""
         cx, cy, w, h = self.roi_box()
@@ -917,8 +937,188 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         for var, value in zip((self.var_roi_cx, self.var_roi_cy, self.var_roi_w,
                                self.var_roi_h), box):
             var.set(str(int(round(value))))
+        # ticked ROIs 2-4 go back to their default too, on ROI 1's new centre
+        ticked = [k for k, r in enumerate(self.extra_rois["pad"]) if r["on"]]
+        for k in ticked:
+            self.set_extra_roi("pad", k, values=self.default_extra_roi("pad", k))
+        if ticked:
+            self.extra_rois_changed("pad", retake=False)
         self.roi_changed()  # re-sums with 'use ROI', and moves the image window's ROI
-        self.set_status(f"ROI reset to {self.roi_note()}")
+        self.set_status(f"ROI reset to {self.roi_note()}"
+                        + (f" (and ROI {', '.join(str(k + 2) for k in ticked)})" if ticked else ""))
+
+    # ---- ROIs 2-4: set in the detector windows, applied beside ROI 1
+    N_EXTRA_ROIS = 3
+    EXTRA_ROI_WIDTHS = (30, 40, 50)        # PAD ROI 2, 3, 4: square, on ROI 1's centre
+    EXTRA_BAND_FACTORS = (1.5, 2.0, 2.5)   # Vortex: ROI 1's band widened, as 30/40/50 vs 20
+
+    @classmethod
+    def read_extra_rois(cls, saved):
+        """{'pad': [...], 'vortex': [...]}, each N_EXTRA_ROIS of {'on', 'v'}; 'v' is
+        (cx, cy, w, h) or (lo, hi), or None while unset.  Anything malformed
+        (an old or hand-edited settings file) is taken as unset."""
+        out = {}
+        for kind, n in (("pad", 4), ("vortex", 2)):
+            rows = []
+            got = (saved or {}).get(kind) if isinstance(saved, dict) else None
+            for k in range(cls.N_EXTRA_ROIS):
+                item = got[k] if isinstance(got, list) and k < len(got) else None
+                on, v = False, None
+                if isinstance(item, dict):
+                    on = bool(item.get("on"))
+                    try:
+                        v = [float(a) for a in item.get("v")]
+                        v = v if len(v) == n else None
+                    except (TypeError, ValueError):
+                        v = None
+                rows.append({"on": on, "v": v})
+            out[kind] = rows
+        return out
+
+    def store_extra_rois(self):
+        """Into the settings, which are written when a window closes or at quit."""
+        self.settings["extra_rois"] = {k: [dict(on=r["on"], v=r["v"]) for r in rows]
+                                       for k, rows in self.extra_rois.items()}
+
+    def default_extra_roi(self, kind, k):
+        """ROI k + 2's starting place: ROI 1's centre, wider."""
+        if kind == "pad":
+            cx, cy, _, _ = self.roi_box()
+            w = float(self.EXTRA_ROI_WIDTHS[k])
+            return [float(round(cx)), float(round(cy)), w, w]
+        lo, hi = self.vortex_band()
+        c, half = (lo + hi) / 2, (hi - lo) / 2 * self.EXTRA_BAND_FACTORS[k]
+        return [round(max(0.0, c - half), 3), round(c + half, 3)]
+
+    def ensure_extra_rois(self, kind):
+        """Give unset ROIs 2-4 their default -- once ROI 1 itself is set, as it
+        is where they start from."""
+        if not (self.roi_is_set() if kind == "pad" else self.vortex_is_set()):
+            return
+        changed = False
+        for k, r in enumerate(self.extra_rois[kind]):
+            if r["v"] is None:
+                r["v"] = self.default_extra_roi(kind, k)
+                changed = True
+        if changed:
+            self.store_extra_rois()
+
+    def extra_roi(self, kind, k):
+        """(on, values) of ROI k + 2 of ``kind``."""
+        r = self.extra_rois[kind][k]
+        return r["on"], (list(r["v"]) if r["v"] is not None else None)
+
+    def set_extra_roi(self, kind, k, on=None, values=None):
+        """Set ROI k + 2 (only what is given); True if anything changed."""
+        r = self.extra_rois[kind][k]
+        old = (r["on"], r["v"])
+        if on is not None:
+            r["on"] = bool(on)
+        if values is not None:
+            r["v"] = [float(a) for a in values]
+        if r["on"] and r["v"] is None:
+            r["v"] = self.default_extra_roi(kind, k)
+        if (r["on"], r["v"]) == old:
+            return False
+        self.store_extra_rois()
+        return True
+
+    def extra_roi_boxes(self, kind):
+        """[(k, values)] of the ticked ROIs 2-4 of ``kind``; column ``<base>{k + 2}``."""
+        return [(k, tuple(r["v"])) for k, r in enumerate(self.extra_rois[kind])
+                if r["on"] and r["v"] is not None]
+
+    def restore_extra_rois(self, saved):
+        """ROIs 2-4 from a session or procedure; one without them keeps the current."""
+        if not saved:
+            return
+        self.extra_rois = self.read_extra_rois(saved)
+        self.store_extra_rois()
+        for kind in ("pad", "vortex"):
+            self.extra_rois_changed(kind, retake=False)
+
+    def extra_rois_changed(self, kind, retake=True):
+        """ROIs 2-4 moved or were ticked: sums are stale; the window follows,
+        and the scan is shown again when that detector's ROI is in use."""
+        self.roi_sums_cache.clear()
+        win = self.image_window if kind == "pad" else self.spectra_window
+        if win is not None and win.is_open():
+            win.follow_extra_rois()
+        if retake and self.roi_kind() == kind:
+            self.select_scan()
+
+    def extra_key(self, path, kind, values):
+        key = ("extra", path, kind, tuple(values))
+        if kind == "vortex":
+            key += ((self.var_vortex_el.get() or "all").strip(), self.ev_per_bin(),
+                    bool(self.vortex_deadtime))
+        return key
+
+    def cache_sums(self, key, got):
+        self.roi_sums_cache[key] = got
+        while len(self.roi_sums_cache) > self.ROI_SUMS:
+            del self.roi_sums_cache[next(iter(self.roi_sums_cache))]
+
+    def extra_roi_sums(self, scan, kind, compute=True):
+        """[(k, sums, errors)] of the ticked ROIs 2-4 for ``scan``; those not
+        cached are left out with ``compute=False``.  Never raises."""
+        from .images import image_path_for_scan
+        from .spectra import spectra_path_for_scan
+
+        path = getattr(scan, "path", None)
+        if not path:
+            return []
+        self.ensure_extra_rois(kind)
+        boxes = self.extra_roi_boxes(kind)
+        out, missing = [], []
+        for k, v in boxes:
+            got = self.roi_sums_cache.get(self.extra_key(path, kind, v))
+            if got is not None:
+                out.append((k,) + got)
+            else:
+                missing.append((k, v))
+        if not missing or not compute:
+            return out
+        try:
+            if kind == "pad":
+                found = image_path_for_scan(path)
+                if not found:
+                    return out
+                stack = self.roi_stack(found)
+                # with ROI 1, so the crop read once covers them all
+                sums = stack.roi_sums_many([self.roi_box()] + [v for _, v in missing])[1:]
+                got = [(k, v, s, None) for (k, v), s in zip(missing, sums)]
+            else:
+                found = spectra_path_for_scan(path)
+                if not found:
+                    return out
+                cube = self.spectra_cube(found)
+                elements = self.parse_elements(self.var_vortex_el.get(), cube.n_elements)
+                got = []
+                for k, v in missing:
+                    b0, b1 = cube.bin_range(*v, self.ev_per_bin())
+                    s, e = cube.roi_sums(b0, b1, elements, self.vortex_deadtime)
+                    got.append((k, v, s, e))
+        except Exception as exc:
+            self.set_status(f"{scan.name}: could not sum ROIs 2-4 ({exc})")
+            return out
+        for k, v, s, e in got:
+            self.cache_sums(self.extra_key(path, kind, v), (s, e))
+            out.append((k, s, e))
+        return sorted(out, key=lambda t: t[0])
+
+    def apply_extra_rois(self, scan, kind, base, compute=True):
+        """Put the ticked ROIs 2-4 into ``scan`` as ``<base>2`` .. ``<base>4``,
+        beside ROI 1's ``base``; fixed names, overwritten, like ROI 1's.
+        Returns the names put in."""
+        names = []
+        for k, sums, errors in self.extra_roi_sums(scan, kind, compute):
+            name = self.put_roi_column(scan, sums, name=f"{base}{k + 2}", quiet=True,
+                                       errors=errors, kind=kind)
+            if name:
+                self.extra_roi_columns[name] = (kind, k)
+                names.append(name)
+        return names
 
     def roi_changed(self, retake_y=False):
         """The ROI moved, or the tick was flipped: the cached sums are stale now.
@@ -1042,7 +1242,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         if got is None:
             return None
         sums, name, errors = got
-        return self.put_roi_column(scan, sums, name=name, quiet=True, errors=errors, kind=kind)
+        name = self.put_roi_column(scan, sums, name=name, quiet=True, errors=errors, kind=kind)
+        if name:
+            self.apply_extra_rois(scan, kind, name, compute)
+        return name
 
     def put_roi_column(self, scan, values, name, quiet=False, errors=None, kind="pad"):
         """Write ROI sums into ``scan`` as ``name``, with Poisson errors.
@@ -1368,10 +1571,15 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                                     else "fluorescence spectra")
                             raise ValueError(f"{member.name.split()[0]} has no {what}, so it "
                                              "cannot be averaged on the ROI sums.")
-                        if got != yc:
+                        if got != self.roi_base(yc):
                             raise ValueError(f"{member.name.split()[0]} was taken with "
                                              f"another detector ({got}, not {yc}): the ROI "
                                              "sums of two detectors cannot be averaged.")
+                        if yc not in member.columns:
+                            raise ValueError(f"{member.name.split()[0]}: {yc} could not be "
+                                             "summed, so it cannot be averaged on it.")
+                    elif self.roi_kind() and self.roi_columns.get(mc) == self.roi_kind():
+                        self.apply_roi(member)  # normalised by an ROI: the member needs it too
                     sets.append(get_xy(member, xc, yc, mc, ec,
                                        self._float(self.var_norm, 1.0),
                                        self._float(self.var_wa, 1.0),
@@ -1446,7 +1654,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 if got is None:
                     not_yet += 1  # sums not read yet: drawn once shown, or after a batch
                     continue
-                if got != yc:
+                if got != self.roi_base(yc) or yc not in sc.columns:
                     continue  # another detector: its sums are another quantity
             try:
                 x, y, _, _ = self.scan_data(sc)
@@ -3088,9 +3296,13 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         row = {"scan": scan.name, "scan_number": scan_number(scan, index), "list_index": index,
                "_source": getattr(scan, "path", None) or self.path}
         kind = self.roi_kind()
-        if kind and self.roi_columns.get(self.current_columns()[1]) == kind:
+        yc = self.current_columns()[1]
+        if kind and self.roi_columns.get(yc) == kind:
             # which pixels, or which band of which elements, the intensity came from
             row["roi"] = self.roi_note() if kind == "pad" else self.vortex_note()
+            extra = self.extra_roi_columns.get(yc)
+            if extra and extra[0] == kind:
+                row["roi"] = self.extra_roi_note(kind, extra[1])
         avg = [self.scans[j].name for j in self.avg_indices()]
         if len(avg) > 1 and scan is self.scan:
             # its own row in the results, apart from the single scan

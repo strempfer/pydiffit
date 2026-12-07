@@ -139,8 +139,9 @@ Code layout: `core.py` holds the main-window logic (with `session.py` and `follo
 * **PAD images (ROI)** (pixel array detector: Eiger, Lambda): re-sum the PAD frames, which are
   in their own file beside the scan, over an ROI of your own. Scans with frames are blue (green: Vortex spectra, red: both);
   tick *use PAD ROI* (ROI centre and width under the weights) and Y becomes `eiger_roi` or
-  `lamb_roi`. *File > PAD images* (Ctrl+I) shows the frames; batch runs can use the
-  ROI. *File > Fluorescence spectra* (Ctrl+E) does the same for a multi-element
+  `lamb_roi`. *File > PAD images* (Ctrl+I) shows the frames and can tick ROIs 2-4, which
+  then come along as `eiger_roi2`..`eiger_roi4` (for Y or the monitor); batch runs can use the
+  ROIs. *File > Fluorescence spectra* (Ctrl+E) does the same for a multi-element
   fluorescence detector (Vortex): spectra per element, an energy band as ROI, dead-time
   corrected sums as `vortex_roi`; tick *use Vortex ROI* to fit and batch-fit them. Needs `pip install pydiffit[images]` (pyqtgraph, hdf5plugin).
 * Up / Down in the scan list step through the scans.

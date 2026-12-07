@@ -1,8 +1,8 @@
 """Detector-image window (PySide6 + pyqtgraph).  The file reading is in images.py.
 
-Shows the area-detector frames belonging to a scan with a frame slider and one
-rectangular ROI, and puts the per-frame ROI sum back into the scan as a new
-column.  pyqtgraph is imported when the window is built, not at start-up, so a
+Shows the area-detector frames belonging to a scan with a frame slider and up
+to four rectangular ROIs, and puts the per-frame ROI sums back into the scan as
+new columns.  ROI 1 is the main window's; ROIs 2-4 are set only here.  pyqtgraph is imported when the window is built, not at start-up, so a
 pydiffit without it keeps working everywhere except here.
 """
 
@@ -28,6 +28,9 @@ COLOR_MAPS = {
     "turbo": ("turbo", None),
     "jet": ("jet", "matplotlib"),
 }
+
+# ROIs 2-4: rectangle colour on the image, and a darker one for the label text
+EXTRA_ROI_COLORS = (("c", "#008b8b"), ("m", "#a000a0"), ("#7fff00", "#4c8c00"))
 
 PYQTGRAPH_HINT = (
     "Showing PAD images and fluorescence spectra needs the 'pyqtgraph' package:\n\n"
@@ -112,6 +115,35 @@ class ImageWindowQt(W.QWidget):
         row.addStretch(1)
         box.addLayout(row)
 
+        # -- ROIs 2-4: placed only here, summed beside ROI 1 with 'use PAD ROI'
+        app = self.master_app
+        app.ensure_roi(self.stack)
+        app.ensure_extra_rois("pad")
+        self.extras = []
+        for k, (_, text_color) in enumerate(EXTRA_ROI_COLORS):
+            row = W.QHBoxLayout()
+            on = W.QCheckBox(f"ROI {k + 2}")
+            on.setStyleSheet(f"QCheckBox {{ color: {text_color}; font-weight: bold; }}")
+            on.setToolTip(f"with 'use PAD ROI', every scan also gets this ROI's sum as "
+                          f"<detector>_roi{k + 2}, to fit or to normalise by")
+            on.toggled.connect(lambda _on, k=k: self.extra_from_boxes(k))
+            row.addWidget(on)
+            row.addWidget(W.QLabel("centre x, y:"))
+            sp = {}
+            for key, lo, hi in (("cx", 0, self.stack.nx), ("cy", 0, self.stack.ny),
+                                ("w", 1, self.stack.nx), ("h", 1, self.stack.ny)):
+                if key == "w":
+                    row.addWidget(W.QLabel("width x, y:"))
+                s = W.QSpinBox()
+                s.setRange(lo, hi)
+                s.setMaximumWidth(80)
+                s.valueChanged.connect(lambda _v, k=k: self.extra_from_boxes(k))
+                sp[key] = s
+                row.addWidget(s)
+            row.addStretch(1)
+            box.addLayout(row)
+            self.extras.append({"on": on, "sp": sp, "roi": None})
+
         # -- buttons
         row = W.QHBoxLayout()
         self.status = W.QLabel()
@@ -133,12 +165,18 @@ class ImageWindowQt(W.QWidget):
         # ChangeFinished, not the live signal: re-summing on every mouse move
         # would re-read the frames while the rectangle is still being dragged.
         self.roi.sigRegionChangeFinished.connect(self.boxes_from_roi)
+        for k, ex in enumerate(self.extras):
+            r = pg.RectROI([0, 0], [1, 1], pen=pg.mkPen(EXTRA_ROI_COLORS[k][0], width=2))
+            self.view.addItem(r)
+            r.sigRegionChangeFinished.connect(lambda _r, k=k: self.extra_from_rect(k))
+            ex["roi"] = r
 
         self._following = True
         try:
             self.set_roi(cx, cy, w, h)
         finally:
             self._following = False
+        self.follow_extra_rois()
         cmap = master.settings.get("image_cmap", "gray")
         self.cmap_box.setCurrentText(cmap if cmap in COLOR_MAPS else "gray")
         self.set_cmap(self.cmap_box.currentText())
@@ -197,10 +235,13 @@ class ImageWindowQt(W.QWidget):
         self.slider.blockSignals(False)
         self._following = True  # the ROI is the app's already: nothing to echo
         try:
-            for key, hi in (("cx", self.stack.nx), ("cy", self.stack.ny),
-                            ("w", self.stack.nx), ("h", self.stack.ny)):
-                self.sp[key].setMaximum(hi)
+            for sp in [self.sp] + [ex["sp"] for ex in self.extras]:
+                for key, hi in (("cx", self.stack.nx), ("cy", self.stack.ny),
+                                ("w", self.stack.nx), ("h", self.stack.ny)):
+                    sp[key].setMaximum(hi)
             self.roi_from_boxes()
+            for k in range(len(self.extras)):
+                self.extra_from_boxes(k)
         finally:
             self._following = False
         self._relevel = True  # another scan, another exposure: rescale
@@ -218,6 +259,68 @@ class ImageWindowQt(W.QWidget):
             self.set_roi(*box)
         finally:
             self._following = False
+
+    # ------------------------------------------------------------ ROIs 2-4
+    def extra_values(self, k):
+        sp = self.extras[k]["sp"]
+        return (sp["cx"].value(), sp["cy"].value(), sp["w"].value(), sp["h"].value())
+
+    def follow_extra_rois(self):
+        """Show ROIs 2-4 as the main window holds them (opening, reset ROI, a
+        session): nothing is echoed back."""
+        if self._busy:
+            return
+        self._following = True
+        try:
+            for k, ex in enumerate(self.extras):
+                on, v = self.master_app.extra_roi("pad", k)
+                self._updating = True
+                try:
+                    ex["on"].setChecked(on)
+                    if v is not None:
+                        for key, value in zip(("cx", "cy", "w", "h"), v):
+                            ex["sp"][key].setValue(int(round(value)))
+                finally:
+                    self._updating = False
+                self.extra_from_boxes(k)
+        finally:
+            self._following = False
+
+    def extra_from_boxes(self, k):
+        """Draw ROI k + 2 where its boxes say (as roi_from_boxes does for ROI 1)
+        and hand it to the main window, which holds it."""
+        ex = self.extras[k]
+        if self._updating or self._busy or ex["roi"] is None:  # None: still being built
+            return
+        on = ex["on"].isChecked()
+        x0, x1, y0, y1 = self.stack.bbox(*self.extra_values(k))
+        self._updating = True
+        try:
+            ex["roi"].setPos([x0, y0], finish=False)
+            ex["roi"].setSize([max(x1 - x0, 1), max(y1 - y0, 1)], finish=False)
+            ex["roi"].setVisible(on)
+        finally:
+            self._updating = False
+        if not self._following:
+            app = self.master_app
+            if app.set_extra_roi("pad", k, on=on, values=self.extra_values(k)):
+                app.extra_rois_changed("pad")
+
+    def extra_from_rect(self, k):
+        """ROI k + 2 was dragged: centre and width into its boxes."""
+        if self._updating or self._busy:
+            return
+        ex = self.extras[k]
+        pos, size = ex["roi"].pos(), ex["roi"].size()
+        self._updating = True
+        try:
+            ex["sp"]["w"].setValue(max(1, int(round(size.x()))))
+            ex["sp"]["h"].setValue(max(1, int(round(size.y()))))
+            ex["sp"]["cx"].setValue(int(round(pos.x() + size.x() / 2)))
+            ex["sp"]["cy"].setValue(int(round(pos.y() + size.y() / 2)))
+        finally:
+            self._updating = False
+        self.extra_from_boxes(k)
 
     # ------------------------------------------------------------ the frames
     def set_cmap(self, name):
@@ -407,7 +510,15 @@ class ImageWindowQt(W.QWidget):
         self._busy = True
         self.freeze_roi(True)
         try:
-            self.sums = self.stack.roi_sums(*self.roi_values(), progress=progress)
+            extras = self.master_app.extra_roi_boxes("pad")
+            got = self.stack.roi_sums_many([self.roi_values()] + [v for _, v in extras],
+                                           progress=progress)
+            self.sums = None if got is None else got[0]
+            path = getattr(self.scan, "path", None)
+            if got is not None and path:  # ROIs 2-4 read on the way, for add_column
+                for (_, v), sums in zip(extras, got[1:]):
+                    self.master_app.cache_sums(self.master_app.extra_key(path, "pad", v),
+                                               (sums, None))
         except RuntimeError as exc:
             self.fail(str(exc))
             return None
@@ -427,12 +538,15 @@ class ImageWindowQt(W.QWidget):
         Greyed out rather than merely ignored, so that it is plain why dragging
         does nothing for the second or two the read takes.
         """
-        for s in self.sp.values():
+        boxes = list(self.sp.values()) + [ex["on"] for ex in self.extras] + \
+            [s for ex in self.extras for s in ex["sp"].values()]
+        for s in boxes:
             s.setEnabled(not on)
-        self.roi.translatable = not on
-        self.roi.setAcceptedMouseButtons(Qt.NoButton if on else Qt.LeftButton)
-        for h in self.roi.getHandles():
-            h.setVisible(not on)
+        for r in [self.roi] + [ex["roi"] for ex in self.extras]:
+            r.translatable = not on
+            r.setAcceptedMouseButtons(Qt.NoButton if on else Qt.LeftButton)
+            for h in r.getHandles():
+                h.setVisible(not on)
 
     def roi_status(self):
         if self.sums is None:
@@ -447,10 +561,14 @@ class ImageWindowQt(W.QWidget):
         cx, cy, w, h = self.roi_values()
         from .images import roi_column
 
+        base = roi_column(self.path, self.scan.path)
+        # ROIs 2-4 first, so they are in the column lists add_roi_column rebuilds
+        extra = self.master_app.apply_extra_rois(self.scan, "pad", base)
         name = self.master_app.add_roi_column(self.scan, sums, f"roi {cx},{cy} {w}x{h}",
-                                              base=roi_column(self.path, self.scan.path))
+                                              base=base)
         if name:
-            self.status.setText(f"added '{name}' to the scan: ROI {cx},{cy} {w}x{h}")
+            self.status.setText(f"added '{name}' to the scan: ROI {cx},{cy} {w}x{h}"
+                                + (f"; and {', '.join(extra)}" if extra else ""))
 
     # ------------------------------------------------------------------ close
     def closeEvent(self, ev):

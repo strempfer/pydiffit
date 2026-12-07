@@ -189,6 +189,11 @@ not recorded. pydiffit can re-sum the frames over an ROI of your own:</p>
   <li><b>Image window</b> (<i>File &gt; PAD images</i>, <kbd>Ctrl</kbd>+<kbd>I</kbd>): the frames, with
   the ROI as a rectangle to drag; log scale and colour tables; follows the scan list. <i>Add column to the
   scan</i> adds the sum to the shown scan only.</li>
+  <li><b>ROIs 2&ndash;4</b>: set in the image window only &mdash; tick <i>ROI 2</i>, <i>3</i> or <i>4</i>; they
+  start on ROI&nbsp;1's centre, 30, 40 and 50 pixels wide. With <i>use PAD ROI</i> every scan shown also gets
+  their sums, as <code>eiger_roi2</code> &hellip; <code>eiger_roi4</code>, to pick as Y or monitor (in batch
+  runs too). <i>reset ROI</i> resets the ticked ones as well. They are kept in the settings and in sessions
+  and procedures.</li>
   <li><b>Batch</b>: <i>ROI</i> in the Batch run dialog &mdash; PAD or Vortex &mdash; fits every scan
   on that ROI's sum and records the ROI in a <code>roi</code> column. It refuses scans without the files,
   with fewer or more frames than points, or from different detectors, rather than fit them on another
@@ -213,8 +218,11 @@ multi-element fluorescence detector (1, 4 or 7 elements), saved beside the scan 
   as <code>vortex_roi</code>, with errors from the raw counts; <i>el.</i> takes the elements (<code>all</code>,
   <code>1,2,4</code>, <code>1-4</code>). Band and elements are the window's: change either side, the other
   follows. Batch runs can use it (above).</li>
+  <li><b>ROIs 2&ndash;4</b>: further bands, set in the window only (tick <i>ROI 2</i> &hellip; <i>4</i>), over
+  the same elements; they start on ROI&nbsp;1's centre, 1.5, 2 and 2.5 times as wide. With <i>use Vortex
+  ROI</i> they become <code>vortex_roi2</code> &hellip; <code>vortex_roi4</code> in every scan shown.</li>
   <li><i>Add column to the scan</i> adds the sum to the shown scan only. Both need one frame per scan point (not
-  fly scans). The window follows the scan list; the axes are fixed, only the band moves.</li>
+  fly scans). The window follows the scan list; the axes are fixed, only the bands move.</li>
 </ul>
 <p>The sums come from the detector file, which is in step with the scan; in some runs the scan file's own
 <code>vortex_*</code> columns lag two points behind the motors.</p>
@@ -591,11 +599,15 @@ nb.pad_show(s, 20)                         # frame 20 with the ROI box (default:
 nb.pad_show(s, 20, center=(854, 506), width=30)
 y = nb.pad_roi(s, center=(854, 506), width=30)   # -> "eiger_roi" ("lamb_roi"): a column of s, with errors
 x, y, e = nb.data(s, y="eiger_roi")
+nb.pad_roi(s, center=(854, 506), width=50, roi=2) # ROIs 2-4 as in the window -> "eiger_roi2"
+x, y, e = nb.data(s, y="eiger_roi", mon="eiger_roi2")   # e.g. normalised by the wider box
+nb.pad_show(s, 20, center=(854, 506), width=30, rois=[50])  # ROI 2 drawn too
 st = nb.pad_frames(s)                      # the frames: st.n_frames, st.frame(i) (numpy), st.beam_center
 
 s = nb.load(folder, 620)
 nb.vortex_show(s, band=(5.75, 6.05))       # spectra per element against energy, band shaded; i=10: one frame
 y = nb.vortex_roi(s, band=(5.75, 6.05), elements="1-4")   # -> "vortex_roi", dead-time corrected per element
+nb.vortex_roi(s, band=(6.3, 6.6), elements="1-4", roi=2)  # -> "vortex_roi2"; vortex_show(..., bands=[(6.3, 6.6)])
 cube = nb.vortex_spectra(s)                # cube.spectrum(i): elements x bins, bin k at (k + 0.5) x 10 eV</pre>
 <p>As <i>use PAD ROI</i> and <i>use Vortex ROI</i> in the window: hot pixels left out, the Vortex sums dead-time
 corrected element by element, errors carried along; without a band the tallest line &plusmn; 0.15 keV is used.
@@ -675,7 +687,9 @@ rows = nb.batch(folder, [742, 745, 750], at=[10.45])        # a list of scans; p
 rows = nb.batch(folder, "740-760", start=f)                 # every scan from the model f
 rows = nb.batch(folder, "740-760", start=f, chain=True)     # each from the previous result
 rows = nb.batch(folder, "1077-1090", n=1, pad_roi=dict(center=(854, 506), width=30))
-rows = nb.batch(folder, "620-640", vortex_roi=dict(band=(5.75, 6.05)), other=ref, op="/")</pre>
+rows = nb.batch(folder, "620-640", vortex_roi=dict(band=(5.75, 6.05)), other=ref, op="/")
+rows = nb.batch(folder, "1077-1090", n=1, mon="eiger_roi2",          # several ROIs: Y is the first
+                pad_roi=[dict(width=30), dict(width=50, roi=2)])</pre>
 <table>
   <tr><th>Argument</th><th>Meaning</th></tr>
   <tr><td><code>scans</code>, <code>first</code>, <code>last</code></td><td><code>"740-760"</code>, <code>"start,end,step,..."</code> (as <i>select</i>), a list of numbers or names; <code>first=n</code> / <code>last=n</code>: the first / last n scans; default all</td></tr>
@@ -683,7 +697,7 @@ rows = nb.batch(folder, "620-640", vortex_roi=dict(band=(5.75, 6.05)), other=ref
   <tr><td><code>peaks, n, at, bg, method, energy, qc</code></td><td>as <code>nb.fit</code>: a fresh estimate for each scan (<i>estimate before each fit</i>)</td></tr>
   <tr><td><code>start=f</code></td><td>every scan starts from the fit <code>f</code> (or a parameter file): its peaks, values, fixed parameters, limits and constraints, e.g. a tied component (<i>same start values</i>)</td></tr>
   <tr><td><code>chain=True</code></td><td>with <code>start</code>: each scan starts from the previous good result (<i>previous result</i>), for a slowly changing series</td></tr>
-  <tr><td><code>pad_roi</code>, <code>vortex_roi</code></td><td><code>True</code> or the arguments of <code>nb.pad_roi</code> / <code>nb.vortex_roi</code> as a dict: the ROI sums of each scan are made and fitted; the row gets <code>roi</code></td></tr>
+  <tr><td><code>pad_roi</code>, <code>vortex_roi</code></td><td><code>True</code> or the arguments of <code>nb.pad_roi</code> / <code>nb.vortex_roi</code> as a dict (or a list of them, Y the first, e.g. with <code>roi=2</code> for the monitor): the ROI sums of each scan are made and fitted; the row gets <code>roi</code></td></tr>
   <tr><td><code>xexpr, yexpr, avg, other, op</code></td><td>data operations, as <code>nb.data</code></td></tr>
   <tr><td><code>temperature</code></td><td>column whose mean is given per scan (default: the first temperature column)</td></tr>
 </table>

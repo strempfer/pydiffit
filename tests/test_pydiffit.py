@@ -3819,3 +3819,181 @@ def test_nb_plot_results_result_data_load_results(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="not a pydiffit batch"):
         (tmp_path / "bad.json").write_text("{}")
         nb.load_results(tmp_path / "bad.json")
+
+
+# ---------------------------------------------------------------- ROIs 2-4
+def test_roi_sums_many_reads_once_and_matches_roi_sums(tmp_path):
+    from pydiffit.images import ImageStack
+
+    _, images, _ = _master_with_images(tmp_path, n=3, ny=40, nx=50)
+    stack = ImageStack(images)
+    boxes = [(5, 5, 4, 4), (45, 35, 6, 6), (25, 20, 50, 40), (-100, -100, 3, 3)]
+    many = stack.roi_sums_many(boxes)
+    for b, got in zip(boxes, many):
+        assert np.array_equal(got, stack.roi_sums(*b)), b
+    assert not many[3].any()          # off the detector: zeros, not an error
+    stack.close()
+
+
+def test_image_window_rois_2_to_4_are_columns_with_use_pad_roi(monkeypatch, tmp_path):
+    """Placed in the window, held by the main window, summed beside ROI 1 for
+    every scan shown -- to fit or to normalise by."""
+    pytest.importorskip("pyqtgraph")
+    folder = _roi_folder(tmp_path, frames=(1, 2), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(0,))
+    w.extra_rois = w.read_extra_rois(None)   # not whatever ~/.pydiffit.json holds
+    try:
+        w.open_images()
+        win = w.image_window
+        # ROI 1's centre (the beam), 30 / 40 / 50 wide, off (50 high is more
+        # than this 40-pixel detector: the box stops at its edge)
+        assert [win.extra_values(k) for k in range(3)] == \
+            [(25, 20, 30, 30), (25, 20, 40, 40), (25, 20, 50, 40)]
+        assert w.extra_roi("pad", 2)[1] == [25.0, 20.0, 50.0, 50.0]
+        assert not any(ex["on"].isChecked() for ex in win.extras)
+        assert not any(ex["roi"].isVisible() for ex in win.extras)   # not drawn either
+
+        sp = win.extras[0]["sp"]
+        sp["cx"].setValue(10)
+        sp["w"].setValue(6)
+        win.extras[0]["on"].setChecked(True)
+        assert win.extras[0]["roi"].isVisible() and not win.extras[1]["roi"].isVisible()
+        assert w.extra_roi("pad", 0) == (True, [10.0, 20.0, 6.0, 30.0])
+        assert w.roi_box() == (25.0, 20.0, 20.0, 20.0)       # ROI 1 untouched
+        assert w.settings["extra_rois"]["pad"][0]["on"] is True
+
+        win.extras[0]["roi"].setPos([30.0, 2.0])             # dragged
+        win.extra_from_rect(0)
+        assert w.extra_roi("pad", 0)[1] == [33.0, 17.0, 6.0, 30.0]
+
+        w.var_use_roi.set(True)
+        w.roi_changed(retake_y=True)
+        assert w.cb["y"].get() == "eiger_roi"
+        assert np.array_equal(w.scan.columns["eiger_roi2"], win.stack.roi_sums(33, 17, 6, 30))
+        assert "eiger_roi2_err" in w.scan.columns
+        assert "eiger_roi3" not in w.scan.columns            # not ticked
+
+        w.cb["mon"].set("eiger_roi2")                        # normalise by ROI 2
+        w.column_chosen("mon")
+        w.show_scan_index(1)
+        assert "eiger_roi2" in w.scan.columns
+        assert w.cb["mon"].get() == "eiger_roi2"
+    finally:
+        if w.image_window is not None:
+            w.image_window.close()
+        w.close()
+
+
+def test_reset_roi_resets_the_ticked_rois_2_to_4(monkeypatch, tmp_path):
+    pytest.importorskip("pyqtgraph")
+    folder = _roi_folder(tmp_path, frames=(1,), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(0,))
+    w.extra_rois = w.read_extra_rois(None)
+    try:
+        w.open_images()
+        win = w.image_window
+        w.set_extra_roi("pad", 0, on=True, values=(5, 6, 7, 8))
+        w.set_extra_roi("pad", 1, on=False, values=(9, 9, 9, 9))
+        w.extra_rois_changed("pad")
+        assert win.extra_values(0) == (5, 6, 7, 8)           # the window follows
+        w.reset_roi()
+        assert w.roi_box() == (25.0, 20.0, 20.0, 20.0)
+        assert w.extra_roi("pad", 0) == (True, [25.0, 20.0, 30.0, 30.0])
+        assert w.extra_roi("pad", 1) == (False, [9.0, 9.0, 9.0, 9.0])  # not ticked: kept
+        assert win.extra_values(0) == (25, 20, 30, 30)
+    finally:
+        if w.image_window is not None:
+            w.image_window.close()
+        w.close()
+
+
+def test_spectra_window_bands_2_to_4_are_columns_with_use_vortex_roi(monkeypatch, tmp_path):
+    pytest.importorskip("pyqtgraph")
+    _spectra_scan(tmp_path, 1, 21, 4, dt=[1.5, 1.0, 1.0, 1.0])
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    w.extra_rois = w.read_extra_rois(None)
+    try:
+        w.var_vortex_lo.set("1.98"); w.var_vortex_hi.set("2.03"); w.var_vortex_el.set("1,2")
+        w.open_spectra()
+        sw = w.spectra_window
+        # ROI 1's centre, 1.5x / 2x / 2.5x as wide
+        assert sw.extra_band(0) == pytest.approx((2.005 - 0.0375, 2.005 + 0.0375), abs=1e-3)
+        assert not any(e["on"].isChecked() or e["band"].isVisible() for e in sw.extras)
+        ex = sw.extras[0]
+        ex["lo"].setValue(0.5)
+        ex["hi"].setValue(1.5)
+        ex["on"].setChecked(True)
+        assert w.extra_roi("vortex", 0) == (True, [0.5, 1.5])
+        assert w.vortex_band() == pytest.approx((1.98, 2.03))  # ROI 1 untouched
+
+        w.var_use_vortex.set(True)
+        w.vortex_changed(retake_y=True)
+        assert w.cb["y"].get() == "vortex_roi"
+        b0, b1 = sw.cube.bin_range(0.5, 1.5, sw.gain.value())
+        raw = sw.cube.data()[:, :2, b0:b1].sum(axis=2)        # elements 1, 2: shared ticks
+        assert np.allclose(w.scan.columns["vortex_roi2"], raw[:, 0] * 1.5 + raw[:, 1])
+    finally:
+        if w.spectra_window is not None:
+            w.spectra_window.close()
+        w.close()
+
+
+def test_rois_2_to_4_are_kept_with_session_and_procedure(monkeypatch, tmp_path):
+    import json
+
+    folder = _roi_folder(tmp_path, frames=(1,), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(0,))
+    w.extra_rois = w.read_extra_rois(None)
+    try:
+        w.set_extra_roi("pad", 2, on=True, values=(1, 2, 3, 4))
+        w.set_extra_roi("vortex", 1, on=True, values=(1.0, 2.0))
+        saved = json.loads(json.dumps(w.session_dict()["extra_rois"]))
+        assert w.procedure_dict()["extra_rois"]["pad"][2] == {"on": True, "v": [1, 2, 3, 4]}
+        w.extra_rois = w.read_extra_rois(None)
+        w.restore_extra_rois(saved)
+        assert w.extra_roi("pad", 2) == (True, [1.0, 2.0, 3.0, 4.0])
+        assert w.extra_roi("vortex", 1) == (True, [1.0, 2.0])
+        w.restore_extra_rois(None)                           # an older session: kept
+        assert w.extra_roi("pad", 2)[0] is True
+        # malformed settings are taken as unset, not as an error
+        bad = w.read_extra_rois({"pad": [{"on": True, "v": [1, 2]}, "x"], "vortex": 3})
+        assert bad["pad"][0] == {"on": True, "v": None} and bad["vortex"][0]["v"] is None
+    finally:
+        w.close()
+
+
+def test_nb_rois_2_to_4(tmp_path):
+    """roi=2..4 makes eiger_roi2 .. / vortex_roi2 .. beside ROI 1, which is
+    unchanged; a batch can make several and normalise by one."""
+    import matplotlib
+    matplotlib.use("Agg")
+    from pydiffit import nb
+    from pydiffit.readers import read_folder_file
+
+    master, _, stack = _master_with_images(tmp_path, n=5, beam=(20, 15))
+    s = read_folder_file(master)[0]
+    assert nb.pad_roi(s) == "eiger_roi"                      # default as before
+    first = np.array(s.columns["eiger_roi"])
+    assert nb.pad_roi(s, center=(5, 5), width=(4, 2), roi=2) == "eiger_roi2"
+    assert np.allclose(s.columns["eiger_roi2"], stack[:, 4:6, 3:7].sum(axis=(1, 2)))
+    assert np.array_equal(s.columns["eiger_roi"], first)     # ROI 1 left alone
+    assert "eiger_roi2_err" in s.columns and s.meta["roi2"].startswith("PAD x 5 y 5")
+    assert s.meta["roi"].startswith("PAD x 20 y 15")
+    with pytest.raises(ValueError, match="1 to 4"):
+        nb.pad_roi(s, roi=5)
+    assert nb.pad_show(s, 1, rois=[30, ((5, 5), 4)]) is not None
+    rows = nb.batch(str(tmp_path), [1], n=1, mon="eiger_roi2",
+                    pad_roi=[dict(width=20), dict(width=40, roi=2)])
+    rows = rows.to_dict("records") if hasattr(rows, "to_dict") else rows
+    assert rows[0]["roi"].startswith("PAD x 20") and "error" not in rows[0]
+
+    vdir = tmp_path / "v"
+    vdir.mkdir()
+    vm, _ = _spectra_scan(vdir, 7, 6, 4)
+    sv = read_folder_file(vm)[0]
+    assert nb.vortex_roi(sv, band=(1.98, 2.03), elements="1,3", deadtime=False) == "vortex_roi"
+    assert nb.vortex_roi(sv, band=(0.5, 1.5), elements="1", deadtime=False,
+                         roi=3) == "vortex_roi3"
+    assert np.allclose(sv.columns["vortex_roi"], (5 + 10) + (5 + 30))   # unchanged
+    assert np.allclose(sv.columns["vortex_roi3"], 100)       # 100 bins of 1 count
+    assert nb.vortex_show(sv, band=(1.98, 2.03), bands=[(0.5, 1.5)]) is not None

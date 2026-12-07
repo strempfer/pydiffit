@@ -1,8 +1,9 @@
 """Fluorescence-spectra window (PySide6 + pyqtgraph).  The reading is in spectra.py.
 
-One spectrum per detector element against energy, a frame slider, and an
-energy band -- the ROI -- whose dead-time corrected sum over the ticked
-elements becomes a column of the scan.  The twin of the image window
+One spectrum per detector element against energy, a frame slider, and up to
+four energy bands -- the ROIs -- whose dead-time corrected sums over the ticked
+elements become columns of the scan.  ROI 1 is the main window's; ROIs 2-4 are
+set only here, and share its elements.  The twin of the image window
 (gui_images.py), for the Vortex instead of the camera.
 """
 
@@ -17,6 +18,10 @@ from .spectra import DEFAULT_EV_PER_BIN, SpectraCube, incident_kev
 W = QtWidgets
 
 # one colour per element, told apart also by the legend; up to 7 here
+# ROIs 2-4: band fill (translucent) and edge / label colour
+EXTRA_BAND_COLORS = (((0, 160, 160, 60), "#008b8b"), ((170, 0, 170, 50), "#a000a0"),
+                     ((90, 170, 0, 60), "#4c8c00"))
+
 ELEMENT_COLORS = ("#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b", "#e377c2",
                   "#7f7f7f", "#bcbd22", "#17becf")
 
@@ -144,6 +149,30 @@ class SpectraWindowQt(W.QWidget):
         row.addStretch(1)
         box.addLayout(row)
 
+        # -- ROIs 2-4: placed only here, summed beside ROI 1 with 'use Vortex ROI'
+        self.extras = []
+        for k, (_, color) in enumerate(EXTRA_BAND_COLORS):
+            row = W.QHBoxLayout()
+            on = W.QCheckBox(f"ROI {k + 2} (keV):")
+            on.setStyleSheet(f"QCheckBox {{ color: {color}; font-weight: bold; }}")
+            on.setToolTip(f"with 'use Vortex ROI', every scan also gets this band's sum, over "
+                          f"the same elements, as vortex_roi{k + 2}, to fit or to normalise by")
+            on.toggled.connect(lambda _on, k=k: self.extra_from_boxes(k))
+            row.addWidget(on)
+            ex = {"on": on, "band": None}
+            for key in ("lo", "hi"):
+                sp = W.QDoubleSpinBox()
+                sp.setDecimals(3)
+                sp.setSingleStep(0.01)
+                sp.setRange(0.0, 1000.0)
+                sp.setMaximumWidth(90)
+                sp.editingFinished.connect(lambda k=k: self.extra_from_boxes(k))
+                row.addWidget(sp)
+                ex[key] = sp
+            row.addStretch(1)
+            box.addLayout(row)
+            self.extras.append(ex)
+
         self.element_holder = W.QVBoxLayout()  # gets a fresh row of ticks per file
         self.element_widget = None
         box.addLayout(self.element_holder)
@@ -170,6 +199,14 @@ class SpectraWindowQt(W.QWidget):
         # ChangeFinished: the sum is redone when the band is let go, not while dragged
         self.band.sigRegionChangeFinished.connect(self.boxes_from_band)
         self.plot.addItem(self.band)
+        for k, ex in enumerate(self.extras):
+            fill, color = EXTRA_BAND_COLORS[k]
+            band = pg.LinearRegionItem(brush=pg.mkBrush(*fill), pen=pg.mkPen(color, width=1.2))
+            band.setZValue(-11 - k)
+            band.setVisible(False)
+            band.sigRegionChangeFinished.connect(lambda _b, k=k: self.extra_from_band(k))
+            self.plot.addItem(band)
+            ex["band"] = band
 
         self.load_cube(first=True)
 
@@ -186,12 +223,14 @@ class SpectraWindowQt(W.QWidget):
         if first:
             app = self.master_app
             app.ensure_vortex(self.cube)  # an unset band: the tallest line
+            app.ensure_extra_rois("vortex")
             self._following = True        # the main window's already: nothing to echo
             try:
                 self.ticks_from_text(app.var_vortex_el.get())
                 self.set_band(*app.vortex_band())
             finally:
                 self._following = False
+            self.follow_extra_rois()
         else:
             # following another scan: the band is unchanged, and the main window
             # is in the middle of showing that scan -- tell it nothing
@@ -410,6 +449,63 @@ class SpectraWindowQt(W.QWidget):
     def chosen(self):
         return [e for e, b in enumerate(self.boxes) if b.isChecked()]
 
+    # ------------------------------------------------------- ROIs 2-4
+    def extra_band(self, k):
+        ex = self.extras[k]
+        return tuple(sorted((ex["lo"].value(), ex["hi"].value())))
+
+    def follow_extra_rois(self):
+        """Show ROIs 2-4 as the main window holds them; nothing is echoed back."""
+        self._following = True
+        try:
+            for k, ex in enumerate(self.extras):
+                on, v = self.master_app.extra_roi("vortex", k)
+                self._updating = True
+                try:
+                    ex["on"].setChecked(on)
+                    if v is not None:
+                        ex["lo"].setValue(min(v))
+                        ex["hi"].setValue(max(v))
+                finally:
+                    self._updating = False
+                self.extra_from_boxes(k)
+        finally:
+            self._following = False
+
+    def extra_from_boxes(self, k):
+        """Draw band k + 2 where its fields say, and hand it to the main window."""
+        ex = self.extras[k]
+        if self._updating or ex["band"] is None:  # None: still being built
+            return
+        on = ex["on"].isChecked()
+        lo, hi = self.extra_band(k)
+        self._updating = True
+        try:
+            ex["lo"].setValue(lo)
+            ex["hi"].setValue(hi)
+            ex["band"].setRegion((lo, hi))
+            ex["band"].setVisible(on)
+        finally:
+            self._updating = False
+        if not self._following:
+            app = self.master_app
+            if app.set_extra_roi("vortex", k, on=on, values=(lo, hi)):
+                app.extra_rois_changed("vortex")
+
+    def extra_from_band(self, k):
+        """Band k + 2 was dragged: its limits into the fields."""
+        if self._updating:
+            return
+        ex = self.extras[k]
+        lo, hi = sorted(ex["band"].getRegion())
+        self._updating = True
+        try:
+            ex["lo"].setValue(lo)
+            ex["hi"].setValue(hi)
+        finally:
+            self._updating = False
+        self.extra_from_boxes(k)
+
     def roi_changed(self):
         """The band, elements, gain or dead time changed: they are the main
         window's Vortex ROI too, which re-sums if it is in use."""
@@ -455,11 +551,14 @@ class SpectraWindowQt(W.QWidget):
 
         lo, hi = self.band_kev()
         note = f"{lo:.3f}-{hi:.3f} keV, elements {','.join(str(e + 1) for e in chosen)}"
-        name = self.master_app.add_roi_column(
-            self.scan, sums, note, base=roi_column(self.path, getattr(self.scan, "path", None)),
-            errors=errors, kind="vortex")
+        base = roi_column(self.path, getattr(self.scan, "path", None))
+        # ROIs 2-4 first, so they are in the column lists add_roi_column rebuilds
+        extra = self.master_app.apply_extra_rois(self.scan, "vortex", base)
+        name = self.master_app.add_roi_column(self.scan, sums, note, base=base,
+                                              errors=errors, kind="vortex")
         if name:
-            self.status.setText(f"added '{name}' to the scan: {note}")
+            self.status.setText(f"added '{name}' to the scan: {note}"
+                                + (f"; and {', '.join(extra)}" if extra else ""))
 
     # ------------------------------------------------- follow the scan list
     def show_scan(self, scan, path):

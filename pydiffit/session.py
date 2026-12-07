@@ -37,6 +37,7 @@ class SessionMixin:
               "range_user": self.range_user, "show_model": self.show_model,
               "fields": {k: getattr(self, k).get() for k in self.SESSION_FIELDS
                          if hasattr(self, k)},
+              "extra_rois": getattr(self, "extra_rois", None),
               "model": self.state_dict(),
               "report": self.report_text() if self.result is not None else None}
         win = self.fit_results_window()
@@ -89,6 +90,7 @@ class SessionMixin:
         for k, v in st.get("fields", {}).items():
             if hasattr(self, k):
                 getattr(self, k).set(v)
+        self.restore_extra_rois(st.get("extra_rois"))
         ops = dict(st.get("ops") or self.ops)
         name = ops.pop("other_name", None)
         ops["other"] = next((j for j, s in enumerate(self.scans) if s.name == name), None) \

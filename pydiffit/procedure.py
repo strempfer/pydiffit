@@ -51,6 +51,7 @@ class ProcedureMixin:
                 "source": self.path, "scan": self.scan.name if self.scan else None,
                 "columns": self.current_columns(), "user_cols": sorted(self.user_cols),
                 "fields": {k: getattr(self, k).get() for k in PROC_FIELDS if hasattr(self, k)},
+                "extra_rois": getattr(self, "extra_rois", None),
                 "ops": ops, "corr": asdict(self.model.corr), "corr_to_data": self.corr_to_data,
                 "model": self.state_dict(), "batch": self.batch_settings()}
 
@@ -86,6 +87,7 @@ class ProcedureMixin:
         for k, v in st.get("fields", {}).items():
             if hasattr(self, k):
                 getattr(self, k).set(v)
+        self.restore_extra_rois(st.get("extra_rois"))
         if self.scan is not None:
             for key, val in zip(("x", "y", "mon", "err"), st.get("columns", ())):
                 if val is not None and val in self.cb[key]["values"]:

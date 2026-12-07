@@ -247,6 +247,24 @@ def _put_column(scan, name, values, errors, what):
     return name
 
 
+# ROIs 2-4 as in the PAD and spectra windows: colours of their boxes / bands
+_ROI_COLORS = ("r", "c", "m", "#4c8c00")
+
+
+def _roi_name(base, roi):
+    """'eiger_roi' for ROI 1, 'eiger_roi2' .. 'eiger_roi4' for the others, as the
+    window names them."""
+    roi = int(roi)
+    if not 1 <= roi <= 4:
+        raise ValueError(f"roi={roi}: ROIs are numbered 1 to 4")
+    return base if roi == 1 else f"{base}{roi}"
+
+
+def _roi_meta(roi):
+    """The scan.meta key that describes ROI ``roi``: 'roi', 'roi2' .. 'roi4'."""
+    return "roi" if int(roi) == 1 else f"roi{int(roi)}"
+
+
 def pad_frames(scan):
     """The PAD (Eiger, Lambda) frames of a scan: an images.ImageStack with
     .n_frames, .nx, .ny, .frame(i) (hot pixels zeroed), .beam_center, .default_roi(),
@@ -259,26 +277,32 @@ def pad_frames(scan):
     return _cached(_stacks, found, ImageStack, lambda st: st.close())
 
 
-def pad_roi(scan, center=None, width=20):
+def pad_roi(scan, center=None, width=20, roi=1):
     """Sum a rectangle of every PAD frame into a column of the scan, as 'use PAD
     ROI': eiger_roi / lamb_roi (+ _err, Poisson).  center (x, y) in pixels:
     default the ROI saved in the file, else the beam centre, else the middle;
-    width: one number or (w, h).  Returns the column name; nb.data(s, y=name)."""
+    width: one number or (w, h).  roi=2..4: ROIs 2-4 of the window, as columns
+    eiger_roi2 .. eiger_roi4 (to fit, or to normalise by: nb.data(s, mon=...)).
+    Returns the column name; nb.data(s, y=name)."""
     from .images import image_path_for_scan, roi_column
 
+    _roi_name("", roi)  # a bad number is refused before the frames are read
     st = pad_frames(scan)
     cx, cy, w0, h0 = st.default_roi()
     if center is not None:
         cx, cy = (float(v) for v in center)
     w, h = (width, width) if np.isscalar(width) else width
     sums = st.roi_sums(cx, cy, float(w), float(h))
-    name = roi_column(image_path_for_scan(_scan_path(scan)), _scan_path(scan))
-    scan.meta["roi"] = f"PAD x {cx:.0f} y {cy:.0f} w {float(w):.0f} h {float(h):.0f}"
+    name = _roi_name(roi_column(image_path_for_scan(_scan_path(scan)), _scan_path(scan)), roi)
+    scan.meta[_roi_meta(roi)] = (f"PAD x {cx:.0f} y {cy:.0f} w {float(w):.0f} "
+                                 f"h {float(h):.0f}")
     return _put_column(scan, name, sums, None, "detector")
 
 
-def pad_show(scan, i=0, center=None, width=20, log=True, ax=None):
-    """Frame i of the PAD with the ROI box (matplotlib).  Returns the axes."""
+def pad_show(scan, i=0, center=None, width=20, log=True, ax=None, rois=None):
+    """Frame i of the PAD with the ROI box (matplotlib).  rois: further boxes,
+    ROIs 2-4, as a list of widths or of (center, width) -- center None is ROI 1's,
+    e.g. rois=[30, 40] or rois=[((10, 5), 6)].  Returns the axes."""
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
 
@@ -294,9 +318,17 @@ def pad_show(scan, i=0, center=None, width=20, log=True, ax=None):
     cx, cy, _, _ = st.default_roi()
     if center is not None:
         cx, cy = center
-    w, h = (width, width) if np.isscalar(width) else width
-    x0, x1, y0, y1 = st.bbox(cx, cy, w, h)
-    ax.add_patch(Rectangle((x0 - 0.5, y0 - 0.5), x1 - x0, y1 - y0, fill=False, color="r"))
+    boxes = [((cx, cy), width)]
+    for item in (rois or [])[:3]:
+        c, wd = (None, item) if np.isscalar(item) else item
+        boxes.append(((cx, cy) if c is None else c, wd))
+    for k, ((bx, by), wd) in enumerate(boxes):
+        w, h = (wd, wd) if np.isscalar(wd) else wd
+        x0, x1, y0, y1 = st.bbox(bx, by, w, h)
+        ax.add_patch(Rectangle((x0 - 0.5, y0 - 0.5), x1 - x0, y1 - y0, fill=False,
+                               color=_ROI_COLORS[k], label=f"ROI {k + 1}" if rois else None))
+    if rois:
+        ax.legend(fontsize="small", loc="upper right")
     ax.set_title(f"{scan.name.split()[0]}  frame {i} of {st.n_frames}")
     return ax
 
@@ -318,28 +350,31 @@ def _elements(text, n):
     return Core.parse_elements(str(text), n)
 
 
-def vortex_roi(scan, band=None, elements="all", deadtime=True):
+def vortex_roi(scan, band=None, elements="all", deadtime=True, roi=1):
     """Counts in an energy band of the chosen elements, each dead-time corrected,
     into a column of the scan, as 'use Vortex ROI': vortex_roi (+ _err).
     band (lo, hi) in keV: default the tallest line +- 0.15 keV; elements 'all',
-    '1,3' or '1-4'.  Returns the column name."""
+    '1,3' or '1-4'.  roi=2..4: bands 2-4 of the window, as vortex_roi2 ..
+    vortex_roi4.  Returns the column name."""
     from .images import roi_column
     from .spectra import DEFAULT_EV_PER_BIN, spectra_path_for_scan
 
+    _roi_name("", roi)
     cube = vortex_spectra(scan)
     if band is None:
         c = cube.peak_kev(DEFAULT_EV_PER_BIN)
         band = (c - 0.15, c + 0.15)
     b0, b1 = cube.bin_range(*band, DEFAULT_EV_PER_BIN)
     sums, errors = cube.roi_sums(b0, b1, _elements(elements, cube.n_elements), deadtime)
-    name = roi_column(spectra_path_for_scan(_scan_path(scan)), _scan_path(scan))
-    scan.meta["roi"] = f"Vortex {band[0]:.3f}-{band[1]:.3f} keV el {elements}"
+    name = _roi_name(roi_column(spectra_path_for_scan(_scan_path(scan)), _scan_path(scan)), roi)
+    scan.meta[_roi_meta(roi)] = f"Vortex {band[0]:.3f}-{band[1]:.3f} keV el {elements}"
     return _put_column(scan, name, sums, errors, "spectra")
 
 
-def vortex_show(scan, i=None, band=None, elements="all", log=True, ax=None):
+def vortex_show(scan, i=None, band=None, elements="all", log=True, ax=None, bands=None):
     """Spectra against energy, one line per chosen element (frame i, or summed
-    over the frames), the band shaded.  Returns the axes."""
+    over the frames), the band shaded.  bands: further bands, ROIs 2-4, as a list
+    of (lo, hi) keV.  Returns the axes."""
     import matplotlib.pyplot as plt
 
     from .spectra import DEFAULT_EV_PER_BIN
@@ -354,6 +389,8 @@ def vortex_show(scan, i=None, band=None, elements="all", log=True, ax=None):
         ax.plot(e, data[k], lw=0.8, label=f"element {k + 1}")
     if band is not None:
         ax.axvspan(*band, color="orange", alpha=0.3)
+    for k, b in enumerate((bands or [])[:3]):
+        ax.axvspan(*b, color=_ROI_COLORS[k + 1], alpha=0.2, label=f"ROI {k + 2}")
     ax.set_xlim(0, top)
     if log:
         ax.set_yscale("log")
@@ -987,10 +1024,11 @@ Scans and data
                                       xexpr/yexpr, avg: data operations
 PAD and Vortex ROIs
   nb.pad_roi(s, center, width)        PAD ROI sums -> column 'eiger_roi' / 'lamb_roi'
-  nb.pad_show(s, i, center, width)    frame i with the ROI box
+                                      (roi=2..4 -> 'eiger_roi2' .. 'eiger_roi4')
+  nb.pad_show(s, i, center, width)    frame i with the ROI box (rois=[30, 40]: ROIs 2-4)
   nb.pad_frames(s)                    the frames (numpy, read lazily)
-  nb.vortex_roi(s, band, elements)    Vortex band sums -> column 'vortex_roi'
-  nb.vortex_show(s, i, band)          spectra per element against energy
+  nb.vortex_roi(s, band, elements)    Vortex band sums -> column 'vortex_roi' (roi=2..4)
+  nb.vortex_show(s, i, band)          spectra per element against energy (bands=[...])
   nb.vortex_spectra(s)                the spectra (frames x elements x bins)
 Fits
   nb.estimate(x, y, e, peaks, n, at)  start values only (Estimate) -> f; f.refit() fits
@@ -1094,10 +1132,15 @@ def _scan_xy(s, row, x, y, mon, xmin, xmax, pad_roi, vortex_roi, xexpr, yexpr, a
     then nb.data with the data operations."""
     yc = y
     for roi, func in ((pad_roi, globals()["pad_roi"]), (vortex_roi, globals()["vortex_roi"])):
-        if roi:
-            args = roi if isinstance(roi, dict) else {}
-            yc = func(s, **args)
-            row["roi"] = s.meta.get("roi", "")
+        if not roi:
+            continue
+        # a list makes several ROIs (e.g. ROI 2 to normalise by): Y is the first
+        for j, args in enumerate(roi if isinstance(roi, (list, tuple)) else [roi]):
+            args = args if isinstance(args, dict) else {}
+            name = func(s, **args)
+            if j == 0:
+                yc = name
+                row["roi"] = s.meta.get(_roi_meta(args.get("roi", 1)), "")
             if other is not None:  # combined on the same ROI
                 func(other, **args)
     return data(s, x, yc, mon, xmin=xmin, xmax=xmax, xexpr=xexpr, yexpr=yexpr, avg=avg,
@@ -1189,7 +1232,8 @@ def batch(path, scans=None, peaks="gauss", n=0, x=None, y=None, mon=None, xmin=N
     result instead ('previous result', for a slowly changing series).
     pad_roi=True or dict(center=(x, y), width=20), vortex_roi=True or
     dict(band=(lo, hi), elements="all"): the ROI sums of each scan are made and
-    fitted (y = that column).  xexpr, yexpr, avg, other, op: as nb.data.
+    fitted (y = that column); a list of dicts makes several, Y the first, e.g.
+    pad_roi=[dict(width=20), dict(width=40, roi=2)], mon="eiger_roi2".  xexpr, yexpr, avg, other, op: as nb.data.
     Returns a pandas DataFrame if pandas is installed, else a list of dicts."""
     import copy
 
