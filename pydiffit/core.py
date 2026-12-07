@@ -870,14 +870,42 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         other = self.var_use_vortex if which == "pad" else self.var_use_roi
         self._ticking = True
         try:
+            if on and not other.get():
+                self.remember_columns()  # no ROI in use until now: what to go back to
             if on and other.get():
                 other.set(False)
-            if which == "pad":
+            if not on and not other.get():  # no ROI makes Y any more
+                if which == "pad":
+                    self.roi_changed()
+                else:
+                    self.vortex_changed()
+                self.restore_columns()
+            elif which == "pad":
                 self.roi_changed(retake_y=True)
             else:
                 self.vortex_changed(retake_y=True)
         finally:
             self._ticking = False
+
+    def remember_columns(self):
+        """Y, monitor and error as they are before an ROI is switched on, and
+        whether each was picked by hand."""
+        self._columns_before_roi = {k: (self.cb[k].get(), k in self.user_cols)
+                                    for k in ("y", "mon", "err")}
+
+    def restore_columns(self):
+        """The ROI was switched off: Y, monitor and error go back to what they
+        were before it was switched on -- a hand-picked column if it was one,
+        else the scan's own default -- not left on ROI columns."""
+        before = getattr(self, "_columns_before_roi", None) or {}
+        self._columns_before_roi = None
+        for k in ("y", "mon", "err"):
+            value, by_hand = before.get(k, (None, False))
+            self.user_cols.discard(k)
+            if by_hand:
+                self.user_cols.add(k)
+                self.cb[k].set(value)  # kept by select_scan if the scan has it
+        self.select_scan()
 
     def roi_note(self):
         cx, cy, w, h = (int(round(v)) for v in self.roi_box())
@@ -1274,7 +1302,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         # and an infinite weight in the fit, so the floor is one count.
         scan.columns[name + "_err"] = (np.sqrt(np.maximum(values, 1.0)) if errors is None
                                        else np.maximum(np.asarray(errors, float), 1e-12))
-        scan.meta["error_column"] = name + "_err"  # the convention select_scan reads
+        # scan.meta["error_column"] is left alone: it is the scan's own default
+        # error column, which Y goes back to when the ROI is switched off (whoever
+        # shows the ROI column picks its _err explicitly)
         self.roi_columns[name] = kind
         return name
 

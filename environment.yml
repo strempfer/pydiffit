@@ -1,7 +1,8 @@
-# conda environment for pydiffit (macOS and Linux)
+# conda environment for pydiffit (macOS, Linux and Windows)
 #   conda env create -f environment.yml
 #   conda activate pydiffit
-#   ./pydiffit.sh            (or: python -m pip install -e .  and then: pydiffit)
+#   ./pydiffit.sh            (or: python -m pip install -e .  and then: pydiffit;
+#                             Windows: always the latter, or python -m pydiffit)
 name: pydiffit
 channels:
   - conda-forge

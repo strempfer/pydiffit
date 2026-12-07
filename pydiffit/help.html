@@ -97,14 +97,23 @@ assistant: Claude wrote the code following the author's design, requests and tes
 
 <h2 id="install">Installation</h2>
 <p>On GitHub at <a href="https://github.com/strempfer/pydiffit">github.com/strempfer/pydiffit</a> (public, no
-account needed). macOS and Linux, Python 3.9 or newer. A conda environment is recommended but not required;
-<code>pydiffit.sh</code> finds one named <code>pydiffit</code> by itself.</p>
+account needed). macOS, Linux and Windows, Python 3.9 or newer. A conda environment is recommended but not required;
+<code>pydiffit.sh</code> finds one named <code>pydiffit</code> by itself (macOS, Linux).</p>
 <h3 id="install-pip">pip (simplest)</h3>
 <pre>python -m pip install pydiffit          # "pydiffit[all]": with all optional packages
 pydiffit [file or folder]</pre>
 <p>Update with <code>python -m pip install --upgrade pydiffit</code>; the newest version from GitHub is
 <code>python -m pip install "git+https://github.com/strempfer/pydiffit.git"</code>. In conda, create the
 environment from <code>environment.yml</code> first.</p>
+<h3 id="install-windows">Windows</h3>
+<p>Install Python 3.9 or newer (<a href="https://www.python.org/downloads/">python.org</a>, ticking <i>Add python.exe
+to PATH</i>, or Miniforge/Anaconda), then in a Command Prompt or PowerShell (conda: the Miniforge or Anaconda
+Prompt):</p>
+<pre>python -m pip install "pydiffit[all]"
+pydiffit                                 # or: python -m pydiffit [file or folder]</pre>
+<p><code>pydiffit.sh</code> is for macOS and Linux; on Windows start it with <code>pydiffit</code> or
+<code>python -m pydiffit</code>, also from a git checkout (after <code>python -m pip install -e .</code>).
+<i>--install-desktop</i> (an application-menu entry) is Linux only. Shortcuts use <kbd>Ctrl</kbd>.</p>
 <h3 id="install-git">With git and conda (for development)</h3>
 <pre>git clone https://github.com/strempfer/pydiffit.git
 cd pydiffit

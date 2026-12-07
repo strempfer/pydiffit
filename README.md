@@ -22,6 +22,8 @@ Leave out `@v0.9.7` below to get the newest version on `main`.
     pydiffit [file or folder]
 
 Python 3.9 or newer; pip also installs PySide6 (Qt) and the other dependencies.
+Works on macOS, Linux and Windows. On Windows start it with `pydiffit` or
+`python -m pydiffit` (`pydiffit.sh` is for macOS and Linux).
 Update with `python -m pip install --upgrade pydiffit`. In a conda environment,
 create it from `environment.yml` first (see 1.) and then run pip.
 
@@ -30,7 +32,7 @@ create it from `environment.yml` first (see 1.) and then run pip.
     git clone https://github.com/strempfer/pydiffit.git
     cd pydiffit
     git checkout v0.9.7                           # optional: a released version
-    conda env create -f environment.yml           # macOS and Linux, once
+    conda env create -f environment.yml           # once
     conda activate pydiffit
     ./pydiffit.sh [file or folder]
 

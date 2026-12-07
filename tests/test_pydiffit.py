@@ -3997,3 +3997,56 @@ def test_nb_rois_2_to_4(tmp_path):
     assert np.allclose(sv.columns["vortex_roi"], (5 + 10) + (5 + 30))   # unchanged
     assert np.allclose(sv.columns["vortex_roi3"], 100)       # 100 bins of 1 count
     assert nb.vortex_show(sv, band=(1.98, 2.03), bands=[(0.5, 1.5)]) is not None
+
+
+def test_unticking_use_pad_roi_brings_back_y_and_monitor(monkeypatch, tmp_path):
+    """Switched off, the ROI leaves Y, monitor and error as they were before it
+    was switched on -- not on eiger_roi / eiger_roi2."""
+    folder = _roi_folder(tmp_path, frames=(1, 2), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(0,))
+    w.extra_rois = w.read_extra_rois(None)
+    try:
+        own = {k: w.cb[k].get() for k in ("y", "mon", "err")}
+        w.var_use_roi.set(True)
+        w.set_extra_roi("pad", 0, on=True)
+        w.extra_rois_changed("pad")
+        assert w.cb["y"].get() == "eiger_roi"
+        w.cb["mon"].set("eiger_roi2")                 # normalised by ROI 2, by hand
+        w.column_chosen("mon")
+        w.show_scan_index(1)
+        w.var_use_roi.set(False)
+        assert {k: w.cb[k].get() for k in ("y", "mon", "err")} == own
+        assert "mon" not in w.user_cols
+
+        # a column picked by hand before comes back as that column
+        labels = w.cb["y"]["values"]
+        mine = next(c for c in labels if c not in (own["y"], "eiger_roi", "eiger_roi2")
+                    and not c.endswith("_err"))
+        w.cb["y"].set(mine)
+        w.column_chosen("y")
+        w.var_use_roi.set(True)
+        assert w.cb["y"].get() == "eiger_roi"
+        w.var_use_roi.set(False)
+        assert w.cb["y"].get() == mine and "y" in w.user_cols
+    finally:
+        w.close()
+
+
+def test_unticking_use_vortex_roi_brings_back_y_and_monitor(monkeypatch, tmp_path):
+    _spectra_scan(tmp_path, 1, 21, 4)
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    w.extra_rois = w.read_extra_rois(None)
+    try:
+        own = {k: w.cb[k].get() for k in ("y", "mon", "err")}
+        w.var_vortex_lo.set("1.98"); w.var_vortex_hi.set("2.03")
+        w.var_use_vortex.set(True)
+        w.set_extra_roi("vortex", 0, on=True, values=(0.5, 1.5))
+        w.extra_rois_changed("vortex")
+        assert w.cb["y"].get() == "vortex_roi"
+        w.cb["mon"].set("vortex_roi2")
+        w.column_chosen("mon")
+        w.var_use_roi.set(True)                       # PAD instead: still an ROI in use
+        w.var_use_roi.set(False)                      # now none
+        assert {k: w.cb[k].get() for k in ("y", "mon", "err")} == own
+    finally:
+        w.close()
