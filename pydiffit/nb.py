@@ -29,21 +29,74 @@ from .readers import get_xy, list_scan_files, read_folder_file, temperature_colu
 NO_WIDTH = ("power", "powerbelow", "ba", "uf", "harm", "harmc", "kiessig")
 
 
+class Rows(list):
+    """A list of dicts (one per scan) that prints as a short table: the first and
+    last rows when there are many.  rows[k], len(rows), loops: as any list."""
+
+    SHOW = 10  # rows printed at each end
+
+    def __repr__(self):
+        if not self:
+            return "(no rows)"
+        keys = []
+        for r in self:
+            keys += [k for k in r if k not in keys]
+        keys = keys[:8]
+
+        def cell(v):
+            if isinstance(v, float):
+                return f"{v:.6g}"
+            v = str(v)
+            return v if len(v) <= 40 else v[:37] + "..."
+
+        rows = list(self)
+        cut = len(rows) > 2 * self.SHOW + 1
+        if cut:
+            rows = rows[:self.SHOW] + [None] + rows[-self.SHOW:]
+        cells = [[cell(r.get(k, "")) for k in keys] if r else ["..."] + [""] * (len(keys) - 1)
+                 for r in rows]
+        width = [max([len(k)] + [len(c[j]) for c in cells]) for j, k in enumerate(keys)]
+        line = lambda c: "  ".join(t.ljust(w) for t, w in zip(c, width)).rstrip()  # noqa: E731
+        out = [line(keys)] + [line(c) for c in cells]
+        if cut:
+            out.append(f"[{len(self)} rows]")
+        return "\n".join(out)
+
+
 def _table(rows):
-    """A pandas DataFrame when pandas is installed, else the list of dicts."""
+    """A pandas DataFrame when pandas is installed, else Rows (a list of dicts)."""
     try:
         import pandas as pd
     except ImportError:
-        return rows
+        return Rows(rows)
     return pd.DataFrame(rows)
 
 
 # ------------------------------------------------------------------ data
-def scans(path):
+def numbers(path):
+    """The scan numbers of a file or folder, sorted.  In a folder from the file
+    names alone: nothing is read, so it is quick for thousands of scans."""
+    if os.path.isdir(os.path.expanduser(path)):
+        index = _folder_index(path)
+        if index:
+            return sorted(index)
+    return sorted(scan_number(s, i) for i, s in enumerate(_scans(path)))
+
+
+def count(path):
+    """How many scans a file or folder holds (a folder: from the file names)."""
+    return len(numbers(path))
+
+
+def scans(path, scans=None, first=None, last=None):
     """The scans of a data file (SPEC, ASCII, HDF5/NeXus, FIO, MDA) or scan folder:
-    number, name, title, points, default columns and mean temperatures."""
+    number, name, title, points, default columns and mean temperatures.
+
+    scans: '740-760', 'start,end,step,...' or a list of numbers; first=n / last=n:
+    the first / last n scans (by number).  In a folder only these scans' files are
+    read; without any of them every file is read, which takes a while for 1000s."""
     rows = []
-    for i, s in enumerate(_scans(path)):
+    for i, s in _choose(path, scans, first, last):
         meta = getattr(s, "meta", {}) or {}
         row = {"number": scan_number(s, i), "name": s.name,
                "title": str(meta.get("title", "")),
@@ -64,6 +117,13 @@ def _folder_file(path, number):
     """In a scan folder, the file whose name holds `number` (scan_000742_master.hdf,
     name_00742.fio), or None: reading one file instead of the whole folder."""
     path = os.path.abspath(os.path.expanduser(path))
+    fn = _folder_index(path).get(int(number))
+    return os.path.join(path, fn) if fn else None
+
+
+def _folder_index(path):
+    """{scan number: file name} of a scan folder, from the names (cached)."""
+    path = os.path.abspath(os.path.expanduser(path))
     mtime = os.path.getmtime(path)
     hit = _files.get(path)
     if not hit or hit[0] != mtime:
@@ -73,18 +133,21 @@ def _folder_file(path, number):
             if m:
                 index.setdefault(int(m.group(1)), fn)
         hit = _files[path] = (mtime, index)
-    fn = hit[1].get(int(number))
-    return os.path.join(path, fn) if fn else None
+    return hit[1]
 
 
 def _load(path, scan):
     """(index or None, Scan) by number or name, see load."""
-    if os.path.isdir(os.path.expanduser(path)) and str(scan).strip().isdigit():
+    if os.path.isdir(os.path.expanduser(path)) and str(scan).strip().isdigit() \
+            and _folder_index(path):
+        # numbered scan files: that file only, never the whole folder
         f = _folder_file(path, int(scan))
-        if f:
-            for s in read_folder_file(f) or []:
-                if scan_number(s, 0) == int(scan):
-                    return None, s
+        got = read_folder_file(f) if f else []
+        for s in got if isinstance(got, list) else []:  # EMPTY: still being written
+            if scan_number(s, 0) == int(scan):
+                return None, s
+        raise ValueError(f"scan {scan!r} not found in {path}"
+                         + (" (no data yet)" if f else ""))
     scans = _scans(path)
     for i, s in enumerate(scans):
         if str(scan) in (s.name, s.name.split()[0] if s.name.split() else "") or \
@@ -440,6 +503,14 @@ class Fit:
         return self.add(kind or self.model.peaks[k - 1], c, 0.1 * h, 5 * abs(w),
                         link=k if link else None, fit=fit)
 
+    def clear(self, fit=False):
+        """Remove all peaks (Clear model): the data and the background stay, peaks
+        are then added with add(); fit=True fits the background alone.  Returns self."""
+        self.model.peaks = []
+        self.params = self.model.make_params(self.params)
+        self.result = None
+        return self.refit() if fit else self
+
     def remove(self, k):
         """Remove peak k (constraints pointing at it are dropped).  Fits again."""
         n = len(self.model.peaks)
@@ -535,6 +606,14 @@ def start_values(model, x, y, err, peaks="gauss", n=0, at=None):
     line for power/powerbelow, the fringe period for kiessig.  at = [x1, x2, ...]:
     one peak at each of these positions instead (height from the data there, width
     from the nearest peak found)."""
+    if peaks is None or (isinstance(peaks, (list, tuple)) and not peaks):
+        (b0, slope), _ = find_peak_guesses(x, y, 0, err=err)  # background only
+        model.peaks = []
+        params = model.make_params()
+        params["bg0"].value = float(b0)
+        if model.bg_order >= 1:
+            params["bg1"].value = float(slope)
+        return params
     explicit = isinstance(peaks, (list, tuple))
     if at is not None:
         at = [float(a) for a in np.atleast_1d(at)]
@@ -651,7 +730,8 @@ def fit(x, y=None, err=None, peaks="gauss", n=0, bg=1, method="leastsq", at=None
 
     peaks: a type ('gauss', 'lorentz', 'pvoigt', 'edge', 'atan', 'powerbelow',
     'kiessig', ...; see nb.peak_types()) with n peaks (0 = as many as found), or a
-    list of types, one per peak.  at=[x1, x2, ...]: start one peak at each position
+    list of types, one per peak; peaks=None: background only (add peaks with
+    Fit.add).  at=[x1, x2, ...]: start one peak at each position
     (as 'Add (click plot)'), instead of searching.  bg: 0 constant, 1 linear,
     2 quadratic.
     method: 'leastsq' or 'poisson' (y must be counts then).  err: default sqrt(|y|).
@@ -691,13 +771,59 @@ def fit(x, y=None, err=None, peaks="gauss", n=0, bg=1, method="leastsq", at=None
     return f.refit(fix=fix, **values)
 
 
+FUNCTIONS = """\
+Scans and data
+  nb.count(path)                      number of scans (folder: from the file names, instant)
+  nb.numbers(path)                    the scan numbers
+  nb.scans(path, scans, first, last)  table of scans: number, title, points, columns, T
+  nb.load(path, 742)                  one scan, by number or name
+  nb.data(s, x, y, mon, xmin, xmax)   x, y, err as in the window; other/op, average,
+                                      xexpr/yexpr, avg: data operations
+PAD and Vortex ROIs
+  nb.pad_roi(s, center, width)        PAD ROI sums -> column 'eiger_roi' / 'lamb_roi'
+  nb.pad_show(s, i, center, width)    frame i with the ROI box
+  nb.pad_frames(s)                    the frames (numpy, read lazily)
+  nb.vortex_roi(s, band, elements)    Vortex band sums -> column 'vortex_roi'
+  nb.vortex_show(s, i, band)          spectra per element against energy
+  nb.vortex_spectra(s)                the spectra (frames x elements x bins)
+Fits
+  nb.fit(x, y, e, peaks, n, at, bg)   start values (Estimate) and fit -> f; params=file:
+                                      start from saved parameters; peaks=None: background
+  nb.batch(path, scans, ...)          many scans -> one row per scan; start=f / file,
+                                      chain=True, pad_roi=, vortex_roi=
+  nb.peak_types()                     the peak types
+  nb.load_params(file)                a parameter file -> (model, parameters)
+  nb.functions()                      this list
+A fit f
+  f.report()  f.plot(logy)            peak table; data, fit, peaks, residual
+  f.values  f.errors  f.integrals     results (dicts, list); f.ok, f.redchi
+  f.row()  f.curve(x)  f.components() all in one dict; model on any x; each peak
+  f.add(kind, center)                 add a peak and fit (Add (click plot))
+  f.add_component(k)                  broad component under peak k, center tied
+  f.remove(k)  f.clear()              remove peak k; remove all peaks (Clear model)
+  f.set(name, value, vary, min, max, expr)   change a parameter; then f.refit()
+  f.refit(fix=[...], free=[...])      fit again with parameters held / freed
+  f.save(file)                        parameter file, also for the window
+  f.model  f.params  f.result         pydiffit model, lmfit parameters and result
+Details: help(nb.fit), help(nb.Fit.add), ... and the pydiffit help, Jupyter notebooks."""
+
+
+def functions():
+    """Print the functions of pydiffit.nb and the methods of a fit, one line each
+    (details: help(nb.fit), help(nb.Fit.add), ...)."""
+    print(FUNCTIONS)
+
+
 def peak_types():
     """{type: description} of the peak types nb.fit accepts."""
     return {k: v[0] for k, v in PEAK_TYPES.items() if k != "uf"}
 
 
 # ------------------------------------------------------------------ batch
-def _choose(path, which):
+def _choose(path, which, first=None, last=None):
+    if which is None and (first or last):
+        nums = numbers(path)
+        which = (nums[:int(first)] if first else []) + (nums[-int(last):] if last else [])
     if which is None:
         return list(enumerate(_scans(path)))
     if isinstance(which, str):
@@ -722,12 +848,13 @@ def _choose(path, which):
 def batch(path, scans=None, peaks="gauss", n=0, x=None, y=None, mon=None, xmin=None,
           xmax=None, bg=1, method="leastsq", temperature=None, start=None, chain=False,
           pad_roi=None, vortex_roi=None, xexpr="x", yexpr="y", avg=0, other=None, op="-",
-          **kw):
+          first=None, last=None, **kw):
     """Fit many scans the same way; one row per scan with its number, mean
     temperature and the fit values, the peaks matched across scans into tracks
     (p1 = leftmost, as the batch results window).
 
-    scans: list of numbers or names, 'a-b', or 'start,end,step,...'; default all.
+    scans: list of numbers or names, 'a-b', or 'start,end,step,...'; first=n /
+    last=n: the first / last n scans; default all.
     x, y, mon, xmin, xmax: columns and range as nb.data.  Without `start`: start
     values from each scan (peaks, n, bg, at, energy, qc ... as nb.fit).
     start=f (a Fit, or a parameter file): every scan starts from that model - its peaks, fixed
@@ -743,7 +870,7 @@ def batch(path, scans=None, peaks="gauss", n=0, x=None, y=None, mon=None, xmin=N
     rows = []
     prev = None
     start0 = _start(start) if start is not None else None
-    for i, s in _choose(path, scans):
+    for i, s in _choose(path, scans, first, last):
         row = {"scan": scan_number(s, i), "name": s.name}
         tcol = temperature or next(iter(temperature_columns(s)), None)
         if tcol and tcol in s.columns:

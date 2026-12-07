@@ -3662,3 +3662,58 @@ def test_nb_parameter_files_shared_with_window(tmp_path, monkeypatch):
     with open(tmp_path / "proc.json", "w") as fh:
         json.dump({"pydiffit_procedure": 1, "model": st}, fh)
     assert nb.load_params(tmp_path / "proc.json")[1]["p1_hwhm"].value == 0.123
+
+
+def test_nb_scans_selection_and_short_table(tmp_path, monkeypatch):
+    """nb.count / numbers from the file names of a folder (nothing read); nb.scans
+    with a range, first=, last= reads only those files (a scan without data is left
+    out, the folder is never read whole); a long table prints its ends only."""
+    from pydiffit import nb, readers
+
+    for k in range(1, 31):
+        _bluesky_file(tmp_path / f"scan_{k:06d}_master.hdf", "huber_euler_mu", 11, 10.0 + k,
+                      with_data=k != 5)
+    folder = str(tmp_path)
+    assert nb.count(folder) == 30 and nb.numbers(folder)[:3] == [1, 2, 3]
+    monkeypatch.setattr(nb, "_scans", lambda p: pytest.fail("whole folder read"))
+    rows = list(nb.scans(folder, last=3))
+    assert [r["number"] for r in rows] == [28, 29, 30]
+    rows = list(nb.scans(folder, "3-7"))
+    assert [r["number"] for r in rows] == [3, 4, 6, 7]  # 5 has no data yet
+    rows = list(nb.scans(folder, first=2, last=1))
+    assert [r["number"] for r in rows] == [1, 2, 30]
+    with pytest.raises(ValueError, match="not found"):
+        nb.load(folder, 99)
+    long = nb.Rows([{"number": k, "name": f"s{k}"} for k in range(50)])
+    text = repr(long)
+    assert "[50 rows]" in text and "..." in text and len(text.splitlines()) == 23
+    assert "s25" not in text and "s49" in text
+    assert len(repr(nb.Rows(long[:5])).splitlines()) == 6
+
+
+def test_nb_clear_background_only_and_function_list(capsys):
+    """f.clear() removes all peaks and keeps the background; peaks=None fits the
+    background alone; add() builds the model again; nb.functions() lists every
+    public function and Fit method it names."""
+    from pydiffit import nb
+
+    x, y, e = nb.data(nb.load(EXAMPLE_H5, 3))
+    f = nb.fit(x, y, e, n=2)
+    bg0 = f.values["bg0"]
+    f.clear()
+    assert f.model.peaks == [] and list(f.values) == ["bg0", "bg1"] and f.values["bg0"] == bg0
+    f.add("gauss", 30.06).add("lorentz", 31.1)
+    assert f.ok and f.model.peaks == ["gauss", "lorentz"]
+    g = nb.fit(x, y, e, peaks=None)
+    assert g.ok and g.model.peaks == [] and "pk type" in g.report()
+    g.add("gauss", 30.06)
+    assert g.values["p1_center"] == pytest.approx(30.06, abs=0.01)
+    nb.functions()
+    text = capsys.readouterr().out
+    public = [n for n in dir(nb) if callable(getattr(nb, n)) and not n.startswith("_")
+              and getattr(getattr(nb, n), "__module__", "") == "pydiffit.nb"
+              and n not in ("Fit", "Rows", "start_values", "average_points")]
+    assert all(f"nb.{n}(" in text for n in public), public
+    for m in ("report", "plot", "add", "add_component", "remove", "clear", "set", "refit",
+              "save", "row", "curve", "components"):
+        assert f"f.{m}(" in text

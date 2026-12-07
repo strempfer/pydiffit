@@ -546,7 +546,8 @@ you.</p>
 <h2 id="notebook">Jupyter notebooks</h2>
 <p><code>pydiffit.nb</code> does the fits of the window from Python, in a notebook or a script: the same readers,
 peak types, start values (<i>Estimate</i>) and fits. A worked example is
-<code>examples/pydiffit_notebook.ipynb</code> (in the git checkout). PAD and Vortex ROIs and the data operations
+<code>examples/pydiffit_notebook.ipynb</code> (in the git checkout); <code>nb.functions()</code> prints all functions,
+one line each, and <code>help(nb.fit)</code> the details of one. PAD and Vortex ROIs and the data operations
 are there too; only the simultaneous fit is not.</p>
 
 <h3 id="nb-kernel">Jupyter from another environment</h3>
@@ -572,7 +573,10 @@ s = nb.load("sample.spec", 63)             # scan #S 63
 folder = "/data/2026-3/TiSe2/data"
 s = nb.load(folder, 742)                   # scan_000742_master.hdf: only this file is read
 s = nb.load(folder, "scan_000742")         # the same, by name
-nb.scans(folder)                           # table of all scans: reads every file (a while for 1000s)
+nb.count(folder)                           # how many scans (from the file names: instant)
+nb.scans(folder, last=20)                  # the newest 20 scans; first=20: the first 20
+nb.scans(folder, "740-760")                # these scans only (also "start,end,step,..." or a list)
+nb.scans(folder)                           # all: reads every file, a while for 1000s
 
 list(s.columns)                            # column names; s.meta: metadata (md:energy, T_..., ...)
 x, y, e = nb.data(s)                       # the scan's default x, y, monitor
@@ -634,6 +638,8 @@ f.add("gauss", 10.5, hwhm=0.01, fit=False) # with a width, without fitting yet
 f.add_component(1)                         # broad component under peak 1, center tied to it (Add component)
 f.add_component(1, "lorentz", link=False)  # of another type, center free
 f.remove(3)                                # remove peak 3
+f.clear()                                  # remove all peaks (Clear model); then f.add(...)
+g = nb.fit(x, y, e, peaks=None)            # background only, peaks added by hand with g.add(...)
 f.refit(fix=["p1_hwhm"], p1_hwhm=0.02)     # hold p1_hwhm at 0.02 and fit
 f.refit(free=["p1_hwhm"])                  # fit it again
 f.set("p2_hwhm", expr="p1_hwhm")           # constraint: same width; also value=, vary=, min=, max=
@@ -660,7 +666,7 @@ rows = nb.batch(folder, "1077-1090", n=1, pad_roi=dict(center=(854, 506), width=
 rows = nb.batch(folder, "620-640", vortex_roi=dict(band=(5.75, 6.05)), other=ref, op="/")</pre>
 <table>
   <tr><th>Argument</th><th>Meaning</th></tr>
-  <tr><td><code>scans</code></td><td><code>"740-760"</code>, <code>"start,end,step,..."</code> (as <i>select</i>), a list of numbers or names; default all</td></tr>
+  <tr><td><code>scans</code>, <code>first</code>, <code>last</code></td><td><code>"740-760"</code>, <code>"start,end,step,..."</code> (as <i>select</i>), a list of numbers or names; <code>first=n</code> / <code>last=n</code>: the first / last n scans; default all</td></tr>
   <tr><td><code>x, y, mon, xmin, xmax</code></td><td>columns and fit range, as <code>nb.data</code> (default: each scan's columns, all points)</td></tr>
   <tr><td><code>peaks, n, at, bg, method, energy, qc</code></td><td>as <code>nb.fit</code>: a fresh estimate for each scan (<i>estimate before each fit</i>)</td></tr>
   <tr><td><code>start=f</code></td><td>every scan starts from the fit <code>f</code> (or a parameter file): its peaks, values, fixed parameters, limits and constraints, e.g. a tied component (<i>same start values</i>)</td></tr>
@@ -673,7 +679,7 @@ rows = nb.batch(folder, "620-640", vortex_roi=dict(band=(5.75, 6.05)), other=ref
 <code>peaks</code>, every parameter with <code>_err</code> and <code>p<i>k</i>_integral</code>. As in the
 <a href="#batchwin">batch results window</a>, peaks are matched across scans into tracks, p1 the leftmost. With
 pandas installed the result is a DataFrame (<code>rows.plot("temperature", "p1_center")</code>,
-<code>rows.to_csv(...)</code>), otherwise a list of dicts:</p>
+<code>rows.to_csv(...)</code>), otherwise a list of dicts, printed as a short table (first and last rows):</p>
 <pre>T = [r["temperature"] for r in rows]
 c = [r["p1_center"] for r in rows]
 plt.errorbar(T, c, [r["p1_center_err"] for r in rows], fmt="o")</pre>
