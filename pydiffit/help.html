@@ -70,6 +70,7 @@ ol li, ul li { margin: 3px 0; }
   <a href="#batch">Batch fitting</a>
   <a href="#batchwin">Batch results window</a>
   <a href="#ask">Ask Claude</a>
+  <a href="#notebook">Jupyter notebooks</a>
   <a href="#files">Saving and exporting</a>
   <a href="#plot">Plot</a>
   <a href="#keys">Shortcuts and settings</a>
@@ -287,8 +288,9 @@ height <i>h</i>, center <i>c</i> and width <i>w</i>, the half width at half maxi
   <tr><td><code>splitgauss</code></td><td>asymmetric Gaussian, half width w·(1 − a) left and w·(1 + a) right of c, a = <code>shape</code> (−0.9 … 0.9); w is the mean half width</td><td>as Gaussian</td></tr>
   <tr><td><code>edge</code></td><td>knife-edge scan: error-function step h/2·[1 + erf(√ln2·(x−c)/w)], the integral of a Gaussian beam of half width w; h &lt; 0 for a falling edge</td><td>|h|, the step</td></tr>
   <tr><td><code>atan</code></td><td>arctan step h·[½ + arctan((x−c)/w)/&pi;], e.g. an XAS absorption edge: the integral of a Lorentzian of half width w (core-hole lifetime); h &lt; 0 for a falling step</td><td>|h|, the step</td></tr>
+  <tr><td><code>kiessig</code></td><td>X-ray reflectivity of one film (Kiessig fringes), see below: c = thickness, w = roughness, <code>shape</code> = fringe contrast</td><td>&ndash;</td></tr>
 </table>
-<p><code>pvoigtf</code>, <code>pearson7</code> and <code>splitgauss</code> have a fourth parameter
+<p><code>pvoigtf</code>, <code>pearson7</code>, <code>splitgauss</code> and <code>kiessig</code> have a fourth parameter
 <code>p<i>k</i>_shape</code>, which can be fixed, bounded and plotted like the others.</p>
 <p><b>Knife-edge scans.</b> With type <code>edge</code>, <i>Estimate</i> finds every step (<i>N</i> = 0), e.g. both
 edges of a slit or wire, or the <i>N</i> largest; asking for more than there are splits the largest into a narrow and
@@ -298,6 +300,15 @@ a broad component (a beam with tails). <i>Add (click plot)</i> puts one edge at 
 <p><b>XAS edges.</b> <code>atan</code> (Lorentzian broadening) or <code>edge</code> (Gaussian): the height is the edge
 jump, the center the edge energy. Add a <code>lorentz</code> or <code>pvoigt</code> peak for the white line and use the
 background for the pre-edge slope. In the batch results the "integral" of a step is its height.</p>
+<p id="xrr"><b>X-ray reflectivity (film thickness).</b> <code>kiessig</code> fits the fringes of one film above the
+critical edge: h&middot;(0.1/q)<sup>4</sup>&middot;exp(&minus;q&sup2;w&sup2;)&middot;[1 + m&middot;cos(q&prime;c)],
+q&prime; = &radic;(q&sup2; &minus; q<sub>c</sub>&sup2;) the momentum transfer inside the film. c is the thickness (&Aring;),
+w a roughness (&Aring;), h the level at q = 0.1&nbsp;&Aring;<sup>&minus;1</sup>, m the contrast: negative for a film denser
+than the substrate (metal on Si), positive for a lighter one (polymer on Si). <i>Model &gt; XRR settings</i>: x as
+2&theta; (default), &theta; or q; the energy (0 = from each scan's energy column or <code>md:energy</code>); q<sub>c</sub>
+of the film (4&radic;(&pi;&rho;), e.g. Si 0.032, Ni 0.057, Au 0.079 &Aring;<sup>&minus;1</sup>). Set the fit range above about
+3&nbsp;q<sub>c</sub>, where the formula holds, and use log y to look at it; <i>Estimate</i> finds the thickness from the
+fringe period. Densities, the critical edge and multilayers need a full (Parratt) model, not yet in pydiffit.</p>
 <p>The report gives the integrated intensity with its error, including the height&ndash;width correlation.</p>
 
 <h2 id="peaks">Working with peaks</h2>
@@ -532,6 +543,132 @@ of the pydiffit environment:</p>
 Claude Code or other MCP clients. The open window's address is in <code>~/.pydiffit_gui.json</code>, readable only by
 you.</p>
 
+<h2 id="notebook">Jupyter notebooks</h2>
+<p><code>pydiffit.nb</code> does the fits of the window from Python, in a notebook or a script: the same readers,
+peak types, start values (<i>Estimate</i>) and fits. A worked example is
+<code>examples/pydiffit_notebook.ipynb</code> (in the git checkout). PAD and Vortex ROIs and the data operations
+are there too; only the simultaneous fit is not.</p>
+
+<h3 id="nb-data">Scans from a file or a folder</h3>
+<pre>from pydiffit import nb
+
+# a file with many scans: SPEC, HDF5/NeXus, ASCII, MDA
+nb.scans("sample.spec")                    # number, name, title, points, default columns, temperatures
+s = nb.load("sample.spec", 63)             # scan #S 63
+
+# a folder of scan files: Bluesky HDF5 (one scan per file), FIO
+folder = "/data/2026-3/TiSe2/data"
+s = nb.load(folder, 742)                   # scan_000742_master.hdf: only this file is read
+s = nb.load(folder, "scan_000742")         # the same, by name
+nb.scans(folder)                           # table of all scans: reads every file (a while for 1000s)
+
+list(s.columns)                            # column names; s.meta: metadata (md:energy, T_..., ...)
+x, y, e = nb.data(s)                       # the scan's default x, y, monitor
+x, y, e = nb.data(s, x="huber_euler_mu", y="eiger_stats2_total", mon="gI0", xmin=10.2, xmax=10.8)
+x, y, e = nb.data(s, mon="")               # no monitor; err="col" for an error column</pre>
+<p><code>nb.data</code> works as the window: sorted in x, y divided by the monitor, Poisson errors sqrt(counts)
+unless an error column is given. Your own arrays can be fitted directly.</p>
+
+<h3 id="nb-roi">PAD and Vortex ROIs</h3>
+<pre>s = nb.load(folder, 1077)
+nb.pad_show(s, 20)                         # frame 20 with the ROI box (default: saved ROI, else beam centre)
+nb.pad_show(s, 20, center=(854, 506), width=30)
+y = nb.pad_roi(s, center=(854, 506), width=30)   # -> "eiger_roi" ("lamb_roi"): a column of s, with errors
+x, y, e = nb.data(s, y="eiger_roi")
+st = nb.pad_frames(s)                      # the frames: st.n_frames, st.frame(i) (numpy), st.beam_center
+
+s = nb.load(folder, 620)
+nb.vortex_show(s, band=(5.75, 6.05))       # spectra per element against energy, band shaded; i=10: one frame
+y = nb.vortex_roi(s, band=(5.75, 6.05), elements="1-4")   # -> "vortex_roi", dead-time corrected per element
+cube = nb.vortex_spectra(s)                # cube.spectrum(i): elements x bins, bin k at (k + 0.5) x 10 eV</pre>
+<p>As <i>use PAD ROI</i> and <i>use Vortex ROI</i> in the window: hot pixels left out, the Vortex sums dead-time
+corrected element by element, errors carried along; without a band the tallest line &plusmn; 0.15 keV is used.
+A scan whose frames and points differ is refused.</p>
+
+<h3 id="nb-ops">Data operations</h3>
+<pre>x, y, e = nb.data(s, other=s2, op="-")     # difference of two scans (e.g. two helicities): + - * / avg append
+x, y, e = nb.data(s, other=s2, op="/")     # ratio
+x, y, e = nb.data(s, average=[s2, s3])     # point-by-point average (Average marked)
+x, y, e = nb.data(s, yexpr="y/1000", xexpr="x - 0.05")   # pocket calculator, errors carried through
+x, y, e = nb.data(s, avg=50)               # average adjacent points down to 50</pre>
+<p>Applied in the window's order: average of scans, combination, transform, point averaging, then the range
+<code>xmin</code>/<code>xmax</code>. The second scan is interpolated onto x where the points differ. Absorption from
+fluorescence: <code>pydiffit.dataops.mu_from_fluorescence</code>.</p>
+
+<h3 id="nb-fit">Fit one scan</h3>
+<pre>f = nb.fit(x, y, e)                        # Gaussians, as many as found (Estimate N = 0)
+f = nb.fit(x, y, e, "lorentz", n=2)        # the 2 strongest peaks
+f = nb.fit(x, y, e, ["gauss", "lorentz"])  # one peak of each type, in order of position
+f = nb.fit(x, y, e, "pvoigt", at=[10.45, 10.62])   # peaks started at these x, no search
+f = nb.fit(s, n=1)                         # a scan: its default columns
+f = nb.fit(x, y, e, "gauss", bg=0, method="poisson")   # constant background; y = counts
+
+print(f.report())                          # peak table as in the window: value±error, * fixed, = constrained
+f.plot(); f.plot(logy=True, resid=False)   # data, fit, background, peaks, residual (matplotlib)
+f.values["p1_center"], f.errors["p1_center"]
+f.integrals                                # [(integral, error), ...] per peak
+f.curve(xnew)                              # the model on any x
+f.row()                                    # all values in one dict, as a batch row</pre>
+<p>Parameter names as in the parameter table: <code>bg0 bg1 bg2</code>, <code>p1_height p1_center p1_hwhm</code>
+(<code>p1_shape</code> for <code>pvoigtf</code>, <code>pearson7</code>, <code>splitgauss</code>, <code>kiessig</code>).
+Types: <code>nb.peak_types()</code> (all of the <a href="#model">table</a> except <code>uf</code>); steps
+(<code>edge</code>, <code>atan</code>), power laws and <code>kiessig</code> get their own start values as in the window.
+Reflectivity: <code>nb.fit(tt, y, peaks="kiessig", energy=8, qc=0.057)</code> (x_unit "2theta", "theta" or "q";
+from a scan the energy is read from it).</p>
+
+<h3 id="nb-model">Change the model</h3>
+<pre>f.add("lorentz", 10.62)                    # add a peak at x = 10.62 and fit again (Add (click plot))
+f.add("gauss", 10.5, hwhm=0.01, fit=False) # with a width, without fitting yet
+f.add_component(1)                         # broad component under peak 1, center tied to it (Add component)
+f.add_component(1, "lorentz", link=False)  # of another type, center free
+f.remove(3)                                # remove peak 3
+f.refit(fix=["p1_hwhm"], p1_hwhm=0.02)     # hold p1_hwhm at 0.02 and fit
+f.refit(free=["p1_hwhm"])                  # fit it again
+f.set("p2_hwhm", expr="p1_hwhm")           # constraint: same width; also value=, vary=, min=, max=
+f.set("p1_center", min=10.4, max=10.5).refit()</pre>
+
+<h3 id="nb-params">Save and load parameters</h3>
+<pre>f.save("p742.json")                        # model + parameters, as File &gt; Save parameters
+f.save("p742.json", columns=("huber_euler_mu", "eiger_roi", "gI0", None))   # with the columns, for the window
+model, params = nb.load_params("p742.json")   # also a file saved in the window, or a procedure/session file
+g = nb.fit(x2, y2, e2, params="p742.json")  # fit other data from it (no estimate)
+g = nb.fit(x2, y2, e2, params=f)           # or from a fit in the notebook
+rows = nb.batch(folder, "740-760", start="p742.json")</pre>
+<p>The files are the window's parameter files: peaks, background order, values, fixed parameters, limits,
+constraints, resolution and XRR settings. A file saved in the notebook opens in the window with
+<i>File &gt; Load parameters</i>, and the other way round.</p>
+
+<h3 id="nb-batch">Batch run</h3>
+<pre>rows = nb.batch(folder, "740-760", "lorentz", n=1, xmin=10.2, xmax=10.8)
+rows = nb.batch("sample.spec", "1,20,1,40,60,2", "gauss")   # scan ranges start,end,step,...
+rows = nb.batch(folder, [742, 745, 750], at=[10.45])        # a list of scans; peaks at x
+rows = nb.batch(folder, "740-760", start=f)                 # every scan from the model f
+rows = nb.batch(folder, "740-760", start=f, chain=True)     # each from the previous result
+rows = nb.batch(folder, "1077-1090", n=1, pad_roi=dict(center=(854, 506), width=30))
+rows = nb.batch(folder, "620-640", vortex_roi=dict(band=(5.75, 6.05)), other=ref, op="/")</pre>
+<table>
+  <tr><th>Argument</th><th>Meaning</th></tr>
+  <tr><td><code>scans</code></td><td><code>"740-760"</code>, <code>"start,end,step,..."</code> (as <i>select</i>), a list of numbers or names; default all</td></tr>
+  <tr><td><code>x, y, mon, xmin, xmax</code></td><td>columns and fit range, as <code>nb.data</code> (default: each scan's columns, all points)</td></tr>
+  <tr><td><code>peaks, n, at, bg, method, energy, qc</code></td><td>as <code>nb.fit</code>: a fresh estimate for each scan (<i>estimate before each fit</i>)</td></tr>
+  <tr><td><code>start=f</code></td><td>every scan starts from the fit <code>f</code> (or a parameter file): its peaks, values, fixed parameters, limits and constraints, e.g. a tied component (<i>same start values</i>)</td></tr>
+  <tr><td><code>chain=True</code></td><td>with <code>start</code>: each scan starts from the previous good result (<i>previous result</i>), for a slowly changing series</td></tr>
+  <tr><td><code>pad_roi</code>, <code>vortex_roi</code></td><td><code>True</code> or the arguments of <code>nb.pad_roi</code> / <code>nb.vortex_roi</code> as a dict: the ROI sums of each scan are made and fitted; the row gets <code>roi</code></td></tr>
+  <tr><td><code>xexpr, yexpr, avg, other, op</code></td><td>data operations, as <code>nb.data</code></td></tr>
+  <tr><td><code>temperature</code></td><td>column whose mean is given per scan (default: the first temperature column)</td></tr>
+</table>
+<p>One row per scan: <code>scan</code>, <code>name</code>, <code>temperature</code>, <code>ok</code>, <code>redchi</code>,
+<code>peaks</code>, every parameter with <code>_err</code> and <code>p<i>k</i>_integral</code>. As in the
+<a href="#batchwin">batch results window</a>, peaks are matched across scans into tracks, p1 the leftmost. With
+pandas installed the result is a DataFrame (<code>rows.plot("temperature", "p1_center")</code>,
+<code>rows.to_csv(...)</code>), otherwise a list of dicts:</p>
+<pre>T = [r["temperature"] for r in rows]
+c = [r["p1_center"] for r in rows]
+plt.errorbar(T, c, [r["p1_center_err"] for r in rows], fmt="o")</pre>
+<p>Beyond this, <code>f.model</code> (the pydiffit <code>FitModel</code>), <code>f.params</code> and <code>f.result</code>
+(lmfit) are at hand. The window itself can also be driven from a notebook: <code>%gui qt</code>, then
+<code>from pydiffit.gui_qt import make_app; w = make_app()</code>.</p>
+
 <h2 id="files">Saving and exporting</h2>
 <table>
   <tr><th>Menu item</th><th>Result</th></tr>
@@ -664,6 +801,7 @@ It comes as is, without warranty. The full text is in the file <code>LICENSE</co
   <tr><td>Dec 2026</td><td>pydiffit 0.9.4: <a href="#images">Lambda detector images</a>, the ROI column named after the detector (<code>eiger_roi</code>, <code>lamb_roi</code>); blue scans checked once read; detectors told apart by what their files hold, so Vortex and position-stream files are never taken for images; hot pixels count as unmeasured; autoscaling from the measured pixels, for near-empty photon-counting frames; a batch on the ROI also refuses scans whose frames and points differ.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.5: README brought up to date (peak type <code>atan</code>, Stokes fit, averaging, simultaneous fit, absorption from fluorescence, Ask Claude, the diffit command table); diffit command list in the help corrected.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.6: <a href="#mda">EPICS scan files</a> (.mda, 1-D scans); <a href="#spectra">fluorescence spectra</a> of multi-element detectors (Vortex, 1, 4 or 7 elements): spectra per element against energy, an energy band as ROI, dead-time corrected sums as a column (<kbd>Ctrl</kbd>+<kbd>E</kbd>); <i>use Vortex ROI</i> beside <i>use PAD ROI</i>, for fits and batch runs (the batch <i>ROI</i> chooses PAD or Vortex); scans coloured by the detector files they have; <i>PAD</i> for the Eiger and Lambda throughout, as the Vortex is a detector too; a taller scan list (<kbd>Up</kbd>/<kbd>Down</kbd> step through it).</td></tr>
+  <tr><td>Dec 2026</td><td>pydiffit 0.9.7: peak type <code>kiessig</code> for <a href="#xrr">X-ray reflectivity</a>: the thickness of a film from its Kiessig fringes, x as 2&theta;, &theta; or q (<i>Model &gt; XRR settings</i>), the energy from each scan; <a href="#notebook"><code>pydiffit.nb</code></a> for Jupyter notebooks and scripts, with an example notebook.</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
 corrections, so results can be compared with fits made with the Fortran program.</p>

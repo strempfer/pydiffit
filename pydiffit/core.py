@@ -58,7 +58,7 @@ from .procedure import ProcedureMixin
 from .session import SessionMixin
 from .dataops import (COMBINE_OPS, average, average_scans, combine, mu_from_fluorescence,
                       tabulated_mu, transform)
-from .estimate import edge_guess, edge_guesses, find_peak_guesses, power_guess
+from .estimate import edge_guess, edge_guesses, find_peak_guesses, kiessig_guess, power_guess
 from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, STEP_RISE, STEP_TYPES, FitModel,
                      atan_derivative, compile_user_function, edge_derivative,
                      peak_suffixes, summation)
@@ -1405,6 +1405,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         if len(self.x) == 0:
             self.set_status("no valid points")
             return
+        from .spectra import incident_kev
+        self.model.xrr.energy_scan = incident_kev(self.scan) or 0.0  # XRR: q from 2theta
         self.update_ops_label()
         self._overlay = self.selection_overlay()
         xmin, xmax = self.get_range()
@@ -1676,6 +1678,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             self.edge_start(k, center)
         if kind in ("power", "powerbelow") and height is None and self.x is not None:
             self.apply_power_guess(k, center)
+        if kind == "kiessig" and self.x is not None:
+            self.apply_kiessig_guess(k)
         if link_to:
             self.params[f"p{k}_center"].set(expr=f"p{link_to}_center")
         self.result = None
@@ -1716,6 +1720,36 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         if g is None:
             return False
         vals = dict(zip((f"p{k}_height", f"p{k}_center", f"p{k}_hwhm"), g))
+        if len(self.model.peaks) == 1:
+            vals.update(bg0=0.0, bg1=0.0, bg2=0.0)
+        for name, v in vals.items():
+            par = self.params[name]
+            if par.vary and not par.expr:
+                par.value = v
+        return True
+
+    def xrr_missing(self):
+        """Why reflectivity x cannot be turned into q (no energy), else ''."""
+        if self.model.xrr.ready():
+            return ""
+        return ("XRR: the X-ray energy is not known (no energy column or md:energy in "
+                "this scan). Give it in Model > XRR settings.")
+
+    def apply_kiessig_guess(self, k):
+        """Start values of the reflectivity film k (estimate.kiessig_guess) from the fit
+        range: level, thickness, roughness and fringe contrast; for a single peak the
+        background starts at zero.  Returns False (status message) if not possible."""
+        if self.xrr_missing():
+            self.set_status(self.xrr_missing())
+            return False
+        m = self.mask()
+        x = self.model.xrr
+        g = kiessig_guess(x.q(self.x[m]), self.y[m], x.qc, err=self.e[m])
+        if g is None:
+            self.set_status("Estimate: no fringes found above the critical edge "
+                            f"(qc = {fmt(x.qc)} 1/A; needs 8 positive points).")
+            return False
+        vals = dict(zip((f"p{k}_height", f"p{k}_center", f"p{k}_hwhm", f"p{k}_shape"), g))
         if len(self.model.peaks) == 1:
             vals.update(bg0=0.0, bg1=0.0, bg2=0.0)
         for name, v in vals.items():
@@ -1876,6 +1910,16 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             self.params = self.model.make_params()
             if not self.apply_power_guess(1):
                 self.set_status("Estimate: no power law found (needs 3 positive points).")
+                return
+        elif kind == "kiessig":  # reflectivity of one film
+            if self.xrr_missing():
+                if not quiet:
+                    messagebox.showinfo("Estimate", self.xrr_missing())
+                self.set_status(self.xrr_missing())
+                return
+            self.model.peaks = [kind]
+            self.params = self.model.make_params()
+            if not self.apply_kiessig_guess(1):
                 return
         elif kind in STEP_TYPES:  # knife-edge scan, XAS edge: estimated as steps
             lo, guesses = edge_guesses(self.x[m], self.y[m], n, err=self.e[m],
@@ -2039,6 +2083,11 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         if m.sum() <= nvary:
             if not quiet:
                 messagebox.showerror("Fit", "Not enough points in the fit range.")
+            return None
+        if "kiessig" in self.model.peaks and self.xrr_missing():
+            if not quiet:
+                messagebox.showerror("Fit", self.xrr_missing())
+            self.set_status(self.xrr_missing())
             return None
         method = METHODS[self.cb_method.get()]
         if method == "poisson" and self.counts is None:
@@ -2240,7 +2289,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             txt += "*"
         return txt
 
-    NO_WIDTH = ("power", "powerbelow", "ba", "uf", "harm", "harmc")  # w is not a width
+    NO_WIDTH = ("power", "powerbelow", "ba", "uf", "harm", "harmc",
+                "kiessig")  # w is not a width
 
     def fit_warnings(self):
         """Signs that the last fit is not trustworthy, as short texts for the report."""
@@ -2324,6 +2374,13 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                       for k, kind in enumerate(self.model.peaks, start=1) if kind in SHAPE_PARAMS]
             if shapes:
                 lines.append("shape: " + ",  ".join(shapes))
+            for k, kind in enumerate(self.model.peaks, start=1):
+                if kind == "kiessig":
+                    lines.append(f"p{k} XRR film: thickness = {self.pm(P[f'p{k}_center'])} A,"
+                                 f"  roughness = {self.pm(P[f'p{k}_hwhm'])} A,"
+                                 f"  contrast = {self.pm(P[f'p{k}_shape'])}")
+            if "kiessig" in self.model.peaks:
+                lines.append(self.xrr_note())
         bg = [f"bg{i} = {self.pm(P[f'bg{i}'])}" for i in range(self.model.bg_order + 1)]
         lines.append("background: " + ",  ".join(bg) + f"   (in powers of x - xl, xl = {fmt(self.model.xl)})")
         xmin, xmax = self.get_range()
@@ -2641,6 +2698,49 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.refresh_tree()
         self.redraw()
 
+    XRR_UNITS = {"2theta": "2theta (deg)", "theta": "theta (deg)", "q": "q (1/A)"}
+
+    def xrr_note(self):
+        """One line on how x becomes q for the reflectivity peaks."""
+        x = self.model.xrr
+        unit = self.XRR_UNITS.get(x.x_unit, x.x_unit)
+        if x.x_unit == "q":
+            src = ""
+        elif x.energy_kev > 0:
+            src = f",  E = {fmt(x.energy_kev)} keV (set)"
+        elif x.energy_scan > 0:
+            src = f",  E = {fmt(round(x.energy_scan, 5))} keV (scan)"
+        else:
+            src = ",  E unknown"
+        return f"XRR: x = {unit}{src},  qc = {fmt(x.qc)} 1/A"
+
+    def xrr_dialog(self):
+        x = self.model.xrr
+        names = list(self.XRR_UNITS.values())
+        d = FormDialog(self, "XRR settings (peak type 'kiessig')", [
+            ("x is", (self.XRR_UNITS.get(x.x_unit, names[0]), names)),
+            ("X-ray energy in keV (0 = from each scan)", fmt(x.energy_kev) or "0"),
+            ("critical q of the film, qc (1/A)", fmt(x.qc)),
+        ], note="q = 4 pi sin(theta) / lambda, lambda = 12.398 / E[keV]. Energy 0: the "
+                "scan's energy column or md:energy. qc = 4 sqrt(pi rho), rho the film's "
+                "scattering length density: e.g. Si 0.032, Ni 0.057, Au 0.079, "
+                "polymers about 0.022 1/A.")
+        if not d.result:
+            return
+        try:
+            unit = next(k for k, v in self.XRR_UNITS.items() if v == d.result[0])
+            energy, qc = float(d.result[1] or 0), float(d.result[2] or 0)
+            if energy < 0 or qc < 0:
+                raise ValueError("energy and qc must not be negative")
+        except (ValueError, StopIteration) as exc:
+            messagebox.showerror("XRR settings", str(exc))
+            return
+        x.x_unit, x.energy_kev, x.qc = unit, energy, qc
+        self.result = None
+        self.refresh_tree()
+        self.redraw()
+        self.set_status(self.xrr_missing() or self.xrr_note())
+
     def corr_dialog(self):
         c = self.model.corr
         ff = list(c.ff_coeffs) if len(c.ff_coeffs) == 7 else [""] * 7
@@ -2893,6 +2993,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             "hw": self.model.hw,
             "uf_expr": self.model.uf_expr,
             "udfa": list(self.model.udfa),
+            "xrr": self.model.xrr.to_dict(),
             "range": self.get_range(),
             "excluded": self.excluded,
             "columns": self.current_columns(),
@@ -2929,6 +3030,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.model.hw = st["hw"]
         self.model.uf_expr = st.get("uf_expr", self.model.uf_expr)
         self.model.udfa = tuple(st.get("udfa", self.model.udfa))
+        self.model.xrr.update(st.get("xrr"))
         self.excluded = [tuple(e) for e in st.get("excluded", [])]
         self.cb_bg.set(BG_NAMES[self.model.bg_order])
         self.var_hw.set(fmt(self.model.hw) or "0")
@@ -3011,7 +3113,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         row["_state"] = {"peaks": list(self.model.peaks), "bg_order": self.model.bg_order,
                          "hw": self.model.hw, "params": self.params.dumps(),
                          "range": self.get_range(), "excluded": list(self.excluded),
-                         "columns": self.current_columns()}
+                         "columns": self.current_columns(), "xrr": self.model.xrr.to_dict()}
+        if "kiessig" in self.model.peaks and self.model.xrr.x_unit != "q":
+            row["xrr_energy"] = self.model.xrr.energy()  # keV, q of this scan's fit
         return row
 
     def show_batch_result(self, row):
@@ -3030,6 +3134,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             self.model.peaks = list(st["peaks"])
             self.model.bg_order = st["bg_order"]
             self.model.hw = st["hw"]
+            self.model.xrr.update(st.get("xrr"))
             self.cb_bg.set(BG_NAMES[self.model.bg_order])
             self.var_hw.set(fmt(self.model.hw) or "0")
             if st["range"][0] is not None:
@@ -3067,6 +3172,11 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         m = self.mask()
         if m.sum() < 3:
             return False
+        if "kiessig" in self.model.peaks:  # reflectivity: its own start values, no peaks
+            ok = [self.apply_kiessig_guess(k) for k, kind in enumerate(self.model.peaks, 1)
+                  if kind == "kiessig"]
+            self.params.update_constraints()
+            return all(ok)
         n = len(self.model.peaks)
         p = self.params
         free = [k for k in range(1, n + 1) if not p[f"p{k}_center"].expr]
@@ -3111,6 +3221,12 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.params = copy.deepcopy(start)
         self.model.peaks = list(start_peaks)
         kinds = set(start_peaks) if start_peaks else {self.cb_type.get()}
+        if "kiessig" in kinds:  # reflectivity: same model, start values from this scan
+            if start_peaks:
+                self.reestimate()
+            else:
+                self.estimate(quiet=True, keep=False)
+            return
         step = next(iter(kinds)) if len(kinds) == 1 and kinds <= set(STEP_TYPES) else None
         if step:  # knife-edge or XAS series: count and estimate steps, not peaks
             lo, guesses = edge_guesses(self.x[m], self.y[m], nfix, err=self.e[m],

@@ -111,6 +111,61 @@ def ba(x, h, c, w):
     return h * f1 + w * f2
 
 
+HC_KEV_A = 12.398420  # h c in keV Angstrom: lambda = HC_KEV_A / E
+
+
+def x_to_q(x, unit="2theta", energy_kev=0.0):
+    """Momentum transfer q (1/A) of x in degrees 2theta or theta (needs the energy)
+    or already q.  NaN when the energy is unknown."""
+    x = np.asarray(x, float)
+    if unit == "q":
+        return x
+    if not energy_kev or energy_kev <= 0:
+        return np.full_like(x, np.nan)
+    theta = np.radians(x / 2 if unit == "2theta" else x)
+    return 4 * np.pi * np.sin(theta) * energy_kev / HC_KEV_A
+
+
+def kiessig(q, h, c, w, m, qc=0.0):
+    """Reflectivity of one film above the critical edge (q in 1/A):
+    h (0.1/q)^4 exp(-q^2 w^2) [1 + m cos(q' c)], q' = sqrt(q^2 - qc^2) the momentum
+    transfer inside the film.  h = level at q = 0.1/A, c = thickness (A),
+    w = roughness (A), m = fringe contrast (< 0: film denser than the substrate)."""
+    q = np.asarray(q, float)
+    qp = np.sqrt(np.clip(q**2 - qc**2, 0, None))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        y = h * (0.1 / q) ** 4 * np.exp(-(q * w) ** 2) * (1 + m * np.cos(qp * c))
+    return np.where(q > 0, y, np.nan)  # no reflectivity model at q <= 0
+
+
+@dataclass
+class XRRSettings:
+    """x axis of the reflectivity ('kiessig') peaks: unit '2theta', 'theta' or 'q';
+    energy in keV (0 = from each scan, energy_scan); qc = critical q of the film."""
+
+    x_unit: str = "2theta"
+    energy_kev: float = 0.0
+    qc: float = 0.0318  # silicon
+    energy_scan: float = 0.0  # set when a scan is loaded
+
+    def energy(self):
+        return self.energy_kev if self.energy_kev > 0 else self.energy_scan
+
+    def q(self, x):
+        return x_to_q(x, self.x_unit, self.energy())
+
+    def ready(self):
+        return self.x_unit == "q" or self.energy() > 0
+
+    def to_dict(self):
+        return {"x_unit": self.x_unit, "energy_kev": self.energy_kev, "qc": self.qc}
+
+    def update(self, d):
+        for k in ("x_unit", "energy_kev", "qc"):
+            if d and k in d:
+                setattr(self, k, d[k] if k == "x_unit" else float(d[k]))
+
+
 def convolve_resolution(func, x, h, c, w, hw):
     """Convolve ``func`` with a unit-area Gaussian of HWHM ``hw``.
 
@@ -145,6 +200,7 @@ PEAK_TYPES = {
                    lambda h, w, s: h * w * np.sqrt(np.pi / LN2)),
     "edge": ("Knife edge: erf step, beam FWHM = 2 hwhm", edge, False, lambda h, w: abs(h)),
     "atan": ("Arctan step (XAS edge), Lorentzian hwhm", atan_step, False, lambda h, w: abs(h)),
+    "kiessig": ("XRR film: Kiessig fringes, center = thickness", kiessig, False, None),
     "uf": ("User function (expression)", None, False, None),
 }
 
@@ -165,6 +221,7 @@ SHAPE_PARAMS = {
     "pvoigtf": ("eta", 0.5, 0.0, 1.0),
     "pearson7": ("m", 1.5, 0.51, 50.0),
     "splitgauss": ("asymmetry", 0.0, -0.9, 0.9),
+    "kiessig": ("contrast", 0.5, -1.0, 1.0),
 }
 
 
@@ -267,6 +324,7 @@ class FitModel:
     uf_expr: str = "h*exp(-(x-c)/w)"  # diffit default user function: exponential
     udfa: tuple = (0.0,) * 10  # u1..u10
     corr: Corrections = field(default_factory=Corrections)
+    xrr: XRRSettings = field(default_factory=XRRSettings)
 
     # ---- parameters -------------------------------------------------
     def make_params(self, old=None):
@@ -276,8 +334,8 @@ class FitModel:
             p.add(f"bg{i}", value=0.0, vary=i <= self.bg_order)
         for k, kind in enumerate(self.peaks):
             pre = f"p{k + 1}_"
-            p.add(pre + "height", value=1.0)
-            p.add(pre + "center", value=0.0)
+            p.add(pre + "height", value=1.0, min=0 if kind == "kiessig" else -np.inf)
+            p.add(pre + "center", value=0.0, min=0 if kind == "kiessig" else -np.inf)
             p.add(pre + "hwhm", value=0.1, min=0 if kind not in ("power", "powerbelow", "ba", "uf") else -np.inf)
             if kind in SHAPE_PARAMS:
                 _, v0, lo, hi = SHAPE_PARAMS[kind]
@@ -345,7 +403,9 @@ class FitModel:
             y = func(x, h, c, w, self.udfa)
         else:
             _, func, conv, _ = PEAK_TYPES[kind]
-            if kind in SHAPE_PARAMS:
+            if kind == "kiessig":
+                y = func(self.xrr.q(x), h, c, w, params[pre + "shape"].value, self.xrr.qc)
+            elif kind in SHAPE_PARAMS:
                 y = func(x, h, c, w, params[pre + "shape"].value)
             elif conv:
                 y = convolve_resolution(func, x, h, c, w, self.hw)

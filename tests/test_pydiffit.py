@@ -3288,3 +3288,377 @@ def test_spectra_unticked_elements_vanish_and_sum_adds_the_ticked(monkeypatch, t
         if w.spectra_window is not None:
             w.spectra_window.close()
         w.close()
+
+
+# ------------------------------------------------------------------ X-ray reflectivity
+def _parratt(q, slds, d, sigma):
+    """Reference reflectivity (Parratt recursion, Nevot-Croce roughness), independent
+    of pydiffit: slds (1e-6/A^2, complex: absorption as +imag) from the ambient down to
+    the substrate, d the thicknesses (A, ambient and substrate unused), sigma[j] the
+    roughness of interface j / j+1."""
+    s = np.asarray(slds, complex)
+    k = np.sqrt((q[:, None] / 2) ** 2 - 4e-6 * np.pi * (s.real - 1j * s.imag)[None, :] + 0j)
+    r = np.zeros(len(q), complex)
+    for j in range(len(s) - 2, -1, -1):
+        rj = (k[:, j] - k[:, j + 1]) / (k[:, j] + k[:, j + 1]) \
+            * np.exp(-2 * k[:, j] * k[:, j + 1] * sigma[j] ** 2)
+        ph = np.exp(2j * k[:, j + 1] * d[j + 1]) if j + 1 < len(s) - 1 else 1.0
+        r = (rj + r * ph) / (1 + rj * r * ph)
+    return np.abs(r) ** 2
+
+
+def _xrr_film(film_sld, d, rough=(3.0, 3.0), energy=8.0, counts=1e7, seed=1):
+    """2theta (deg), counts of a film on silicon at `energy` keV; the film's qc."""
+    tt = np.linspace(0.1, 8, 2000)
+    q = 4 * np.pi * np.sin(np.radians(tt / 2)) * energy / 12.39842
+    R = _parratt(q, [0, film_sld, 20.07 + 0.46j], [0, d, 0], rough)
+    y = np.random.default_rng(seed).poisson(R * counts).astype(float)
+    return tt, q, y, 4 * np.sqrt(np.pi * film_sld.real * 1e-6)
+
+
+def test_xrr_q_and_formula():
+    """x -> q for 2theta, theta and q; the Kiessig formula: level at q = 0.1, period
+    2 pi / thickness in q' = sqrt(q^2 - qc^2) (not in q), Gaussian roughness damping."""
+    from pydiffit.models import XRRSettings, kiessig, x_to_q
+
+    q = x_to_q(np.array([1.0, 2.0]), "2theta", 8.0)
+    assert q == pytest.approx(4 * np.pi * np.sin(np.radians([0.5, 1.0])) * 8 / 12.39842)
+    assert x_to_q(np.array([0.5, 1.0]), "theta", 8.0) == pytest.approx(q)
+    assert x_to_q(q, "q") is not None and np.all(x_to_q(q, "q") == q)
+    assert np.all(np.isnan(x_to_q(np.array([1.0]), "2theta", 0.0)))
+    s = XRRSettings()
+    assert not s.ready() and s.energy() == 0
+    s.energy_scan = 8.0
+    assert s.ready() and s.q(np.array([1.0]))[0] == pytest.approx(q[0])
+    s.energy_kev = 10.0  # set by hand: wins over the scan
+    assert s.energy() == 10.0
+    assert kiessig(np.array([0.1]), 5.0, 300, 0, 0.0)[0] == pytest.approx(5.0)
+    qc, d = 0.03, 250.0
+    q1 = 0.15
+    q2 = np.sqrt((np.sqrt(q1**2 - qc**2) + 2 * np.pi / d) ** 2 + qc**2)  # next maximum
+    f = kiessig(np.array([q1, q2]), 1.0, d, 0, 0.5, qc) * (np.array([q1, q2]) / 0.1) ** 4
+    assert f[0] == pytest.approx(f[1])
+    assert kiessig(np.array([0.2]), 1.0, d, 5.0, 0.0)[0] == pytest.approx(
+        (0.1 / 0.2) ** 4 * np.exp(-1.0))
+    assert np.isnan(kiessig(np.array([0.0]), 1.0, d, 1.0, 0.5)[0])
+
+
+@pytest.mark.parametrize("film,d", [(9.5 + 0.01j, 300.0), (64 + 1j, 100.0), (64 + 1j, 800.0),
+                                    (124 + 13j, 300.0)])
+def test_xrr_kiessig_guess_parratt(film, d):
+    """On exact (Parratt) reflectivity of polymer, Ni-like and Au-like films on Si,
+    above 3 qc: the estimate alone gives the thickness within 1 %, with the
+    contrast negative for films denser than the substrate, positive for lighter."""
+    from pydiffit.estimate import kiessig_guess
+
+    tt, q, y, qcf = _xrr_film(film, d)
+    sel = (q > 3 * max(qcf, 0.0318)) & (y >= 10)
+    h, dd, w, m = kiessig_guess(q[sel], y[sel], qcf, np.sqrt(y[sel]))
+    assert dd == pytest.approx(d, rel=0.01)
+    assert (m < 0) == (film.real > 20.07) and 0 < w < 8 and h > 0
+
+
+def test_xrr_fit_in_window(monkeypatch):
+    """Type 'kiessig' in the window: no energy -> a clear message and no fit; with
+    md:energy, Estimate + FIT on 2theta data give the thickness; the report shows the
+    film line and no width warning; settings survive state_dict and the batch row."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+    from pydiffit.readers import Scan
+
+    shown = []
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: shown.append(a))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)  # keep ~/.pydiffit.json
+    tt, q, y, qcf = _xrr_film(64 + 1j, 300.0, rough=(4.0, 3.0))
+    w = make_app()
+    try:
+        w.add_derived_scan(Scan("xrr", {"tth": tt, "I": y}, default_x="tth", default_y="I"))
+        w.cb_type.set("kiessig")
+        w.var_xmin.set("2.2")  # above 3 qc of the film
+        w.var_xmax.set("7")
+        w.change_range(draw=False)
+        w.range_user = True
+        w.estimate()
+        assert shown and "energy is not known" in shown[-1][-1] and not w.model.peaks
+        w.model.xrr.qc = qcf
+        w.model.xrr.energy_kev = 8.0
+        w.estimate(quiet=True)
+        assert w.model.peaks == ["kiessig"]
+        assert w.params["p1_center"].value == pytest.approx(300, rel=0.1)
+        res = w.do_fit(quiet=True)
+        assert res.success and w.params["p1_center"].value == pytest.approx(300, rel=0.01)
+        assert w.params["p1_shape"].value < 0  # Ni-like film denser than Si
+        rep = w.report_text()
+        assert "XRR film: thickness = 30" in rep and "E = 8 keV (set)" in rep
+        assert "width below" not in rep
+        st = w.state_dict()
+        assert st["xrr"] == {"x_unit": "2theta", "energy_kev": 8.0, "qc": qcf}
+        row = w.result_row(w.scan, 0)
+        assert row["xrr_energy"] == 8.0 and row["_state"]["xrr"]["qc"] == qcf
+        w.model.xrr.update({"x_unit": "q", "energy_kev": 0.0, "qc": 0.02})
+        w.apply_model_state(st)
+        assert w.model.xrr.x_unit == "2theta" and w.model.xrr.energy_kev == 8.0
+        # energy from the scan's metadata (0 = from each scan)
+        w.model.xrr.energy_kev = 0.0
+        w.add_derived_scan(Scan("xrr2", {"tth": tt, "I": y}, default_x="tth",
+                                default_y="I", meta={"md:energy": 8000.0}))
+        assert w.model.xrr.energy_scan == pytest.approx(8.0)
+        assert "E = 8 keV (scan)" in w.xrr_note()
+    finally:
+        w.close()
+
+
+# ------------------------------------------------------------------ notebooks (pydiffit.nb)
+EXAMPLE_H5 = os.path.join(os.path.dirname(__file__), "..", "examples", "temperature_series.h5")
+
+
+def test_nb_fit_without_window():
+    """nb.fit: automatic start values and the fit for peaks (n, list of types), steps,
+    power laws and reflectivity; report, rows, refit with a fixed parameter, plot.
+    Importing pydiffit.nb starts no Qt."""
+    import subprocess
+    import sys
+
+    import matplotlib
+    matplotlib.use("Agg")
+    from pydiffit import nb
+    from pydiffit.models import gauss, kiessig, power_below, x_to_q
+
+    code = "import sys, pydiffit.nb; print(any('PySide' in m for m in sys.modules))"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         cwd=os.path.join(os.path.dirname(__file__), ".."))
+    assert out.stdout.strip() == "False", out.stderr
+    rng = np.random.default_rng(4)
+    x = np.linspace(-1, 1, 301)
+    y = 5 + 2 * x + gauss(x, 100, 0.1, 0.05) + gauss(x, 40, 0.5, 0.08)
+    y = y + rng.normal(0, 1, x.size)
+    f = nb.fit(x, y, np.ones_like(x), n=2)
+    assert f.ok and f.model.peaks == ["gauss", "gauss"]
+    assert f.values["p1_center"] == pytest.approx(0.1, abs=0.002)
+    assert f.values["p2_hwhm"] == pytest.approx(0.08, rel=0.05)
+    assert "gauss" in f.report() and "bg1" in f.report()
+    assert f.row()["p1_integral"] == pytest.approx(f.integrals[0][0])
+    f1 = nb.fit(x, y, np.ones_like(x), n=1)
+    assert f1.model.peaks == ["gauss"]
+    f2 = nb.fit(x, y, np.ones_like(x), peaks=["gauss", "lorentz"])
+    assert f2.model.peaks == ["gauss", "lorentz"]
+    f.refit(fix=["p1_hwhm"], p1_hwhm=0.06)
+    assert f.values["p1_hwhm"] == 0.06 and "0.06*" in f.report()
+    assert f.curve(np.array([0.1]))[0] == pytest.approx(f.model.evaluate(f.params, [0.1])[0])
+    ax = f.plot()
+    assert len(ax.lines) >= 3
+    fe = nb.fit(x, 10 + 100 * (x > 0.2) + rng.normal(0, 1, x.size), peaks="edge")
+    assert fe.values["p1_center"] == pytest.approx(0.2, abs=0.01)
+    T = np.linspace(10, 99, 60)
+    fp = nb.fit(T, power_below(T, 2.0, 100.0, 0.7) + rng.normal(0, 0.05, T.size),
+                np.full(T.size, 0.05), peaks="powerbelow", bg=0)
+    assert fp.values["p1_center"] == pytest.approx(100, abs=2)
+    tt = np.linspace(2, 6, 800)
+    yk = rng.poisson(kiessig(x_to_q(tt, "2theta", 8.0), 1e5, 250.0, 4.0, -0.9, 0.057))
+    with pytest.raises(ValueError, match="energy"):
+        nb.fit(tt, yk.astype(float), peaks="kiessig")
+    fk = nb.fit(tt, yk.astype(float), peaks="kiessig", energy=8.0, qc=0.057, bg=0)
+    assert fk.values["p1_center"] == pytest.approx(250, abs=0.5)
+    with pytest.raises(ValueError, match="unknown peak type"):
+        nb.fit(x, y, peaks="nonsense")
+
+
+def test_nb_files_and_batch():
+    """nb.scans / load / data / batch on the example series: ten scans, temperatures
+    10..100 K, the (002) peak moving up; scan selections as a range or start,end,step;
+    fit(scan) uses the scan's default columns."""
+    from pydiffit import nb
+
+    rows = nb.scans(EXAMPLE_H5)
+    rows = rows.to_dict("records") if hasattr(rows, "to_dict") else rows
+    assert len(rows) == 10 and rows[0]["number"] == 1
+    s = nb.load(EXAMPLE_H5, 3)
+    x, y, e = nb.data(s, xmin=29.5, xmax=30.7)
+    assert x.min() >= 29.5 and x.max() <= 30.7 and np.all(e > 0)
+    assert nb.fit(s, n=1).ok
+    b = nb.batch(EXAMPLE_H5, "1-10", "gauss", n=1, xmin=29.5, xmax=30.7)
+    b = b.to_dict("records") if hasattr(b, "to_dict") else b
+    assert [r["temperature"] for r in b] == pytest.approx(np.arange(10, 101, 10))
+    c = [r["p1_center"] for r in b]
+    assert all(r["ok"] for r in b) and np.all(np.diff(c) > 0)
+    b2 = nb.batch(EXAMPLE_H5, "1,10,3", "gauss", n=1)
+    b2 = b2.to_dict("records") if hasattr(b2, "to_dict") else b2
+    assert [r["scan"] for r in b2] == [1, 4, 7, 10]
+
+
+def test_example_notebook_runs():
+    """Every code cell of examples/pydiffit_notebook.ipynb runs (as a script)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    folder = os.path.join(os.path.dirname(__file__), "..", "examples")
+    import json
+
+    with open(os.path.join(folder, "pydiffit_notebook.ipynb")) as fh:
+        cells = [c for c in json.load(fh)["cells"] if c["cell_type"] == "code"]
+    cwd = os.getcwd()
+    os.chdir(folder)
+    try:
+        ns = {}
+        for c in cells:
+            src = "".join(c["source"]).replace("%matplotlib inline", "")
+            exec(compile(src, "<notebook cell>", "exec"), ns)
+    finally:
+        os.chdir(cwd)
+        plt.close("all")
+    assert ns["fx"].values["p1_center"] == pytest.approx(250, abs=1)
+
+
+def test_nb_model_changes_and_batch_start(tmp_path):
+    """nb: peaks started at given x, add / add_component (center tied) / set / remove;
+    batch from a model (start=, chain=) keeps its peaks and constraints; in a folder
+    a scan number reads only that scan's file, and the short name works too."""
+    import h5py
+
+    from pydiffit import nb
+
+    s = nb.load(EXAMPLE_H5, 3)
+    x, y, e = nb.data(s)
+    f = nb.fit(x, y, e, "gauss", at=[30.06])
+    assert f.model.peaks == ["gauss"] and f.values["p1_center"] == pytest.approx(30.06, abs=0.01)
+    f.add("lorentz", 31.1)
+    assert f.model.peaks == ["gauss", "lorentz"] and f.ok
+    assert f.values["p2_center"] == pytest.approx(31.1, abs=0.02)
+    f.add_component(1)
+    assert f.params["p3_center"].expr == "p1_center" and f.values["p3_hwhm"] > f.values["p1_hwhm"]
+    f.set("p2_hwhm", expr="p1_hwhm").refit()
+    assert f.values["p2_hwhm"] == pytest.approx(f.values["p1_hwhm"])
+    assert "p2_hwhm" not in [n for n, p in f.params.items() if p.vary and not p.expr]
+    for chain in (False, True):
+        rows = nb.batch(EXAMPLE_H5, "1-4", start=f, chain=chain)
+        rows = rows.to_dict("records") if hasattr(rows, "to_dict") else rows
+        assert [r["scan"] for r in rows] == [1, 2, 3, 4] and all(r["ok"] for r in rows)
+        assert all(len(r["peaks"].split()) == 3 for r in rows)
+    f.remove(3)
+    assert f.model.peaks == ["gauss", "lorentz"] and "p3_center" not in f.params
+    with pytest.raises(ValueError, match="one peak type per position"):
+        nb.fit(x, y, e, ["gauss", "gauss"], at=[30.0])
+    # a folder: numbered scan files
+    for k in (5, 6):
+        with h5py.File(tmp_path / f"scan_{k:06d}.h5", "w") as h:
+            g = h.create_group(f"scan_{k:06d}")
+            g.attrs["NX_class"] = "NXentry"
+            d = g.create_group("data")
+            d.attrs["NX_class"] = "NXdata"
+            d.attrs["signal"] = "det"
+            d.attrs["axes"] = "th"
+            th = np.linspace(-1, 1, 41)
+            d["th"] = th
+            d["det"] = 10 + 100 * np.exp(-th**2 / 0.02) * k
+    assert nb.load(str(tmp_path), 6).name.split()[0] == "scan_000006"
+    assert nb.load(str(tmp_path), "scan_000005").name.split()[0] == "scan_000005"
+
+
+def test_nb_pad_vortex_rois_and_data_ops(tmp_path):
+    """nb: PAD ROI sums = the numpy sum of the box (default: the beam centre), as
+    eiger_roi with Poisson errors; frames != points refused; Vortex band sums of the
+    chosen elements as vortex_roi; batch on the ROI; data operations equal the
+    dataops functions (combine, average_scans, transform, average)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    from pydiffit import dataops, nb
+    from pydiffit.readers import read_folder_file
+
+    master, _, stack = _master_with_images(tmp_path, n=5, beam=(20, 15))
+    s = read_folder_file(master)[0]
+    name = nb.pad_roi(s)
+    assert name == "eiger_roi" and s.meta["roi"].startswith("PAD x 20 y 15")
+    box = stack[:, 5:25, 10:30].astype(float)
+    box[box < 0] = 0
+    assert np.allclose(s.columns["eiger_roi"], box.sum(axis=(1, 2)))
+    x, y, e = nb.data(s, y=name, mon="")
+    assert np.allclose(e, np.sqrt(np.maximum(s.columns["eiger_roi"], 1)))
+    nb.pad_roi(s, center=(5, 5), width=(4, 2))
+    assert np.allclose(s.columns["eiger_roi"], stack[:, 4:6, 3:7].sum(axis=(1, 2)))
+    assert nb.pad_show(s, 1) is not None
+    rows = nb.batch(str(tmp_path), [1], n=1, pad_roi=dict(center=(20, 15), width=20), mon="")
+    rows = rows.to_dict("records") if hasattr(rows, "to_dict") else rows
+    assert rows[0]["roi"].startswith("PAD x 20") and "error" not in rows[0]
+    short = tmp_path / "short"
+    short.mkdir()
+    m2 = _scan_with_files(short, 1, 4, [("eiger", "eiger/scan_000001.h5",
+                                         np.ones((5, 40, 50), np.int32))])
+    s2 = read_folder_file(m2)[0]
+    with pytest.raises(ValueError, match="5 frames but"):
+        nb.pad_roi(s2)
+    vdir = tmp_path / "v"
+    vdir.mkdir()
+    vm, _ = _spectra_scan(vdir, 7, 6, 4)
+    sv = read_folder_file(vm)[0]
+    name = nb.vortex_roi(sv, band=(1.98, 2.03), elements="1,3", deadtime=False)
+    assert name == "vortex_roi"
+    assert np.allclose(sv.columns[name], (5 + 10) + (5 + 30))
+    nb.vortex_roi(sv)  # default band: the tallest line
+    assert sv.columns[name][0] == sum(5 + 10 * (k + 1) for k in range(4)) + 25 * 4
+    assert nb.vortex_show(sv, band=(1.98, 2.03)) is not None
+    # data operations
+    a, b, c = (nb.load(EXAMPLE_H5, k) for k in (3, 4, 5))
+    xa, ya, ea = nb.data(a)
+    xd, yd, ed = nb.data(a, other=b, op="-")
+    ref = dataops.combine((xa, ya, ea), nb.data(b), "subtract")
+    assert np.allclose(yd, ref[1]) and np.allclose(ed, ref[2])
+    xm, ym, em = nb.data(a, average=[b, c])
+    ref = dataops.average_scans([nb.data(a), nb.data(b), nb.data(c)])
+    assert np.allclose(ym, ref[1])
+    xt, yt, et = nb.data(a, yexpr="y*1000", xexpr="x-30", avg=40, xmin=-1, xmax=1)
+    ref = dataops.average(*dataops.transform(xa, ya, ea, "x-30", "y*1000"), 40)
+    sel = (ref[0] >= -1) & (ref[0] <= 1)
+    assert np.allclose(yt, ref[1][sel]) and xt.max() <= 1
+    with pytest.raises(ValueError, match="op"):
+        nb.data(a, other=b, op="%")
+
+
+def test_nb_parameter_files_shared_with_window(tmp_path, monkeypatch):
+    """Fit.save writes the window's parameter file (fixed, limits, constraints kept):
+    nb.load_params / fit(params=) / batch(start=path) read it back, the window's
+    Load parameters reads it, and a file saved by the window starts an nb fit."""
+    import json
+
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core, nb
+    from pydiffit.gui_qt import make_app
+
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    s = nb.load(EXAMPLE_H5, 3)
+    x, y, e = nb.data(s)
+    f = nb.fit(x, y, e, "gauss", n=2)
+    f.set("p2_hwhm", expr="p1_hwhm").set("p1_center", min=29.9, max=30.2)
+    f.refit(fix=["bg1"], bg1=0.0)
+    path = f.save(tmp_path / "p.json", columns=("data/two_theta", "data/detector",
+                                                 "data/monitor", None))
+    model, p = nb.load_params(path)
+    assert model.peaks == ["gauss", "gauss"] and model.xl == pytest.approx(f.model.xl)
+    assert p["p2_hwhm"].expr == "p1_hwhm" and not p["bg1"].vary and p["p1_center"].max == 30.2
+    assert p["p1_center"].value == pytest.approx(f.values["p1_center"])
+    g = nb.fit(*nb.data(nb.load(EXAMPLE_H5, 4)), params=path)
+    assert g.ok and g.params["p2_hwhm"].expr == "p1_hwhm" and g.values["bg1"] == 0.0
+    assert nb.fit(x, y, e, params=f).values["p1_center"] == pytest.approx(f.values["p1_center"])
+    rows = nb.batch(EXAMPLE_H5, "1-3", start=str(path), chain=True)
+    rows = rows.to_dict("records") if hasattr(rows, "to_dict") else rows
+    assert all(r["ok"] for r in rows)
+    w = make_app()
+    try:
+        w.load_params(str(path))
+        assert w.model.peaks == ["gauss", "gauss"] and w.params["p2_hwhm"].expr == "p1_hwhm"
+        assert w.params["p1_center"].value == pytest.approx(f.values["p1_center"])
+        w.params["p1_hwhm"].value = 0.123
+        st = w.state_dict()
+        with open(tmp_path / "w.json", "w") as fh:
+            json.dump(st, fh)
+    finally:
+        w.close()
+    m2, p2 = nb.load_params(tmp_path / "w.json")
+    assert p2["p1_hwhm"].value == 0.123 and p2["p2_hwhm"].expr == "p1_hwhm"
+    with open(tmp_path / "proc.json", "w") as fh:
+        json.dump({"pydiffit_procedure": 1, "model": st}, fh)
+    assert nb.load_params(tmp_path / "proc.json")[1]["p1_hwhm"].value == 0.123

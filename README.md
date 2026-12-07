@@ -168,6 +168,7 @@ xl = left edge of the fit range. Up to 10 peaks, each with its own type.
 | splitgauss | (new) | asymmetric Gaussian, HWHM w(1-a) left / w(1+a) right, a = shape |
 | edge    | (new)  | knife-edge scan: erf step h/2*(1+erf(sqrt(ln2)*(x-c)/w)); beam FWHM = 2w (full width in the report) |
 | atan    | (new)  | arctan step h*(1/2+arctan((x-c)/w)/pi), e.g. an XAS absorption edge (Lorentzian broadening, w = core-hole hwhm); h < 0 for a falling step |
+| kiessig | (new)  | X-ray reflectivity of one film: h*(0.1/q)^4*exp(-q^2 w^2)*(1+m*cos(q'c)), q' = sqrt(q^2-qc^2); c = thickness, w = roughness, m = shape; x as 2theta, theta or q (Model > XRR settings) |
 
 For XAS edges use `atan` (Lorentzian) or `edge` (Gaussian): height = edge jump,
 center = edge energy; add a `lorentz` or `pvoigt` peak for the white line.
@@ -197,6 +198,16 @@ I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
   Brückel et al. 2001), with tabulated coefficients when `xraydb` is installed.
 * **Knife-edge scans**: type `edge`, *Estimate* finds every step, *Plot > Derivative*
   shows the beam profile.
+* **Jupyter notebooks**: `pydiffit.nb` fits without the window, with PAD/Vortex ROIs
+  (`nb.pad_roi`, `nb.vortex_roi`) and data operations (`nb.data(..., other=, op=)`), see
+  `examples/pydiffit_notebook.ipynb`:
+
+      from pydiffit import nb
+      s = nb.load("data.h5", 3)
+      f = nb.fit(*nb.data(s), "gauss", n=1)
+      print(f.report()); f.plot()
+      nb.batch("data.h5", "1-10", "gauss", n=1)   # one row per scan
+
 * **Ask Claude** (*Fit > Ask Claude*, Ctrl+K; needs `mcp`): requests in plain language,
   e.g. "fit two Lorentzians to scans 260-344 and plot the intensity against phi",
   carried out in the window with the same functions as the buttons. Claude in a

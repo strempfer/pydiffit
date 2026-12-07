@@ -645,6 +645,7 @@ class App(Core, W.QMainWindow):
         m = mb.addMenu("&Model")
         self._action(m, "User function...", self.uf_dialog)
         self._action(m, "Bose / form factor corrections...", self.corr_dialog)
+        self._action(m, "XRR settings...", self.xrr_dialog)
         self._action(m, "Absorption from fluorescence...", self.absorption_dialog)
         self._action(m, "Reorder peaks...", self.reorder_dialog)
         self._action(m, "Clear model (all peaks and values)", self.clear_model_button)
@@ -1268,6 +1269,9 @@ class App(Core, W.QMainWindow):
             k = peak_of(name)
             if k and name.endswith("_height"):
                 label = f"{name} [{self.model.peaks[k - 1]}]"
+            if k and self.model.peaks[k - 1] == "kiessig":  # what the slots mean
+                label += {"_center": " [thickness]", "_hwhm": " [roughness]"}.get(
+                    name[name.index("_"):], "")
             items = [label, fmt(p.value), fmt(p.stderr), "",
                      fmt(p.min) if np.isfinite(p.min) else "",
                      fmt(p.max) if np.isfinite(p.max) else "", p.expr or ""]

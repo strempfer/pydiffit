@@ -90,7 +90,7 @@ def get_scan_data(path, scan, x=None, y=None, monitor=None, xmin=None, xmax=None
 
 def peak_types():
     """The peak shapes fit_peaks accepts."""
-    return {k: v[0] for k, v in PEAK_TYPES.items() if k != "uf"}
+    return {k: v[0] for k, v in PEAK_TYPES.items() if k not in ("uf", "kiessig")}
 
 
 def _fit(xs, ys, es, kind, npeaks, bg_order, method):
@@ -127,7 +127,7 @@ def fit_peaks(path, scan, peak_type="gauss", npeaks=0, xmin=None, xmax=None, x=N
     npeaks=0 lets the peak finder decide.  bg_order: 0 constant, 1 linear,
     2 quadratic, polynomial in (x - background_x0).  method: "leastsq" or "poisson".
     """
-    if peak_type not in PEAK_TYPES or peak_type == "uf":
+    if peak_type not in PEAK_TYPES or peak_type in ("uf", "kiessig"):
         raise ValueError(f"unknown peak_type {peak_type!r}; see peak_types")
     xs, ys, es, cols = _xy(_find(path, scan), x, y, monitor, xmin, xmax)
     out = _fit(xs, ys, es, peak_type, int(npeaks), int(bg_order), method)

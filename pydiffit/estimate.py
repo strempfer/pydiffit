@@ -189,6 +189,95 @@ def power_guess(x, y, below=True, center=None, err=None):
     return None if best is None else best[1:]
 
 
+def kiessig_guess(q, y, qc=0.0, err=None):
+    """Start values (height, thickness, roughness, contrast) of models.kiessig for
+    reflectivity y(q) above the critical edge, or None.
+
+    Envelope: log(y q^4) is linear in q^2 (slope -roughness^2).  Thickness: the
+    strongest fringe frequency of log(y q^4) against q' = sqrt(q^2 - qc^2), a slow
+    quadratic trend fitted along (a fine periodogram from one fringe in the range
+    up to a fringe every 4 points).
+    The sign of the contrast is taken from the fringe phase; a short least-squares
+    refinement of all four from both signs keeps the better one."""
+    import lmfit
+
+    from .models import kiessig
+
+    q, y = np.asarray(q, float), np.asarray(y, float)
+    e = np.asarray(err, float) if err is not None else np.sqrt(np.maximum(np.abs(y), 1.0))
+    e = np.where(np.isfinite(e) & (e > 0), e, np.nan)
+    ok = np.isfinite(q) & (q > qc) & np.isfinite(y) & (y > 0) & np.isfinite(e)
+    if ok.sum() < 8:
+        return None
+    q, y, e = q[ok], y[ok], e[ok]
+    o = np.argsort(q)
+    q, y, e = q[o], y[o], e[o]
+    qp = np.sqrt(q**2 - qc**2)
+    # envelope: weighted line through log(y (q/0.1)^4) against q^2
+    z = np.log(y * (q / 0.1) ** 4)
+    wz = np.clip(y / e, 0, None)
+    a, b = np.polyfit(q**2, z, 1, w=wz)
+    rough = float(np.sqrt(max(-a, 0.0)))
+    height = float(np.exp(b))
+    # periodogram of log(y q^4): the envelope is a slow trend there, fitted along;
+    # equal weights for the points well above the noise
+    good = y / e > 3
+    if good.sum() < 8:
+        good = np.ones_like(y, bool)
+    qg, rg = qp[good], z[good]
+    span = qg[-1] - qg[0]
+    if span <= 0:
+        return None
+    dq = np.median(np.diff(qg))
+    d_lo, d_hi = 2 * np.pi / span, 2 * np.pi / (4 * max(dq, 1e-12))
+    ds = np.arange(d_lo, d_hi, 0.2 / span)
+    u = (qg - qg.mean()) / span
+    trend = np.vstack([np.ones_like(u), u, u**2])  # 3 x N
+    best = (np.inf, d_lo, 0.0, 0.0)
+    for i in range(0, len(ds), 200):
+        ph = np.outer(ds[i:i + 200], qg)
+        basis = np.concatenate([np.broadcast_to(trend, (len(ph),) + trend.shape),
+                                np.cos(ph)[:, None], np.sin(ph)[:, None]], axis=1)
+        ata = basis @ basis.transpose(0, 2, 1)
+        atb = basis @ rg
+        try:
+            coef = np.linalg.solve(ata, atb[..., None])[..., 0]
+        except np.linalg.LinAlgError:
+            continue
+        sse = np.sum((rg[None, :] - np.einsum("dk,dkn->dn", coef, basis)) ** 2, axis=1)
+        j = int(np.argmin(sse))
+        if sse[j] < best[0]:
+            best = (float(sse[j]), float(ds[i + j]), float(coef[j, 3]), float(coef[j, 4]))
+    _, d0, bc0, bs0 = best
+    amp = np.hypot(bc0, bs0)
+    sign = 1.0 if bc0 >= 0 else -1.0
+    m0 = float(np.clip(amp, 0.05, 0.95))
+
+    def resid(p):
+        return (y - kiessig(q, p["h"].value, p["d"].value, p["w"].value, p["m"].value, qc)) / e
+
+    fits = []
+    dd = np.pi / span  # half the periodogram resolution
+    for sg in (sign, -sign):
+        p = lmfit.Parameters()
+        p.add("h", height, min=0)
+        p.add("d", d0, min=max(d0 - dd, 0.5 * d0), max=d0 + dd, vary=False)
+        p.add("w", rough, min=0)
+        p.add("m", sg * m0, min=0 if sg > 0 else -1, max=1 if sg > 0 else 0)
+        try:  # envelope and contrast at the periodogram thickness, then all four
+            res = lmfit.minimize(resid, p, method="leastsq", nan_policy="omit", max_nfev=200)
+            res.params["d"].set(vary=True)
+            res = lmfit.minimize(resid, res.params, method="leastsq", nan_policy="omit",
+                                 max_nfev=400)
+            fits.append((res.chisqr, res.params))
+        except Exception:
+            continue
+    if not fits:
+        return height, d0, rough, sign * m0
+    _, p = min(fits, key=lambda f: f[0])
+    return tuple(float(p[k].value) for k in ("h", "d", "w", "m"))
+
+
 def _gauss(x, h, c, w):
     return h * np.exp(-np.log(2) * (x - c) ** 2 / w**2)
 
