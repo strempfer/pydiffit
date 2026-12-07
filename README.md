@@ -13,8 +13,8 @@ testing. Commits made this way carry a `Co-Authored-By: Claude` line.
 ## Installation
 
 pydiffit is on GitHub: <https://github.com/strempfer/pydiffit> (public, no GitHub
-account needed). Released versions are tagged, e.g. `v0.9.6`.
-Leave out `@v0.9.6` below to get the newest version on `main`.
+account needed). Released versions are tagged, e.g. `v0.9.7`.
+Leave out `@v0.9.7` below to get the newest version on `main`.
 
 ### pip install from PyPI (simplest)
 
@@ -29,7 +29,7 @@ create it from `environment.yml` first (see 1.) and then run pip.
 
     git clone https://github.com/strempfer/pydiffit.git
     cd pydiffit
-    git checkout v0.9.6                           # optional: a released version
+    git checkout v0.9.7                           # optional: a released version
     conda env create -f environment.yml           # macOS and Linux, once
     conda activate pydiffit
     ./pydiffit.sh [file or folder]
@@ -45,7 +45,7 @@ the examples and tests.
 
 ### 2. pip install directly from GitHub
 
-    python -m pip install "git+https://github.com/strempfer/pydiffit.git@v0.9.6"
+    python -m pip install "git+https://github.com/strempfer/pydiffit.git@v0.9.7"
     pydiffit [file or folder]
 
 pip also installs PySide6 and the other dependencies. In a conda environment,
@@ -66,7 +66,7 @@ that single file and run:
 ### 4. Download a ZIP (no git)
 
 On the GitHub page use *Code > Download ZIP* for the newest version, or for a
-release <https://github.com/strempfer/pydiffit/archive/refs/tags/v0.9.6.zip>. Unpack it and
+release <https://github.com/strempfer/pydiffit/archive/refs/tags/v0.9.7.zip>. Unpack it and
 continue as in 1. (without `git clone` and `git checkout`):
 
     cd pydiffit-0.9.5                              # or pydiffit-main

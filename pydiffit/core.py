@@ -260,6 +260,14 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "files they have; 'PAD' for the Eiger and Lambda throughout, as the "
                      "Vortex is a detector too; a taller scan list (Up/Down step through "
                      "it)."),
+        ("Dec 2026", "pydiffit 0.9.7: peak type kiessig for X-ray reflectivity: the "
+                     "thickness of a film from its Kiessig fringes, x as 2theta, theta or q "
+                     "(Model > XRR settings), the energy from each scan; pydiffit.nb: the "
+                     "fits of the window in Jupyter notebooks and scripts (scans, data "
+                     "operations, PAD and Vortex ROIs, estimate, fit, add peaks and "
+                     "components, summation, batch runs, parameter files shared with the "
+                     "window, plots of batch results and fits of them), with an example "
+                     "notebook; the pydiffit environment as a Jupyter kernel."),
     ]
 
     def open_help(self, anchor=""):
