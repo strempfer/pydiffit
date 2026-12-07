@@ -550,8 +550,8 @@ peak types, start values (<i>Estimate</i>) and fits. A worked example is
 are there too; only the simultaneous fit is not.</p>
 
 <h3 id="nb-kernel">Jupyter from another environment</h3>
-<p>Jupyter need not be installed in the pydiffit environment: give the Jupyter you have a <i>kernel</i> that runs
-pydiffit's Python. Once (pip needs internet):</p>
+<p>To run pydiffit in a Jupyter notebook, register the pydiffit environment as a Jupyter <i>kernel</i>; Jupyter
+itself can be the one you already have, in any environment. Once:</p>
 <pre>conda activate pydiffit
 python -m pip install ipykernel
 python -m ipykernel install --user --name pydiffit --display-name "Python (pydiffit)"
