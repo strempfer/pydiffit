@@ -618,6 +618,8 @@ f = nb.fit(x, y, e, ["gauss", "lorentz"])  # one peak of each type, in order of 
 f = nb.fit(x, y, e, "pvoigt", at=[10.45, 10.62])   # peaks started at these x, no search
 f = nb.fit(s, n=1)                         # a scan: its default columns
 f = nb.fit(x, y, e, "gauss", bg=0, method="poisson")   # constant background; y = counts
+f = nb.estimate(x, y, e, "gauss", n=1)     # start values only (Estimate), same arguments; n=0, 1, 2, ...
+f.refit()                                  # then fit (FIT)
 
 print(f.report())                          # peak table as in the window: value±error, * fixed, = constrained
 f.plot(); f.plot(logy=True, resid=False)   # data, fit, background, peaks, residual (matplotlib)
@@ -639,11 +641,21 @@ f.add_component(1)                         # broad component under peak 1, cente
 f.add_component(1, "lorentz", link=False)  # of another type, center free
 f.remove(3)                                # remove peak 3
 f.clear()                                  # remove all peaks (Clear model); then f.add(...)
+f.add("gauss", 30.17)                      # at a dip (e.g. a difference of two scans) the peak starts negative
 g = nb.fit(x, y, e, peaks=None)            # background only, peaks added by hand with g.add(...)
 f.refit(fix=["p1_hwhm"], p1_hwhm=0.02)     # hold p1_hwhm at 0.02 and fit
 f.refit(free=["p1_hwhm"])                  # fit it again
 f.set("p2_hwhm", expr="p1_hwhm")           # constraint: same width; also value=, vary=, min=, max=
 f.set("p1_center", min=10.4, max=10.5).refit()</pre>
+
+<h3 id="nb-sum">Summation</h3>
+<pre>r = nb.summation(x, y, e, left=5, right=5, xmin=29.5, xmax=30.7)   # as SUM: r["su_integral"], r["su_integral_err"]
+nb.summation(s, 5, 5, plot=True)           # a scan; shows the background line and the summed area
+rows = nb.batch_summation(folder, "740-760", 5, 5, xmin=10.2, xmax=10.8)   # Summation run</pre>
+<p>Background: the mean of the <code>left</code> / <code>right</code> outer points of the range, joined by a straight
+line; integral: the trapezoidal sum above it, with its error. <code>batch_summation</code> takes the scans, columns,
+ROIs and data operations as <code>nb.batch</code>; the rows have <code>su_integral</code>, <code>su_integral_err</code>,
+<code>su_bg_left</code>, <code>su_bg_right</code>.</p>
 
 <h3 id="nb-params">Save and load parameters</h3>
 <pre>f.save("p742.json")                        # model + parameters, as File &gt; Save parameters

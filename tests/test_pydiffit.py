@@ -3717,3 +3717,53 @@ def test_nb_clear_background_only_and_function_list(capsys):
     for m in ("report", "plot", "add", "add_component", "remove", "clear", "set", "refit",
               "save", "row", "curve", "components"):
         assert f"f.{m}(" in text
+
+
+def test_nb_estimate_start_values_only():
+    """nb.estimate: start values as the Estimate button (n = 0 as found, n = 1 the
+    strongest), not fitted until refit(); the report says so."""
+    from pydiffit import nb
+
+    x, y, e = nb.data(nb.load(EXAMPLE_H5, 3))
+    f0 = nb.estimate(x, y, e, "gauss")
+    assert f0.model.peaks == ["gauss", "gauss"] and f0.result is None and not f0.ok
+    assert "not fitted" in f0.report()
+    f1 = nb.estimate(x, y, e, "lorentz", n=1)
+    assert f1.model.peaks == ["lorentz"]
+    assert f1.values["p1_center"] == pytest.approx(30.06, abs=0.05)
+    start = f1.values["p1_center"]
+    f1.refit()
+    assert f1.ok and f1.values["p1_center"] != start and "chi2_red" in f1.report()
+
+
+def test_nb_summation_and_negative_peak():
+    """nb.summation = models.summation in the range (the SUM button), close to the
+    fitted integral; batch_summation one row per scan; in the difference of two
+    scans a peak added at the dip starts and stays negative (add, at=)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    from pydiffit import nb
+    from pydiffit.models import summation
+
+    s3, s4 = nb.load(EXAMPLE_H5, 3), nb.load(EXAMPLE_H5, 4)
+    x, y, e = nb.data(s3)
+    r = nb.summation(x, y, e, 5, 5, xmin=29.5, xmax=30.7, plot=True)
+    m = (x >= 29.5) & (x <= 30.7)
+    assert r["su_integral"] == pytest.approx(summation(x[m], y[m], e[m], 5, 5)[0])
+    f = nb.fit(x, y, e, n=2)
+    assert r["su_integral"] == pytest.approx(f.integrals[0][0], rel=0.03)
+    rows = nb.batch_summation(EXAMPLE_H5, "1-4", 5, 5, xmin=29.5, xmax=30.7)
+    rows = rows.to_dict("records") if hasattr(rows, "to_dict") else rows
+    assert [r["scan"] for r in rows] == [1, 2, 3, 4] and all(r["ok"] for r in rows)
+    assert rows[2]["su_integral"] == pytest.approx(r["su_integral"])
+    with pytest.raises(ValueError, match="summation"):
+        nb.summation(x[:8], y[:8], e[:8], 5, 5)
+    xd, yd, ed = nb.data(s3, other=s4, op="-", xmin=29.6, xmax=30.6)
+    f = nb.fit(xd, yd, ed, n=1)
+    f.add("gauss", 30.17, fit=False)
+    assert f.params["p2_height"].value < 0
+    f.refit()
+    assert f.values["p1_height"] > 0 > f.values["p2_height"]
+    assert f.values["p2_center"] == pytest.approx(30.14, abs=0.03)
+    g = nb.fit(xd, yd, ed, at=[30.0, 30.17])
+    assert g.values["p2_height"] == pytest.approx(f.values["p2_height"], rel=0.01)

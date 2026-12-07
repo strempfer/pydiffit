@@ -24,6 +24,7 @@ from .common import scan_number
 from .estimate import edge_guesses, find_peak_guesses, kiessig_guess, power_guess
 from .mcp_server import _scans
 from .models import PEAK_TYPES, SHAPE_PARAMS, STEP_RISE, STEP_TYPES, FitModel
+from .models import summation as _summation
 from .readers import get_xy, list_scan_files, read_folder_file, temperature_columns
 
 NO_WIDTH = ("power", "powerbelow", "ba", "uf", "harm", "harmc", "kiessig")
@@ -472,7 +473,7 @@ class Fit:
 
     def add(self, kind="gauss", center=None, height=None, hwhm=None, link=None, fit=True):
         """Add a peak (as 'Add (click plot)' in the window) at `center`: height from
-        the data there above the current model, hwhm 5 % of the x range unless given.
+        the data there minus the current model (negative at a dip), hwhm 5 % of the x range unless given.
         link=k ties its center to peak k.  Fits again unless fit=False.  Returns self."""
         if kind not in PEAK_TYPES or kind == "uf":
             raise ValueError(f"unknown peak type {kind!r}")
@@ -482,8 +483,10 @@ class Fit:
             center = self.params[f"p{link}_center"].value
         if height is None:
             here = float(np.interp(center, self.x, self.y))
+            # signed: a dip (e.g. in the difference of two scans) starts negative
             height = here - float(self.model.evaluate(self.params, np.array([center]))[0])
-            height = height if height > 0 else 0.1 * (self.y.max() - self.y.min())
+            if height == 0:
+                height = 0.1 * (self.y.max() - self.y.min())
         if hwhm is None:
             hwhm = 0.05 * float(np.ptp(self.x))
         self.model.peaks.append(kind)
@@ -530,6 +533,8 @@ class Fit:
         if r is not None:
             lines.append(f"chi2_red = {r.redchi:.5g}   npts = {r.ndata}   nvary = {r.nvarys}"
                          f"   {'converged' if r.success else 'NOT converged: ' + str(r.message)}")
+        else:
+            lines.append("(not fitted: start values; f.refit() fits)")
         lines.append(f"{'pk':<3}{'type':<11}{'center':<22}{'height':<20}{'hwhm':<20}"
                      f"{'fwhm':<11}integral")
         for k, (kind, (val, err)) in enumerate(zip(self.model.peaks, self.integrals), start=1):
@@ -726,7 +731,8 @@ def _start(params):
 
 def fit(x, y=None, err=None, peaks="gauss", n=0, bg=1, method="leastsq", at=None,
         energy=None, qc=None, x_unit="2theta", scan=None, params=None, fix=(), **values):
-    """Fit peaks with automatic start values (as Estimate + FIT in the window).
+    """Fit peaks with automatic start values (as Estimate + FIT in the window):
+    nb.estimate(...) followed by Fit.refit(fix, **values).
 
     peaks: a type ('gauss', 'lorentz', 'pvoigt', 'edge', 'atan', 'powerbelow',
     'kiessig', ...; see nb.peak_types()) with n peaks (0 = as many as found), or a
@@ -740,6 +746,16 @@ def fit(x, y=None, err=None, peaks="gauss", n=0, bg=1, method="leastsq", at=None
     params: start from a parameter file (path), another Fit or (model, params)
     instead of estimating: its peaks, values, fixed parameters, limits, constraints.
     `x` may also be a Scan: its default columns are used."""
+    return estimate(x, y, err, peaks, n, bg, method, at, energy, qc, x_unit, scan,
+                    params).refit(fix=fix, **values)
+
+
+def estimate(x, y=None, err=None, peaks="gauss", n=0, bg=1, method="leastsq", at=None,
+             energy=None, qc=None, x_unit="2theta", scan=None, params=None):
+    """Start values only, not fitted (the Estimate button): the same arguments as
+    nb.fit, e.g. estimate(x, y, e, "gauss", n=0) for as many peaks as found, n=1
+    for the strongest, n=3 for the three strongest.  Look at it (f.report(),
+    f.plot()), change it (f.add, f.set, ...), then f.refit() fits (FIT)."""
     if hasattr(x, "columns"):  # a Scan
         scan = x
         x, y, err = data(scan)
@@ -756,7 +772,7 @@ def fit(x, y=None, err=None, peaks="gauss", n=0, bg=1, method="leastsq", at=None
         if scan is not None:
             from .spectra import incident_kev
             model.xrr.energy_scan = incident_kev(scan) or 0.0
-        return Fit(model, p, x, y, err, method).refit(fix=fix, **values)
+        return Fit(model, p, x, y, err, method)
     model = FitModel(peaks=[], bg_order=int(bg), xl=float(x[0]))
     model.xrr.x_unit = x_unit
     if qc is not None:
@@ -767,8 +783,7 @@ def fit(x, y=None, err=None, peaks="gauss", n=0, bg=1, method="leastsq", at=None
         from .spectra import incident_kev
         model.xrr.energy_scan = incident_kev(scan) or 0.0
     params = start_values(model, x, y, err, peaks, n, at)
-    f = Fit(model, params, x, y, err, method)
-    return f.refit(fix=fix, **values)
+    return Fit(model, params, x, y, err, method)
 
 
 FUNCTIONS = """\
@@ -787,10 +802,13 @@ PAD and Vortex ROIs
   nb.vortex_show(s, i, band)          spectra per element against energy
   nb.vortex_spectra(s)                the spectra (frames x elements x bins)
 Fits
+  nb.estimate(x, y, e, peaks, n, at)  start values only (Estimate) -> f; f.refit() fits
   nb.fit(x, y, e, peaks, n, at, bg)   start values (Estimate) and fit -> f; params=file:
                                       start from saved parameters; peaks=None: background
   nb.batch(path, scans, ...)          many scans -> one row per scan; start=f / file,
                                       chain=True, pad_roi=, vortex_roi=
+  nb.summation(x, y, e, left, right)  integral by summation (SUM), plot=True: show it
+  nb.batch_summation(path, scans, left, right, ...)   summation of many scans
   nb.peak_types()                     the peak types
   nb.load_params(file)                a parameter file -> (model, parameters)
   nb.functions()                      this list
@@ -802,7 +820,7 @@ A fit f
   f.add_component(k)                  broad component under peak k, center tied
   f.remove(k)  f.clear()              remove peak k; remove all peaks (Clear model)
   f.set(name, value, vary, min, max, expr)   change a parameter; then f.refit()
-  f.refit(fix=[...], free=[...])      fit again with parameters held / freed
+  f.refit(fix=[...], free=[...])      fit (again), parameters held / freed (FIT)
   f.save(file)                        parameter file, also for the window
   f.model  f.params  f.result         pydiffit model, lmfit parameters and result
 Details: help(nb.fit), help(nb.Fit.add), ... and the pydiffit help, Jupyter notebooks."""
@@ -845,6 +863,95 @@ def _choose(path, which, first=None, last=None):
     return out
 
 
+def _row_start(s, i, temperature=None):
+    """Scan number, name and mean temperature: the start of a batch row."""
+    row = {"scan": scan_number(s, i), "name": s.name}
+    tcol = temperature or next(iter(temperature_columns(s)), None)
+    if tcol and tcol in s.columns:
+        row["temperature"] = float(np.nanmean(np.asarray(s.columns[tcol], float)))
+    return row
+
+
+def _scan_xy(s, row, x, y, mon, xmin, xmax, pad_roi, vortex_roi, xexpr, yexpr, avg,
+             other, op):
+    """x, y, err of one scan of a batch: its ROI column made first (row gets 'roi'),
+    then nb.data with the data operations."""
+    yc = y
+    for roi, func in ((pad_roi, globals()["pad_roi"]), (vortex_roi, globals()["vortex_roi"])):
+        if roi:
+            args = roi if isinstance(roi, dict) else {}
+            yc = func(s, **args)
+            row["roi"] = s.meta.get("roi", "")
+            if other is not None:  # combined on the same ROI
+                func(other, **args)
+    return data(s, x, yc, mon, xmin=xmin, xmax=xmax, xexpr=xexpr, yexpr=yexpr, avg=avg,
+                other=other, op=op)
+
+
+def summation(x, y=None, err=None, left=5, right=5, xmin=None, xmax=None, plot=False,
+              ax=None):
+    """Integrated intensity by summation (the SUM button, diffit SU): background
+    = the mean of the `left` / `right` outer points, joined by a straight line;
+    integral = trapezoidal sum of y - background between them, with its error.
+    xmin/xmax: the range (as the fit range).  x may be a Scan.  plot=True draws the
+    data, the background line and the summed area.  Returns a dict: su_integral,
+    su_integral_err, su_bg_left, su_bg_right."""
+    if hasattr(x, "columns"):
+        x, y, err = data(x)
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    err = np.sqrt(np.maximum(np.abs(y), 1.0)) if err is None else np.asarray(err, float)
+    o = np.argsort(x)
+    x, y, err = x[o], y[o], err[o]
+    m = np.ones(len(x), bool)
+    if xmin is not None:
+        m &= x >= xmin
+    if xmax is not None:
+        m &= x <= xmax
+    x, y, err = x[m], y[m], err[m]
+    if left < 1 or right < 1 or len(x) < left + right + 2:
+        raise ValueError("summation: left and right at least 1, and more points than "
+                         "left + right + 1 in the range")
+    val, e, bl, br = _summation(x, y, err, int(left), int(right))
+    if plot:
+        import matplotlib.pyplot as plt
+
+        if ax is None:
+            _, ax = plt.subplots(figsize=(7, 4))
+        xl, xr = x[:left].mean(), x[-right:].mean()
+        ax.errorbar(x, y, err, fmt="o", ms=3, lw=0.8, label="data")
+        mid = slice(left, len(x) - right)
+        bg = bl + (br - bl) * (x[mid] - xl) / (xr - xl) if xr != xl else np.full(len(x[mid]), bl)
+        ax.plot(x[mid], bg, "r-", label="background")
+        ax.fill_between(x[mid], bg, y[mid], alpha=0.3, label=f"sum = {val:.6g} ± {e:.2g}")
+        ax.plot(x[:left], y[:left], "s", mfc="none", color="gray", label="background points")
+        ax.plot(x[-right:], y[-right:], "s", mfc="none", color="gray")
+        ax.legend(fontsize="small")
+    return {"su_integral": float(val), "su_integral_err": float(e), "su_bg_left": float(bl),
+            "su_bg_right": float(br)}
+
+
+def batch_summation(path, scans=None, left=5, right=5, x=None, y=None, mon=None, xmin=None,
+                    xmax=None, temperature=None, pad_roi=None, vortex_roi=None, xexpr="x",
+                    yexpr="y", avg=0, other=None, op="-", first=None, last=None):
+    """Summation (nb.summation) of many scans, as the window's Summation run: one
+    row per scan with its number, mean temperature, su_integral(_err) and the
+    backgrounds.  scans, first, last, columns, range, ROIs and data operations as
+    nb.batch.  A pandas DataFrame if pandas is installed, else Rows."""
+    rows = []
+    for i, s in _choose(path, scans, first, last):
+        row = _row_start(s, i, temperature)
+        try:
+            xs, ys, es = _scan_xy(s, row, x, y, mon, xmin, xmax, pad_roi, vortex_roi,
+                                  xexpr, yexpr, avg, other, op)
+            row.update(summation(xs, ys, es, left, right))
+            row["ok"] = bool(np.isfinite(row["su_integral"]))
+        except Exception as exc:
+            row.update(ok=False, error=str(exc), su_integral=np.nan, su_integral_err=np.nan)
+        row["su_points_left_right"] = f"{left}+{right}"
+        rows.append(row)
+    return _table(rows)
+
+
 def batch(path, scans=None, peaks="gauss", n=0, x=None, y=None, mon=None, xmin=None,
           xmax=None, bg=1, method="leastsq", temperature=None, start=None, chain=False,
           pad_roi=None, vortex_roi=None, xexpr="x", yexpr="y", avg=0, other=None, op="-",
@@ -871,22 +978,10 @@ def batch(path, scans=None, peaks="gauss", n=0, x=None, y=None, mon=None, xmin=N
     prev = None
     start0 = _start(start) if start is not None else None
     for i, s in _choose(path, scans, first, last):
-        row = {"scan": scan_number(s, i), "name": s.name}
-        tcol = temperature or next(iter(temperature_columns(s)), None)
-        if tcol and tcol in s.columns:
-            row["temperature"] = float(np.nanmean(np.asarray(s.columns[tcol], float)))
+        row = _row_start(s, i, temperature)
         try:
-            yc = y
-            for roi, func in ((pad_roi, globals()["pad_roi"]),
-                              (vortex_roi, globals()["vortex_roi"])):
-                if roi:
-                    args = roi if isinstance(roi, dict) else {}
-                    yc = func(s, **args)
-                    row["roi"] = s.meta.get("roi", "")
-                    if other is not None:  # combined on the same ROI
-                        func(other, **args)
-            xs, ys, es = data(s, x, yc, mon, xmin=xmin, xmax=xmax, xexpr=xexpr, yexpr=yexpr,
-                              avg=avg, other=other, op=op)
+            xs, ys, es = _scan_xy(s, row, x, y, mon, xmin, xmax, pad_roi, vortex_roi,
+                                  xexpr, yexpr, avg, other, op)
             if start is None:
                 f = fit(xs, ys, es, peaks, n, bg, method, scan=s, **kw)
             else:
