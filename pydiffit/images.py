@@ -324,9 +324,12 @@ def detector_path_for_scan(path, frames_of):
     folder = os.path.dirname(os.path.abspath(path))
     recorded = []
     for rec in _recorded_image_paths(path):
-        if os.path.isabs(rec):
+        # '/data/...' from a Linux beamline is not absolute on Windows (Python 3.13+)
+        if os.path.isabs(rec) or rec.startswith(("/", "\\")):
             rec = os.path.basename(rec)
-        recorded.append(os.path.join(folder, rec))
+        # the master writes '/'; normpath gives the native separator, so the
+        # candidate compares equal to the same file found by name below
+        recorded.append(os.path.normpath(os.path.join(folder, rec)))
 
     # What the master records, first: the first of those that holds images (it
     # names its Vortex or pos_stream file just as it names the camera's, and they

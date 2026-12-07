@@ -2811,7 +2811,7 @@ def test_the_camera_is_chosen_over_a_vortex_file_recorded_first(tmp_path):
     master = _scan_with_files(tmp_path, 1, 21, [("vortex", "vortex/scan_000001.h5", vortex),
                                                  ("lamb", "lamb/scan_000001.h5",
                                                   _lambda_frames(21))])
-    assert image_path_for_scan(master).endswith("lamb/scan_000001.h5")
+    assert image_path_for_scan(master).endswith(os.path.join("lamb", "scan_000001.h5"))
     only_vortex = _scan_with_files(tmp_path, 2, 21, [("vortex", "vortex/scan_000002.h5", vortex)])
     assert image_path_for_scan(only_vortex) is None
     assert folder_has_frames(str(tmp_path)) == {"scan_000001"}  # lamb/ yes, vortex/ no
@@ -2829,7 +2829,7 @@ def test_a_file_found_only_by_name_must_have_a_frame_per_point(tmp_path):
     assert image_path_for_scan(stray) is None
     genuine = _scan_with_files(tmp_path, 2, 21, [("lamb", "lamb/scan_000002.h5",
                                                   _lambda_frames(21))], record=False)
-    assert image_path_for_scan(genuine).endswith("lamb/scan_000002.h5")
+    assert image_path_for_scan(genuine).endswith(os.path.join("lamb", "scan_000002.h5"))
 
 
 def test_unsigned_frames_treat_the_largest_value_as_unmeasured(tmp_path):
@@ -3040,8 +3040,8 @@ def test_spectra_file_never_confused_with_camera_or_stream(tmp_path):
         ("pos_stream", "pos_stream/scan_000001.h5", stream),
         ("lamb", "lamb/scan_000001.h5", _lambda_frames(21)),
         ("vortex", "vortex/scan_000001.h5", _spectra_cube(21, 7))])
-    assert spectra_path_for_scan(master).endswith("vortex/scan_000001.h5")
-    assert image_path_for_scan(master).endswith("lamb/scan_000001.h5")
+    assert spectra_path_for_scan(master).endswith(os.path.join("vortex", "scan_000001.h5"))
+    assert image_path_for_scan(master).endswith(os.path.join("lamb", "scan_000001.h5"))
     assert spectra_file_frames(str(tmp_path / "lamb" / "scan_000001.h5")) is None
     assert spectra_file_frames(str(tmp_path / "pos_stream" / "scan_000001.h5")) is None
 
