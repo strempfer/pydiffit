@@ -120,9 +120,9 @@ pydiffit in one step.</p>
 <ul>
   <li><code>mcp</code> (<a href="#ask">Ask Claude</a>), <code>xraydb</code> (<a href="#absorption">absorption from
       fluorescence</a>), <code>pyqtgraph</code> and <code>hdf5plugin</code> (<a href="#images">PAD images</a>,
-      <a href="#spectra">fluorescence spectra</a>):
-      <code>python -m pip install mcp xraydb pyqtgraph hdf5plugin</code>, or the extras <code>pydiffit[mcp]</code>,
-      <code>[xraydb]</code>, <code>[images]</code>, <code>[all]</code> (conda: <code>conda install -c conda-forge
+      <a href="#spectra">fluorescence spectra</a>), <code>ipykernel</code> (<a href="#nb-kernel">Jupyter</a>):
+      <code>python -m pip install mcp xraydb pyqtgraph hdf5plugin ipykernel</code>, or the extras <code>pydiffit[mcp]</code>,
+      <code>[xraydb]</code>, <code>[images]</code>, <code>[notebook]</code>, <code>[all]</code> (conda: <code>conda install -c conda-forge
       &hellip;</code>). pydiffit starts without them.</li>
   <li><code>pydiffit --info</code> shows the version, the Python used and whether Qt loads. Linux: see
       <a href="#interface">Interface and Linux</a>.</li>
@@ -548,6 +548,18 @@ you.</p>
 peak types, start values (<i>Estimate</i>) and fits. A worked example is
 <code>examples/pydiffit_notebook.ipynb</code> (in the git checkout). PAD and Vortex ROIs and the data operations
 are there too; only the simultaneous fit is not.</p>
+
+<h3 id="nb-kernel">Jupyter from another environment</h3>
+<p>Jupyter need not be installed in the pydiffit environment: give the Jupyter you have a <i>kernel</i> that runs
+pydiffit's Python. Once (pip needs internet):</p>
+<pre>conda activate pydiffit
+python -m pip install ipykernel
+python -m ipykernel install --user --name pydiffit --display-name "Python (pydiffit)"
+python -m pip install --no-deps --no-build-isolation -e /path/to/pydiffit   # only if pydiffit is run from a git checkout (pydiffit.sh)</pre>
+<p>Then start Jupyter as usual (<code>jupyter lab</code> from any environment) and choose
+<i>Kernel &gt; Change kernel &gt; Python (pydiffit)</i>. <code>import sys; sys.executable</code> shows which Python a
+notebook runs. Installing pydiffit into another environment instead works only with Python 3.9 or newer and all its
+packages there. Or install Jupyter into the pydiffit environment: <code>python -m pip install jupyterlab</code>.</p>
 
 <h3 id="nb-data">Scans from a file or a folder</h3>
 <pre>from pydiffit import nb

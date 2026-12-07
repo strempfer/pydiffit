@@ -208,6 +208,10 @@ I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
       print(f.report()); f.plot()
       nb.batch("data.h5", "1-10", "gauss", n=1)   # one row per scan
 
+  Jupyter installed elsewhere: register the pydiffit environment as a kernel
+  (`python -m pip install ipykernel; python -m ipykernel install --user --name pydiffit`)
+  and choose it in Jupyter; see the help, *Jupyter notebooks*.
+
 * **Ask Claude** (*Fit > Ask Claude*, Ctrl+K; needs `mcp`): requests in plain language,
   e.g. "fit two Lorentzians to scans 260-344 and plot the intensity against phi",
   carried out in the window with the same functions as the buttons. Claude in a

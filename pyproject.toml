@@ -31,7 +31,8 @@ test = ["pytest"]
 mcp = ["mcp>=1.2"]
 xraydb = ["xraydb"]
 images = ["pyqtgraph>=0.13", "hdf5plugin>=4"]
-all = ["mcp>=1.2", "xraydb", "pyqtgraph>=0.13", "hdf5plugin>=4"]
+notebook = ["ipykernel"]
+all = ["mcp>=1.2", "xraydb", "pyqtgraph>=0.13", "hdf5plugin>=4", "ipykernel"]
 
 [project.urls]
 Homepage = "https://github.com/strempfer/pydiffit"
