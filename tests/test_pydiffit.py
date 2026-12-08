@@ -14,6 +14,16 @@ from pydiffit.readers import get_xy, read_file
 RNG = np.random.default_rng(1)
 
 
+@pytest.fixture(autouse=True)
+def _own_settings_file(monkeypatch, tmp_path_factory):
+    """Every test starts from empty settings, in a folder of its own: a ticked
+    ROI 2 in ~/.pydiffit.json made image-window tests fail on one machine only."""
+    from pydiffit import common
+
+    home = tmp_path_factory.mktemp("settings")
+    monkeypatch.setattr(common, "SETTINGS_FILE", str(home / ".pydiffit.json"))
+
+
 def synth(x):
     return 20 + 0.5 * x + 1000 * np.exp(-LN2 * (x - 1.0) ** 2 / 0.1**2) \
         + 400 * np.exp(-LN2 * (x + 0.8) ** 2 / 0.2**2)
@@ -2330,8 +2340,8 @@ def test_closing_the_image_window_while_it_reads_does_not_crash(monkeypatch, tmp
         w.open_images()
         win = w.image_window
         assert win is not None
-        read = win.stack.roi_sums
-        monkeypatch.setattr(win.stack, "roi_sums",
+        read = win.stack.roi_sums_many  # what compute reads through, ROIs 2-4 or not
+        monkeypatch.setattr(win.stack, "roi_sums_many",
                             lambda *a, **k: (win.close(), read(*a, **k))[1])
         win.add_column()
         w._qapp.processEvents()
