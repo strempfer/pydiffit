@@ -272,6 +272,13 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "components, summation, batch runs, parameter files shared with the "
                      "window, plots of batch results and fits of them), with an example "
                      "notebook; the pydiffit environment as a Jupyter kernel."),
+        ("Dec 2026", "pydiffit 0.9.8: ROIs 2-4 for the PAD and the Vortex, ticked in their "
+                     "windows, put into every scan as <det>_roi2..4 by use PAD/Vortex ROI "
+                     "(for Y or monitor, batch runs too), kept in settings, sessions and "
+                     "procedures; roi= in pydiffit.nb; unticking an ROI brings back the Y, "
+                     "monitor and error columns shown before; installation on Windows, "
+                     "with the tests run on Windows too; software used and citations "
+                     "(lmfit, SciPy)."),
     ]
 
     def open_help(self, anchor=""):

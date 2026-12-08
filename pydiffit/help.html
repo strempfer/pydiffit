@@ -121,7 +121,7 @@ conda env create -f environment.yml      # once
 conda activate pydiffit
 python -m pip install -e .               # optional: a 'pydiffit' command
 ./pydiffit.sh [file or folder]           # or: pydiffit [file or folder]</pre>
-<p>Update with <code>git pull</code>; <code>git checkout v0.9.7</code> gives a released version. Without git, use
+<p>Update with <code>git pull</code>; <code>git checkout v0.9.8</code> gives a released version. Without git, use
 <i>Code &gt; Download ZIP</i> on GitHub. Without conda, <code>python -m pip install -r requirements.txt</code> and
 <code>python -m pydiffit</code>. <code>conda env create -f environment-git.yml</code> makes the environment with
 pydiffit in one step.</p>
@@ -876,6 +876,7 @@ It comes as is, without warranty. The full text is in the file <code>LICENSE</co
   <tr><td>Dec 2026</td><td>pydiffit 0.9.5: README brought up to date (peak type <code>atan</code>, Stokes fit, averaging, simultaneous fit, absorption from fluorescence, Ask Claude, the diffit command table); diffit command list in the help corrected.</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.6: <a href="#mda">EPICS scan files</a> (.mda, 1-D scans); <a href="#spectra">fluorescence spectra</a> of multi-element detectors (Vortex, 1, 4 or 7 elements): spectra per element against energy, an energy band as ROI, dead-time corrected sums as a column (<kbd>Ctrl</kbd>+<kbd>E</kbd>); <i>use Vortex ROI</i> beside <i>use PAD ROI</i>, for fits and batch runs (the batch <i>ROI</i> chooses PAD or Vortex); scans coloured by the detector files they have; <i>PAD</i> for the Eiger and Lambda throughout, as the Vortex is a detector too; a taller scan list (<kbd>Up</kbd>/<kbd>Down</kbd> step through it).</td></tr>
   <tr><td>Dec 2026</td><td>pydiffit 0.9.7: peak type <code>kiessig</code> for <a href="#xrr">X-ray reflectivity</a>: the thickness of a film from its Kiessig fringes, x as 2&theta;, &theta; or q (<i>Model &gt; XRR settings</i>), the energy from each scan; <a href="#notebook"><code>pydiffit.nb</code></a>: the fits of the window in Jupyter notebooks and scripts (scans of a file or folder, data operations, PAD and Vortex ROIs, estimate, fit, add peaks and components, summation, batch runs, parameter files shared with the window, plots of batch results and fits of them), with an example notebook; the pydiffit environment as a Jupyter kernel.</td></tr>
+  <tr><td>Dec 2026</td><td>pydiffit 0.9.8: <a href="#images">ROIs 2&ndash;4</a> for the PAD and the <a href="#spectra">Vortex</a>, ticked in their windows, put into every scan as <code>&lt;det&gt;_roi2</code>&hellip;<code>4</code> by <i>use PAD/Vortex ROI</i> (for Y or monitor, batch runs too), kept in settings, sessions and procedures; <a href="#nb-roi"><code>roi=</code></a> in <code>pydiffit.nb</code>; unticking an ROI brings back the Y, monitor and error columns shown before; <a href="#install-windows">installation on Windows</a>, with the tests run on Windows too; <a href="#software">software used and citations</a> (lmfit, SciPy).</td></tr>
 </table>
 <p>pydiffit keeps DIFFIT's peak definitions, background convention, resolution convolution and
 corrections, so results can be compared with fits made with the Fortran program.</p>
