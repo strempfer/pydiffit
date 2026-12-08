@@ -1464,7 +1464,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             msg += f"; not in file: {', '.join(map(str, missing[:10]))}" + \
                    (" ..." if len(missing) > 10 else "")
         msg += ". Press 'Batch run' to fit or sum them." if len(found) > 1 else ""
-        self.set_status(msg)
+        note = getattr(self, "overlay_note", "") if found and self.var_show_marked.get() else ""
+        self.set_status(msg + (f" {note}." if note else ""))
         return found
 
     def select_scan(self, reset_columns=False):
@@ -1479,6 +1480,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 return
             self.scan = self.scans[sel[0]]  # file without data (yet): nothing to show
             self.x = self.y = self.e = self.counts = None
+            self._overlay = []  # nor the scans marked with another one
             self.redraw()
             self.set_status(f"{os.path.basename(self.scan.path)}: no data (yet)")
             return
@@ -1682,9 +1684,13 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         yc = self.current_columns()[1]
         roi = self.roi_kind() is not None and self.roi_columns.get(yc) == self.roi_kind()
         not_yet = 0
+        skipped = {}  # reason -> scan labels: marked, but not drawn
         for i in self.lst.curselection():
             sc = self.scans[i] if i < len(self.scans) else None
-            if sc is None or sc is self.scan or getattr(sc, "pending", False):
+            if sc is None or sc is self.scan:
+                continue
+            if getattr(sc, "pending", False):  # a file still being written, or unreadable
+                skipped.setdefault("no data yet", []).append(sc.name.split()[0])
                 continue
             if roi:
                 got = self.apply_roi(sc, compute=False)
@@ -1695,14 +1701,36 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                     continue  # another detector: its sums are another quantity
             try:
                 x, y, _, _ = self.scan_data(sc)
-            except Exception:
+            except KeyError as exc:  # a temperature loop or count among theta scans
+                skipped.setdefault(f"no column {exc.args[0]}", []).append(sc.name.split()[0])
+                continue
+            except Exception as exc:
+                skipped.setdefault(str(exc).splitlines()[0][:60] or type(exc).__name__,
+                                   []).append(sc.name.split()[0])
                 continue
             if len(x):
                 out.append((sc.name, np.asarray(x, float), np.asarray(y, float)))
+            else:
+                skipped.setdefault("no valid points", []).append(sc.name.split()[0])
+        self.overlay_note = ""  # read by select_range, whose message would hide it
         if not_yet:
-            self.set_status(f"{not_yet} marked scans not drawn: their ROI sums are read "
-                            "when each is shown, or by the batch run")
+            self.overlay_note = (f"{not_yet} marked scans not drawn: their ROI sums are read "
+                                 "when each is shown, or by the batch run")
+        elif skipped:
+            n = sum(len(v) for v in skipped.values())
+            why = "; ".join(f"{reason}: {', '.join(names[:4])}"
+                            + (f" and {len(names) - 4} more" if len(names) > 4 else "")
+                            for reason, names in skipped.items())
+            self.overlay_note = f"{n} marked scan{'s' if n > 1 else ''} not drawn ({why})"
+        if self.overlay_note:
+            self.set_status(self.overlay_note)
         return out
+
+    def refresh_overlay(self):
+        """Draw the marked scans again, after the marking was set without the
+        scan being shown anew (the end of a batch run)."""
+        self._overlay = self.selection_overlay()
+        self.redraw()
 
     def avg_label(self):
         """'N scans: first … last' while 'Average marked' is on, else None."""
@@ -3863,6 +3891,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.lst.selection_clear(0, END)
         for i in sel:
             self.lst.selection_set(i)
+        self.refresh_overlay()
         self.merge_rows(rows)
         nok = sum(bool(r["ok"]) for r in rows)
         self.set_status(f"Batch fit: {nok} of {len(rows)} fits converged"
@@ -3957,6 +3986,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.lst.selection_clear(0, END)
         for i in sel:
             self.lst.selection_set(i)
+        self._overlay = self.selection_overlay()
         self.refresh_tree()
         self.redraw(rescale_y=True)
         self.merge_rows(rows)
@@ -4034,5 +4064,6 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.lst.selection_clear(0, END)
         for i in sel:
             self.lst.selection_set(i)
+        self.refresh_overlay()
         self.set_status(f"Summation of {len(rows)} scans or groups ({su[0]}+{su[1]} background points)")
         self.merge_rows(rows, kind="sum")

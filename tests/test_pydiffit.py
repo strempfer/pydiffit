@@ -4060,3 +4060,42 @@ def test_unticking_use_vortex_roi_brings_back_y_and_monitor(monkeypatch, tmp_pat
         assert {k: w.cb[k].get() for k in ("y", "mon", "err")} == own
     finally:
         w.close()
+
+
+def test_marked_scans_are_drawn_again_after_a_batch_run(monkeypatch):
+    """A batch run shows one scan at a time and puts the marking back at the
+    end without showing a scan anew: the overlay has to be rebuilt then."""
+    w = _qt_app(monkeypatch, EXAMPLE, scans=(0, 4))
+    try:
+        w.var_show_marked.set(True)
+        w.select_range("1,5")
+        assert len(w.shown_overlay()) == 4
+        w.estimate(n=1)
+        w.run_batch(list(range(5)), [(i, []) for i in range(5)], w.BATCH_START[0])
+        assert len(w.lst.curselection()) == 5 and len(w.shown_overlay()) == 4
+        w.select_range("1,5")
+        w.batch_summation([(i, []) for i in range(5)], (5, 5))
+        assert len(w.shown_overlay()) == 4
+        w.select_range("1,5")
+        w.run_global(list(range(5)), [(i, []) for i in range(5)], "p*_hwhm")
+        assert len(w.shown_overlay()) == 4
+    finally:
+        w.close()
+
+
+def test_marked_scans_left_out_of_the_overlay_are_named(monkeypatch):
+    """A marked scan without the shown columns (a temperature loop among theta
+    scans) cannot be drawn; the status bar says which and why."""
+    w = _qt_app(monkeypatch, EXAMPLE, scans=(0, 4))
+    try:
+        w.var_show_marked.set(True)
+        w.select_range("1,5")
+        xc = w.current_columns()[0]
+        del w.scans[2].columns[xc]
+        w.select_range("1,5")
+        assert len(w.shown_overlay()) == 3
+        msg = w.statusBar().currentMessage()
+        assert "1 marked scan not drawn" in msg and f"no column {xc}" in msg
+        assert w.scans[2].name.split()[0] in msg
+    finally:
+        w.close()
