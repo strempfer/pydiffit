@@ -372,7 +372,10 @@ If the resolution is known, enter it as <i>Resolution HWHM</i> and use <code>lor
 
 <h2 id="fit">Fitting and results</h2>
 <ul>
-  <li><b>FIT</b> runs a Levenberg-Marquardt least-squares fit. <i>max evals</i> limits the number of model evaluations.</li>
+  <li><b>FIT</b> runs a Levenberg-Marquardt least-squares fit, with <a href="#software">lmfit</a>
+  (<code>lmfit.minimize</code>, method <code>leastsq</code>: MINPACK through SciPy). <i>max evals</i> limits the number
+  of model evaluations. The <a href="#global">simultaneous fit</a> of a series uses SciPy's
+  <code>least_squares</code> directly (bounds and a sparse Jacobian).</li>
   <li><b>Max. likelihood (Poisson)</b> fits raw counts with Poisson statistics. It needs unmodified counts, so it is refused after combining, transforming or averaging data.</li>
   <li><b>Report</b>. Reduced chi-squared, the weighted R-factor and the number of points and free parameters, then one line per peak with type, center, height, half and full width and integrated intensity, each with its error. Fixed values are marked <code>*</code>, constrained ones <code>=</code>. Background, range, correlations above 0.7 and the constraints follow. The panel scrolls.</li>
   <li><b>Warnings.</b> Lines starting with <code>!</code> below chi-squared point out fits not to be trusted: no convergence, errors that could not be estimated, parameters at a limit, widths below half the point spacing (not determined by the data), errors larger than the value, and parameters correlated by more than 0.99. The status bar counts them after each fit.</li>
@@ -879,6 +882,34 @@ corrections, so results can be compared with fits made with the Fortran program.
 <p>Harmonic oscillator after Brückel et al., Z. Phys. B 72 (1988) 483. Form factor approximation after P. J. Brown,
 International Tables for Crystallography, Vol. C. DIFFIT's resolution-volume factor for triple-axis energy scans, after
 B. Dorner, Acta Cryst. A 28 (1972) 319, is not part of pydiffit.</p>
+
+<h3 id="software">Software used and citations</h3>
+<p>pydiffit is built on these open-source packages. Please cite lmfit (and SciPy) when you publish fits made with
+pydiffit.</p>
+<ul>
+  <li><b>lmfit</b>, the fits and their errors: M. Newville, T. Stensitzki, D. B. Allen, A. Ingargiola,
+      <i>LMFIT: Non-Linear Least-Square Minimization and Curve-Fitting for Python</i>, Zenodo (2014),
+      <a href="https://doi.org/10.5281/zenodo.11813">doi:10.5281/zenodo.11813</a>.</li>
+  <li><b>SciPy</b>, the least-squares solvers (<code>leastsq</code>, <code>least_squares</code>) and special
+      functions: P. Virtanen et al., <i>SciPy 1.0: fundamental algorithms for scientific computing in Python</i>,
+      Nature Methods 17 (2020) 261&ndash;272,
+      <a href="https://doi.org/10.1038/s41592-019-0686-2">doi:10.1038/s41592-019-0686-2</a>.
+      The Levenberg-Marquardt implementation is MINPACK's: J. J. Mor&eacute;, <i>The Levenberg-Marquardt
+      algorithm: implementation and theory</i>, Lecture Notes in Mathematics 630 (1978) 105&ndash;116.</li>
+  <li><b>NumPy</b>: C. R. Harris et al., <i>Array programming with NumPy</i>, Nature 585 (2020) 357&ndash;362,
+      <a href="https://doi.org/10.1038/s41586-020-2649-2">doi:10.1038/s41586-020-2649-2</a>.</li>
+  <li><b>Matplotlib</b>, the plots: J. D. Hunter, <i>Matplotlib: A 2D graphics environment</i>, Computing in
+      Science &amp; Engineering 9 (2007) 90&ndash;95,
+      <a href="https://doi.org/10.1109/MCSE.2007.55">doi:10.1109/MCSE.2007.55</a>.</li>
+  <li><b>h5py</b>, HDF5 files: A. Collette, <i>Python and HDF5</i>, O'Reilly (2013);
+      <a href="https://www.h5py.org">h5py.org</a>.</li>
+  <li><b>Qt for Python (PySide6)</b>, the interface: <a href="https://doc.qt.io/qtforpython-6/">doc.qt.io/qtforpython-6</a>.</li>
+  <li>Optional: <b>pyqtgraph</b> (<a href="https://www.pyqtgraph.org">pyqtgraph.org</a>) and <b>hdf5plugin</b>
+      (<a href="https://github.com/silx-kit/hdf5plugin">github.com/silx-kit/hdf5plugin</a>) for PAD images and
+      fluorescence spectra; <b>xraydb</b> (<a href="https://github.com/xraypy/XrayDB">github.com/xraypy/XrayDB</a>)
+      for absorption coefficients, with the tables of W. T. Elam, B. D. Ravel, J. R. Sieber, Radiat. Phys. Chem. 63
+      (2002) 121&ndash;128; <b>mcp</b> for <a href="#ask">Ask Claude</a>.</li>
+</ul>
 </main>
 </div>
 </body>

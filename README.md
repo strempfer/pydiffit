@@ -251,6 +251,22 @@ Not ported: the Dorner kf^3 cot(theta) resolution-volume factor of BO (neutron
 triple-axis only), the form-factor table file (FF L/P/D), and VMS/ILL-specific
 commands (CY, FN, FE, DF, LI, SP, FL), not needed with HDF5 folders and the scan list.
 
+## Software used and citations
+
+Fits are made with [lmfit](https://lmfit.github.io/lmfit-py/) (`lmfit.minimize`,
+Levenberg-Marquardt `leastsq`, i.e. MINPACK through SciPy); the simultaneous fit of a
+series uses SciPy's `least_squares`. Please cite lmfit (and SciPy) when publishing fits
+made with pydiffit:
+
+* M. Newville, T. Stensitzki, D. B. Allen, A. Ingargiola, *LMFIT: Non-Linear Least-Square
+  Minimization and Curve-Fitting for Python*, Zenodo (2014), doi:10.5281/zenodo.11813.
+* P. Virtanen et al., *SciPy 1.0: fundamental algorithms for scientific computing in
+  Python*, Nature Methods 17 (2020) 261-272, doi:10.1038/s41592-019-0686-2.
+
+Also used: NumPy (Harris et al., Nature 585 (2020) 357), Matplotlib (Hunter, Comput. Sci.
+Eng. 9 (2007) 90), h5py, Qt for Python (PySide6); optionally pyqtgraph, hdf5plugin, xraydb
+and mcp. Full references in the help (*History and credits*).
+
 ## License
 
 Copyright (c) 2026, Jörg Strempfer.
