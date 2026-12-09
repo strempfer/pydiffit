@@ -244,6 +244,32 @@ class BatchCore:
         return [k for k in keys if not (strong and k in self.weak)
                 and (k not in self.fluct or self.var_fluct.get() and not strong)]
 
+    XTOP = 5  # metadata varying most, listed first in the x pull-down
+    XSEP = "-" * 12
+
+    def variation(self, key):
+        """How strongly `key` changes over the scans: its spread over the scatter
+        from scan to scan (median second difference by scan number), the scatter at
+        least 0.1 % of the value (values below 1 compared with 1)."""
+        v = self.column(key)
+        sn = self.column("scan_number") if "scan_number" in self.numeric else None
+        if sn is not None and np.isfinite(sn).all():
+            v = v[np.argsort(sn, kind="stable")]
+        v = v[np.isfinite(v)]
+        if len(v) < 2:
+            return 0.0
+        noise = np.median(np.abs(np.diff(v, 2))) if len(v) > 2 else 0.0
+        return float(np.ptp(v) / max(noise, 1e-3 * max(np.median(np.abs(v)), 1.0)))
+
+    def x_menu(self, keys):
+        """Pull-down entries: the XTOP keys varying most, a dashed line, then the
+        remaining keys in their usual order."""
+        cand = [k for k in keys if k not in ("scan_number", "list_index")]
+        if len(cand) <= self.XTOP:
+            return list(keys)
+        top = sorted(cand, key=self.variation, reverse=True)[:self.XTOP]
+        return top + [self.XSEP] + [k for k in keys if k not in top]
+
     def xcount_text(self, n=None):
         base = self.shown(self.x_choices)
         hidden = len(self.x_choices) - len(base)
@@ -264,7 +290,7 @@ class BatchCore:
         base = self.shown(self.x_choices)
         vals = [k for k in base if f in k.lower()] if f else base
         cur = self.cx.get()
-        self.cx["values"] = vals
+        self.cx["values"] = self.x_menu(vals)
         if cur in vals:
             self.cx.set(cur)
         self.lbl_xcount.configure(text=self.xcount_text(len(vals) if f else None))

@@ -113,7 +113,10 @@ class Combo:
         cur = self.w.currentText()
         self.w.blockSignals(True)
         self.w.clear()
-        self.w.addItems([str(v) for v in values])
+        for v in values:
+            self.w.addItem(str(v))
+            if set(str(v)) == {"-"}:  # separator line: not selectable
+                self.w.model().item(self.w.count() - 1).setEnabled(False)
         i = self.w.findText(cur)
         if i >= 0:
             self.w.setCurrentIndex(i)
@@ -1524,11 +1527,13 @@ class BatchWindowQt(BatchCore, W.QWidget):
         fl.toggled.connect(lambda on: (on and st.setChecked(False), self.fluct_changed()))
         st.toggled.connect(lambda on: (on and fl.setChecked(False), self.fluct_changed()))
         cx = W.QComboBox()
-        cx.addItems(self.shown(self.x_choices))
-        cx.setCurrentText("scan_number" if "scan_number" in self.numeric
-                          else (self.numeric or [""])[0])
+        # a list that opens downwards and scrolls, not the native popup over the screen
+        cx.setStyleSheet("QComboBox { combobox-popup: 0; }")
+        cx.setMaxVisibleItems(20)
         cx.activated.connect(lambda _i: (self.var_xmode.set("other"), self.plot()))
         self.cx = Combo(cx)
+        self.cx["values"] = self.x_menu(self.shown(self.x_choices))
+        self.cx.set("scan_number" if "scan_number" in self.numeric else (self.numeric or [""])[0])
         xf = W.QLineEdit()
         xf.setPlaceholderText("filter")
         self.var_xfilter = LineVar(xf)
