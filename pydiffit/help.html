@@ -774,11 +774,17 @@ errors.</p>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>E</kbd></td><td>Fluorescence spectra</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
   <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>Show or hide the Ask Claude panel</td></tr>
+  <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>+</kbd> (or <kbd>=</kbd>)</td><td>Larger font, in every pydiffit window</td></tr>
+  <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>-</kbd></td><td>Smaller font</td></tr>
+  <tr><td><kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>0</kbd></td><td>Normal font size</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>Stop removing points</td></tr>
   <tr><td>Right-click</td><td>Parameter menu in the parameter table (on macOS also Ctrl-click)</td></tr>
 </table>
 <p><i>Help</i> opens this page in a pydiffit window, with the contents on the left and a search field; the entries below <i>pydiffit Help</i> jump to their sections. <i>Open in browser</i> shows it in the web browser.</p>
 <h3 id="interface">Interface and Linux</h3>
+<p><i>View &gt; Larger font / Smaller font / Normal font size</i> (<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>+</kbd>,
+<kbd>-</kbd>, <kbd>0</kbd>) scale the text of all windows from 60 % to 300 %: fields, lists, table columns, the
+plots and the window sizes follow, so nothing is cut off. The size is kept for the next start.</p>
 <p>pydiffit uses Qt (PySide6) with native dialogs; set e.g. <code>QT_SCALE_FACTOR=1.5</code> if the scaling is off. On
 Linux, <code>pydiffit --install-desktop</code> adds it to the application menu, and <code>pydiffit --info</code> checks
 the display when the window does not open &mdash; e.g. Qt 6.5 and newer needs <code>libxcb-cursor0</code>

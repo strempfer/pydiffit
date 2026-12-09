@@ -597,6 +597,47 @@ def test_refit_from_batch_window_updates_row(monkeypatch):
         w.close()
 
 
+def test_qt_font_scale(monkeypatch):
+    """View > Larger / Smaller / Normal font: application font, fonts set on widgets,
+    pixel widths, table columns, plot dpi and window size follow; back at normal
+    everything is as built (no drift by rounding); the factor is kept in settings."""
+    w = _qt_app(monkeypatch)
+    try:
+        from PySide6 import QtWidgets
+
+        from pydiffit import uiscale
+
+        qapp = QtWidgets.QApplication.instance()
+        field = w.var_norm.w  # line(width=90)
+        rep = w.txt.w  # fixed font
+        t = w.table
+        before = (qapp.font().pointSizeF(), field.maximumWidth(), rep.font().pointSizeF(),
+                  t.font().pointSizeF(), t.columnWidth(0), w.fig.dpi, w.size())
+        assert w.set_font_scale(1.5) == 1.5 and uiscale.scale() == 1.5
+        assert w.settings["font_scale"] == 1.5
+        assert qapp.font().pointSizeF() == pytest.approx(before[0] * 1.5)
+        assert field.maximumWidth() == round(before[1] * 1.5)
+        assert rep.font().pointSizeF() == pytest.approx(before[2] * 1.5)
+        assert t.font().pointSizeF() == pytest.approx(before[3] * 1.5)
+        assert t.columnWidth(0) == round(before[4] * 1.5)
+        assert w.fig.dpi == pytest.approx(before[5] * 1.5)
+        assert w.width() >= before[6].width()
+        for d in (1, 1, -1, 1, -1, -1, -1, -1, -1, -1):  # 1.5 up and down to 1
+            w.font_step(d)
+        assert uiscale.scale() == 1.0
+        w.font_step(1)
+        w.font_step(0)  # Ctrl+0
+        assert uiscale.scale() == 1.0 and w.settings["font_scale"] == 1.0
+        after = (qapp.font().pointSizeF(), field.maximumWidth(), rep.font().pointSizeF(),
+                 t.font().pointSizeF(), t.columnWidth(0), w.fig.dpi)
+        assert after == pytest.approx(before[:6], abs=1)
+        assert after[:4] == pytest.approx(before[:4])
+        assert uiscale.step(1) == 1.1 and uiscale.clamp(99) == uiscale.LIMITS[1]
+    finally:
+        w.set_font_scale(1.0)
+        w.close()
+
+
 def test_fluctuating_metadata_hidden(monkeypatch):
     """Metadata that only scatter between scans are hidden from the x and Other
     lists until 'show all' is ticked; ramps and settings changed in steps stay."""

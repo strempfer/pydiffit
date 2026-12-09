@@ -14,6 +14,7 @@ from PySide6 import QtWidgets
 from PySide6.QtCore import Qt
 
 from .spectra import DEFAULT_EV_PER_BIN, SpectraCube, incident_kev
+from .uiscale import px, resize_px
 
 W = QtWidgets
 
@@ -45,7 +46,7 @@ class SpectraWindowQt(W.QWidget):
         self.boxes = []
 
         st = master.settings
-        self.resize(1000, 700)
+        resize_px(self, 1000, 700)
         g = st.get("spectra_geometry")
         if g and len(g) == 4:
             self.setGeometry(*g)
@@ -75,7 +76,7 @@ class SpectraWindowQt(W.QWidget):
         self.slider.valueChanged.connect(self.show_frame)
         row.addWidget(self.slider, 1)
         self.frame_label = W.QLabel()
-        self.frame_label.setMinimumWidth(220)
+        self.frame_label.setMinimumWidth(px(220))
         row.addWidget(self.frame_label)
         self.log_box = W.QCheckBox("log")
         self.log_box.setChecked(True)  # spectra span decades: a line beside the elastic peak
@@ -98,7 +99,7 @@ class SpectraWindowQt(W.QWidget):
         row.addWidget(W.QLabel("bins shown from"))
         self.x_from, self.x_to = W.QSpinBox(), W.QSpinBox()
         for sp in (self.x_from, self.x_to):
-            sp.setMaximumWidth(80)
+            sp.setMaximumWidth(px(80))
             sp.editingFinished.connect(self.apply_x)
             row.addWidget(sp)
             if sp is self.x_from:
@@ -126,7 +127,7 @@ class SpectraWindowQt(W.QWidget):
             s.setDecimals(3)
             s.setSingleStep(0.01)
             s.setRange(0.0, 1000.0)
-            s.setMaximumWidth(90)
+            s.setMaximumWidth(px(90))
             s.editingFinished.connect(self.band_from_boxes)
             row.addWidget(s)
         row.addWidget(W.QLabel("eV/bin:"))
@@ -136,7 +137,7 @@ class SpectraWindowQt(W.QWidget):
         self.gain.setValue(float(st.get("spectra_ev_per_bin", DEFAULT_EV_PER_BIN)))
         self.gain.setToolTip("No file records an energy calibration: 10 eV/bin is nominal.\n"
                              "The ROI is held in keV, so a corrected gain keeps it on its line.")
-        self.gain.setMaximumWidth(80)
+        self.gain.setMaximumWidth(px(80))
         self.gain.editingFinished.connect(self.gain_changed)
         row.addWidget(self.gain)
         self.dt_box = W.QCheckBox("dead-time corrected")
@@ -165,7 +166,7 @@ class SpectraWindowQt(W.QWidget):
                 sp.setDecimals(3)
                 sp.setSingleStep(0.01)
                 sp.setRange(0.0, 1000.0)
-                sp.setMaximumWidth(90)
+                sp.setMaximumWidth(px(90))
                 sp.editingFinished.connect(lambda k=k: self.extra_from_boxes(k))
                 row.addWidget(sp)
                 ex[key] = sp

@@ -215,6 +215,9 @@ I0, P1, P2, P_lin, the angle psi and |P3|, with errors.
   (`python -m pip install ipykernel; python -m ipykernel install --user --name pydiffit`)
   and choose it in Jupyter; see the help, *Jupyter notebooks*.
 
+* **Font size** (*View* menu, Ctrl++ / Ctrl+- / Ctrl+0): text of all windows from 60 % to
+  300 %; fields, tables, plots and window sizes follow; kept for the next start.
+
 * **Ask Claude** (*Fit > Ask Claude*, Ctrl+K; needs `mcp`): requests in plain language,
   e.g. "fit two Lorentzians to scans 260-344 and plot the intensity against phi",
   carried out in the window with the same functions as the buttons. Claude in a

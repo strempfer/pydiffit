@@ -12,6 +12,8 @@ import numpy as np
 from PySide6 import QtWidgets
 from PySide6.QtCore import Qt
 
+from .uiscale import px, resize_px
+
 W = QtWidgets
 
 # Colour tables offered in the window: name shown -> (pyqtgraph name, source).
@@ -58,7 +60,7 @@ class ImageWindowQt(W.QWidget):
 
         self.setWindowTitle(f"PAD images: {os.path.basename(path)}")
         self.path = path
-        self.resize(900, 760)
+        resize_px(self, 900, 760)
         g = master.settings.get("image_geometry")
         if g and len(g) == 4:  # where it was placed last time
             self.setGeometry(*g)
@@ -81,7 +83,7 @@ class ImageWindowQt(W.QWidget):
         self.slider.valueChanged.connect(self.show_frame)
         row.addWidget(self.slider, 1)
         self.frame_label = W.QLabel()
-        self.frame_label.setMinimumWidth(220)
+        self.frame_label.setMinimumWidth(px(220))
         row.addWidget(self.frame_label)
         self.log_box = W.QCheckBox("log")
         self.log_box.setToolTip("show log(1 + counts): weak features beside a strong peak")
@@ -108,7 +110,7 @@ class ImageWindowQt(W.QWidget):
                 row.addWidget(W.QLabel("width x, y:"))
             s = W.QSpinBox()
             s.setRange(lo, hi)
-            s.setMaximumWidth(80)
+            s.setMaximumWidth(px(80))
             s.valueChanged.connect(self.roi_from_boxes)
             self.sp[key] = s
             row.addWidget(s)
@@ -136,7 +138,7 @@ class ImageWindowQt(W.QWidget):
                     row.addWidget(W.QLabel("width x, y:"))
                 s = W.QSpinBox()
                 s.setRange(lo, hi)
-                s.setMaximumWidth(80)
+                s.setMaximumWidth(px(80))
                 s.valueChanged.connect(lambda _v, k=k: self.extra_from_boxes(k))
                 sp[key] = s
                 row.addWidget(s)

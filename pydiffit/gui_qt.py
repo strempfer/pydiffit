@@ -35,6 +35,8 @@ from .common import (  # noqa: E402
 from .core import Core  # noqa: E402
 from .results import BatchCore  # noqa: E402
 from .models import PEAK_TYPES  # noqa: E402
+from . import uiscale  # noqa: E402
+from .uiscale import fixed_font, px, resize_px, scale_canvas  # noqa: E402
 
 W = QtWidgets
 
@@ -273,13 +275,6 @@ def bold(button):
     return button
 
 
-def fixed_font(size=None):
-    f = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
-    if size:
-        f.setPointSize(size)
-    return f
-
-
 def hbox(*widgets, stretch=True):
     w = W.QWidget()
     lay = W.QHBoxLayout(w)
@@ -307,7 +302,7 @@ def button(text, slot, is_bold=False, tip=None):
 def line(text="", width=None, on_return=None):
     e = W.QLineEdit(str(text))
     if width:
-        e.setMaximumWidth(width)
+        e.setMaximumWidth(px(width))
     if on_return:
         e.returnPressed.connect(on_return)
     return e
@@ -333,7 +328,7 @@ class FormDialogQt(W.QDialog):
                 w.setMaxVisibleItems(max(5, int(0.8 * scr / (w.fontMetrics().height() + 6))))
             else:
                 w = W.QLineEdit(str(default))
-                w.setMinimumWidth(320)
+                w.setMinimumWidth(px(320))
             form.addRow(lab, w)
             self.widgets.append(w)
         lay.addLayout(form)
@@ -341,7 +336,7 @@ class FormDialogQt(W.QDialog):
             n = W.QLabel(note)
             n.setWordWrap(True)
             n.setStyleSheet("color: gray;")
-            n.setMaximumWidth(620)
+            n.setMaximumWidth(px(620))
             lay.addWidget(n)
         bb = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
@@ -359,7 +354,7 @@ class TextWindowQt(W.QWidget):
     def __init__(self, parent, title, text):
         super().__init__(parent, Qt.Window)
         self.setWindowTitle(title)
-        self.resize(1000, 650)
+        resize_px(self, 1000, 650)
         self.text = text
         lay = W.QVBoxLayout(self)
         lay.addWidget(hbox(button("Copy", self.copy), button("Save...", self.save)))
@@ -392,7 +387,7 @@ class HelpWindowQt(W.QWidget):
     def __init__(self, parent, page):
         super().__init__(parent, Qt.Window)
         self.setWindowTitle("pydiffit Help")
-        self.resize(1100, 750)
+        resize_px(self, 1100, 750)
         self.page = page
         self.search = W.QLineEdit(placeholderText="Search (Return: next)")
         self.search.returnPressed.connect(self.find_next)
@@ -408,7 +403,7 @@ class HelpWindowQt(W.QWidget):
         split = W.QSplitter()
         split.addWidget(self.toc)
         split.addWidget(self.browser)
-        split.setSizes([250, 850])
+        split.setSizes([px(250), px(850)])
         lay = W.QVBoxLayout(self)
         lay.addWidget(top)
         lay.addWidget(split, 1)
@@ -583,11 +578,12 @@ class App(Core, W.QMainWindow):
     def __init__(self, path=None):
         W.QMainWindow.__init__(self)
         self.init_state()
+        uiscale.init_scale(self.settings.get("font_scale", 1.0))  # before any widget
         self._windows = []
         set_backend(QtBackend(self))
         self.setWindowTitle(f"pydiffit {__version__}")
         scr = W.QApplication.primaryScreen().availableGeometry()
-        self.resize(min(1800, scr.width() - 40), min(950, scr.height() - 60))
+        self.resize(min(px(1800), scr.width() - 40), min(px(950), scr.height() - 60))
         self._building = True
         self._build_menu()
         self._build()
@@ -680,6 +676,22 @@ class App(Core, W.QMainWindow):
                                                checkable=True, checked=True))
         self._action(m, "Labels and title...", self.labels_dialog)
         self._action(m, "Autoscale", lambda: self.redraw(autoscale=True))
+
+        m = mb.addMenu("&View")  # in every window of pydiffit (application shortcuts)
+        for text, slot, keys in (("Larger font", lambda: self.font_step(1),
+                                  [QtGui.QKeySequence.ZoomIn, "Ctrl+=", "Ctrl++",
+                                   "Ctrl+Shift++"]),
+                                 ("Smaller font", lambda: self.font_step(-1),
+                                  [QtGui.QKeySequence.ZoomOut, "Ctrl+-"]),
+                                 ("Normal font size", lambda: self.font_step(0), ["Ctrl+0"])):
+            a = self._action(m, text, slot)
+            seqs = []
+            for k in keys:
+                q = QtGui.QKeySequence(k)
+                if not q.isEmpty() and q not in seqs:
+                    seqs.append(q)
+            a.setShortcuts(seqs)
+            a.setShortcutContext(Qt.ApplicationShortcut)
 
         m = mb.addMenu("&Help")
         self._action(m, "pydiffit Help", lambda: self.open_help())
@@ -872,6 +884,7 @@ class App(Core, W.QMainWindow):
         self.ax = self.fig.add_subplot(gs[0])
         self.axr = self.fig.add_subplot(gs[1], sharex=self.ax)
         self.canvas = FigureCanvasQTAgg(self.fig)
+        scale_canvas(self.canvas)  # plot text follows the font size (View menu)
         self.toolbar = NavigationToolbar2QT(self.canvas, center)
         C.addWidget(self.toolbar)
         C.addWidget(self.canvas, 1)
@@ -897,7 +910,7 @@ class App(Core, W.QMainWindow):
         gl = W.QHBoxLayout(g)
         gl.addWidget(W.QLabel("Background"))
         gl.addWidget(bgc)
-        gl.addSpacing(16)
+        gl.addSpacing(px(16))
         gl.addWidget(W.QLabel("Resolution HWHM"))
         gl.addWidget(hw)
         gl.addStretch(1)
@@ -909,8 +922,8 @@ class App(Core, W.QMainWindow):
         pt.setColumnCount(3)
         pt.setHeaderLabels(["#", "type", "shape"])
         pt.setRootIsDecorated(False)
-        pt.setColumnWidth(0, 40)
-        pt.setColumnWidth(1, 80)
+        pt.setColumnWidth(0, px(40))
+        pt.setColumnWidth(1, px(80))
         rowh = pt.fontMetrics().height() + 6
         pt.setMinimumHeight(rowh * 3 + 4)  # small screens: header + 2 peaks
         pt.setMaximumHeight(rowh * 5 + 4)  # normally header + 4 peaks, scrolls beyond
@@ -979,7 +992,7 @@ class App(Core, W.QMainWindow):
         t.setEditTriggers(W.QAbstractItemView.DoubleClicked | W.QAbstractItemView.EditKeyPressed)
         hh = t.horizontalHeader()
         for c, wdt in enumerate((130, 95, 95, 40, 60, 60, 100)):
-            t.setColumnWidth(c, wdt)
+            t.setColumnWidth(c, px(wdt))
         hh.setStretchLastSection(True)
         t.setContextMenuPolicy(Qt.CustomContextMenu)
         t.customContextMenuRequested.connect(self.on_tree_menu)
@@ -1038,7 +1051,7 @@ class App(Core, W.QMainWindow):
         total = self.splitter.width()
         left = self.splitter.widget(0).minimumSizeHint().width()
         need = self.splitter.widget(2).sizeHint().width()
-        right = max((total - left) // 2, min(need, total - left - 450))
+        right = max((total - left) // 2, min(need, total - left - px(450)))
         self.splitter.setSizes([left, total - left - right, right])
 
     # ---------------------------------------------------------------- Ask panel
@@ -1083,6 +1096,27 @@ class App(Core, W.QMainWindow):
         dock.visibilityChanged.connect(  # after the dock is gone (no longer in the minimum)
             lambda on: None if on or not self._ask_grow else QtCore.QTimer.singleShot(
                 0, self.ask_shrink))
+
+    # ---------------------------------------------------------------- font size
+    def font_step(self, direction):
+        """View > Larger / Smaller / Normal font (Ctrl++, Ctrl+-, Ctrl+0)."""
+        self.set_font_scale(uiscale.step(direction))
+
+    def set_font_scale(self, factor):
+        """Fonts, field widths, plots and window sizes of all windows at `factor`
+        (1 = the system font); kept for the next start."""
+        from . import core  # through core, so tests can keep ~/.pydiffit.json
+
+        old = uiscale.scale()
+        factor = uiscale.set_scale(factor)
+        if factor != old:
+            QtCore.QTimer.singleShot(0, self.set_default_panes)
+            QtCore.QTimer.singleShot(0, lambda: self.redraw())
+        self.settings["font_scale"] = factor
+        core.save_settings(self.settings)
+        self.set_status(f"Font size {round(factor * 100)} % (View menu: Ctrl++ / Ctrl+- / "
+                        "Ctrl+0)")
+        return factor
 
     def toggle_ask(self):
         if self.ask_dock.isVisible():
@@ -1402,7 +1436,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
                  title="Batch fit results"):
         W.QWidget.__init__(self, master, Qt.Window)
         self.setWindowTitle(title)
-        self.resize(1600, 780)
+        resize_px(self, 1600, 780)
         g = master.settings.get("results_geometry") if title == "Batch fit results" else None
         if g and len(g) == 4:  # where it was placed last time
             self.setGeometry(*g)
@@ -1618,7 +1652,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
             opts[key] = c
         L.addWidget(hbox("layout", lay))
         ob = hbox(opts["var_err"], opts["var_line"], opts["var_logy"])
-        ob.layout().setSpacing(14)
+        ob.layout().setSpacing(px(14))
         L.addWidget(ob)
         L.addWidget(opts["var_failed"])
         L.addWidget(hbox(button("Save CSV", self.save), button("Save plot", self.save_plot),
@@ -1642,6 +1676,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
         RL = W.QVBoxLayout(right)
         self.fig = Figure(figsize=(7, 6), dpi=100)
         self.canvas = FigureCanvasQTAgg(self.fig)
+        scale_canvas(self.canvas)
         RL.addWidget(NavigationToolbar2QT(self.canvas, right))
         RL.addWidget(self.canvas, 1)
         self.canvas.mpl_connect("pick_event", self.on_pick)
@@ -1650,7 +1685,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
         compact_mac(scans)
         self.show_sort_state()
         self.fill_scan_list()
-        split.setSizes([250, 420, 880])  # further columns of the scan list: scroll
+        split.setSizes([px(250), px(420), px(880)])  # further columns of the scan list: scroll
         self.fill_others()
         self.plot()
         self.show()
@@ -1816,7 +1851,7 @@ class BatchWindowQt(BatchCore, W.QWidget):
         if w is None or not w.isVisible():
             w = W.QWidget(self, Qt.Window)
             w.setWindowTitle("Batch results table")
-            w.resize(1100, 600)
+            resize_px(w, 1100, 600)
             self._table_widget = W.QTableWidget()
             QtWidgets.QVBoxLayout(w).addWidget(self._table_widget)
             self._table = w
