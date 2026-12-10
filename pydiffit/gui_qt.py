@@ -648,6 +648,8 @@ class App(Core, W.QMainWindow):
         self._action(m, "Exclude region (drag on plot)", lambda: self.start_span("exclude"))
         self._action(m, "Remove points (click on plot)", self.start_remove)
         self._action(m, "Clear exclusions and removed points", self.clear_exclusions)
+        m.addSeparator()
+        self._action(m, "Remove added ROI columns", self.remove_added_roi_columns)
 
         m = mb.addMenu("&Model")
         self._action(m, "User function...", self.uf_dialog)

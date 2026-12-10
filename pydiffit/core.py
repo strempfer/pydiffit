@@ -81,6 +81,16 @@ from .readers import (
 # detector, so that every scan of a batch is fitted on the same quantity.
 
 
+def letters(n):
+    """0 -> 'a', 25 -> 'z', 26 -> 'aa', 27 -> 'ab' ...: suffixes of added columns."""
+    out = ""
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        out = chr(ord("a") + r) + out
+    return out
+
+
 def parse_ranges(txt):
     """Scan number ranges start1,end1,step1,start2,end2,step2,... (end and step
     of the last range may be left out) -> [(numbers, description), ...]."""
@@ -1282,7 +1292,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         win.raise_window()
 
     def add_roi_column(self, scan, values, note="", base="det_roi", errors=None,
-                       kind="pad"):
+                       kind="pad", key=None):
         """Put per-frame ROI sums into ``scan`` as a new column and show them.
 
         The column goes into the scan's own columns dict, so it is offered in the
@@ -1291,30 +1301,81 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         scan read afresh -- another folder, or the file changing on disk.  A
         session records the column shown, not its numbers, so it does not bring
         the column back either; 'Write data + fit' is what keeps the numbers.
-        ``base`` is the detector's column name (eiger_roi, lamb_roi).  Returns
-        the name it was given, or None.
+        Data > 'Remove added ROI columns' takes them out again.
+
+        ``base`` is the detector's column name (eiger_roi, lamb_roi); the column
+        is ``<base>1_a``, ``<base>1_b``, ... -- a copy of ROI 1, never to be
+        mistaken for ROI 2's ``<base>2``.  ``key`` says what was summed (the
+        ROI, the band ...): the same key on the same scan again shows the
+        column made for it rather than adding an identical one.  Returns the
+        name, or None.
         """
-        # A second ROI added by hand gets its own column, so two can be compared.
-        # The automatic path (apply_roi) does the opposite and always overwrites.
-        name = base
-        k = 1
-        while name in scan.columns:
-            k += 1
-            name = f"{base}_{k}"
+        copies = self.roi_copies(scan)
+        if key is not None:
+            for name, k in copies.items():
+                if k == key and name in scan.columns:
+                    self.show_roi_column(scan, name)
+                    self.set_status(f"'{name}' already holds this ROI")
+                    return name
+        # A hand-added ROI gets its own column, so two can be compared.  The
+        # automatic path (apply_roi) does the opposite and always overwrites.
+        n = 0
+        while True:
+            name = f"{base}1_{letters(n)}"
+            if name not in scan.columns and name not in copies:
+                break
+            n += 1
         if self.put_roi_column(scan, values, name=name, errors=errors,
                                kind=kind) is None:
             return None
-
-        if scan is self.scan:
-            self.user_cols.discard("y")
-            self.user_cols.discard("err")
-            self.select_scan()
-            self.cb["y"].set(name)
-            self.cb["err"].set(name + "_err")
-            self.column_chosen("y")
+        copies[name] = key
+        self.show_roi_column(scan, name)
         self.set_status(f"Added column '{name}'{' (' + note + ')' if note else ''}; "
                         "it is not written to the file")
         return name
+
+    @staticmethod
+    def roi_copies(scan):
+        """{column: what was summed} of the ROI columns added by hand to ``scan``."""
+        copies = getattr(scan, "roi_copies", None)
+        if copies is None:
+            copies = scan.roi_copies = {}
+        return copies
+
+    def show_roi_column(self, scan, name):
+        """Plot ROI column ``name`` (with its errors) if ``scan`` is shown."""
+        if scan is not self.scan:
+            return
+        self.user_cols.discard("y")
+        self.user_cols.discard("err")
+        self.select_scan()
+        self.cb["y"].set(name)
+        self.cb["err"].set(name + "_err")
+        self.column_chosen("y")
+
+    def remove_added_roi_columns(self):
+        """Data > 'Remove added ROI columns': take the columns added with 'Add
+        column to the scan' (PAD images, fluorescence spectra) out of every
+        scan.  The ROI columns 'use ROI' makes (lamb_roi, lamb_roi2 ...) stay:
+        they would only come back with the next scan shown.  Returns how many
+        columns went."""
+        gone = 0
+        for scan in self.scans:
+            copies = getattr(scan, "roi_copies", None)
+            if not copies:
+                continue
+            for name in copies:
+                if scan.columns.pop(name, None) is not None:
+                    gone += 1
+                scan.columns.pop(name + "_err", None)
+            copies.clear()
+        if not gone:
+            self.set_status("No ROI columns added by hand to remove")
+            return 0
+        if self.scan is not None:
+            self.select_scan()  # a removed column shown falls back to the defaults
+        self.set_status(f"Removed {gone} added ROI column{'s' * (gone != 1)}")
+        return gone
 
     def step_scan(self, d, step=1):
         """Previous (d = -1) / next (d = 1) scan, ``step`` scans at a time (the

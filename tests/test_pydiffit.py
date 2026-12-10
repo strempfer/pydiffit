@@ -2325,12 +2325,22 @@ def test_add_roi_column_shows_it_with_its_errors(monkeypatch, tmp_path):
     try:
         scan = w.scan
         sums = np.arange(21, dtype=float) * 100 + 400
-        name = w.add_roi_column(scan, sums, base="eiger_roi")  # as the window passes it
-        assert name == "eiger_roi"
-        assert w.cb["y"].get() == "eiger_roi" and w.cb["err"].get() == "eiger_roi_err"
-        assert np.allclose(scan.columns["eiger_roi_err"], np.sqrt(sums))
+        name = w.add_roi_column(scan, sums, base="eiger_roi", key=1)  # as the window passes it
+        assert name == "eiger_roi1_a"           # a copy of ROI 1, never eiger_roi2
+        assert w.cb["y"].get() == name and w.cb["err"].get() == name + "_err"
+        assert np.allclose(scan.columns[name + "_err"], np.sqrt(sums))
         # a second ROI gets its own column rather than overwriting the first
-        assert w.add_roi_column(scan, sums * 2, base="eiger_roi") == "eiger_roi_2"
+        assert w.add_roi_column(scan, sums * 2, base="eiger_roi", key=2) == "eiger_roi1_b"
+        # the same ROI again: the column it already has, shown, and nothing new
+        w.cb["y"].set("eiger_roi1_b")
+        assert w.add_roi_column(scan, sums, base="eiger_roi", key=1) == "eiger_roi1_a"
+        assert w.cb["y"].get() == "eiger_roi1_a" and "eiger_roi1_c" not in scan.columns
+        # Data > Remove added ROI columns: both gone, y back to the scan's own
+        assert w.remove_added_roi_columns() == 2
+        assert not [c for c in scan.columns if c.startswith("eiger_roi1_")]
+        assert w.cb["y"].get() == scan.default_y
+        assert w.remove_added_roi_columns() == 0
+        assert w.add_roi_column(scan, sums, base="eiger_roi", key=1) == "eiger_roi1_a"
     finally:
         w.close()
     assert core  # imported for the monkeypatched save_settings
@@ -2387,7 +2397,7 @@ def test_closing_the_image_window_while_it_reads_does_not_crash(monkeypatch, tmp
         win.add_column()
         w._qapp.processEvents()
         assert w.image_window is None          # it closed, once the read was done
-        assert "eiger_roi" not in w.scan.columns  # and added nothing on the way out
+        assert not [c for c in w.scan.columns if "roi" in c]  # and added nothing on the way out
     finally:
         if w.image_window is not None:
             w.image_window.close()
@@ -3110,11 +3120,16 @@ def test_spectra_window_adds_a_dead_time_corrected_column(monkeypatch, tmp_path)
         for b in sw.boxes[1:]:
             b.setChecked(False)                 # element 1 only
         sw.add_column()
-        col = np.array(w.scan.columns["vortex_roi"])
+        col = np.array(w.scan.columns["vortex_roi1_a"])
         raw = sw.cube.data()[:, 0, 198:203].sum(axis=1)
         assert np.allclose(col, raw * 1.5)      # its own dead-time factor
-        assert w.cb["y"].get() == "vortex_roi" and w.cb["err"].get() == "vortex_roi_err"
-        assert w.roi_columns["vortex_roi"] == "vortex"  # known as the Vortex's ROI
+        assert w.cb["y"].get() == "vortex_roi1_a" and w.cb["err"].get() == "vortex_roi1_a_err"
+        assert w.roi_columns["vortex_roi1_a"] == "vortex"  # known as the Vortex's ROI
+        sw.add_column()                         # same band and elements: no copy
+        assert "vortex_roi1_b" not in w.scan.columns
+        sw.boxes[1].setChecked(True)            # another element: a new column
+        sw.add_column()
+        assert "vortex_roi1_b" in w.scan.columns
         w.show_scan_index(1)                    # follows to a 7-element detector
         assert len(sw.boxes) == 7 and all(b.isChecked() for b in sw.boxes)
         assert sw.band_kev() == pytest.approx((1.98, 2.03))  # the band is kept
@@ -3136,7 +3151,7 @@ def test_spectra_window_refuses_a_column_when_frames_and_points_differ(monkeypat
         w.open_spectra()                        # shown: 80 frames of a 21-point scan
         w.spectra_window.add_column()
         assert "80 frames" in said[0] and "21 points" in said[0]
-        assert "vortex_roi" not in w.scan.columns
+        assert not [c for c in w.scan.columns if "roi" in c]
     finally:
         if w.spectra_window is not None:
             w.spectra_window.close()

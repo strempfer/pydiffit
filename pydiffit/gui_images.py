@@ -151,7 +151,9 @@ class ImageWindowQt(W.QWidget):
         self.status = W.QLabel()
         row.addWidget(self.status, 1)
         b = W.QPushButton("Add column to the scan")
-        b.setToolTip("sum the ROI over every frame and put it in the scan as a new column")
+        b.setToolTip("sum ROI 1 over every frame and put it in the scan as a new column,\n"
+                     "<detector>_roi1_a, _b, ... (the same ROI again: the same column).\n"
+                     "Data > Remove added ROI columns takes them out again.")
         b.clicked.connect(self.add_column)
         row.addWidget(b)
         b = W.QPushButton("Close")
@@ -566,8 +568,10 @@ class ImageWindowQt(W.QWidget):
         base = roi_column(self.path, self.scan.path)
         # ROIs 2-4 first, so they are in the column lists add_roi_column rebuilds
         extra = self.master_app.apply_extra_rois(self.scan, "pad", base)
+        # the same box on this scan again shows its column: the frame shown
+        # does not matter, every frame is summed
         name = self.master_app.add_roi_column(self.scan, sums, f"roi {cx},{cy} {w}x{h}",
-                                              base=base)
+                                              base=base, key=("pad", self.path, cx, cy, w, h))
         if name:
             self.status.setText(f"added '{name}' to the scan: ROI {cx},{cy} {w}x{h}"
                                 + (f"; and {', '.join(extra)}" if extra else ""))

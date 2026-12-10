@@ -184,7 +184,9 @@ class SpectraWindowQt(W.QWidget):
         row.addWidget(self.status, 1)
         b = W.QPushButton("Add column to the scan")
         b.setToolTip("sum the ROI band of the ticked elements over every frame, "
-                     "dead-time corrected, as a new column of the scan")
+                     "dead-time corrected, as a new column of the scan:\n"
+                     "vortex_roi1_a, _b, ... (the same band again: the same column).\n"
+                     "Data > Remove added ROI columns takes them out again.")
         b.clicked.connect(self.add_column)
         row.addWidget(b)
         b = W.QPushButton("Close")
@@ -555,8 +557,9 @@ class SpectraWindowQt(W.QWidget):
         base = roi_column(self.path, getattr(self.scan, "path", None))
         # ROIs 2-4 first, so they are in the column lists add_roi_column rebuilds
         extra = self.master_app.apply_extra_rois(self.scan, "vortex", base)
+        key = ("vortex", self.path, b0, b1, tuple(chosen), self.dt_box.isChecked())
         name = self.master_app.add_roi_column(self.scan, sums, note, base=base,
-                                              errors=errors, kind="vortex")
+                                              errors=errors, kind="vortex", key=key)
         if name:
             self.status.setText(f"added '{name}' to the scan: {note}"
                                 + (f"; and {', '.join(extra)}" if extra else ""))
