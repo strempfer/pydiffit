@@ -193,6 +193,31 @@ class SpectraCube:
         ROI, not a line identification (it can be the elastic peak)."""
         return (int(np.argmax(self.summed())) + 0.5) * float(ev_per_bin) / 1000.0
 
+    def line_kevs(self, lo_kev, hi_kev, ev_per_bin=DEFAULT_EV_PER_BIN, min_kev=0.5):
+        """Energies of the peaks of everything summed between ``lo_kev`` and
+        ``hi_kev``, most prominent first: places for ROIs 2-4.
+
+        Only peaks with at least 1% of the tallest one's prominence count, so
+        the wiggles of the background do not; nor does anything below
+        ``min_kev``, where the detector noise makes a peak of its own (0.1 keV
+        in Kb_comm scan 619).
+        """
+        from scipy.signal import find_peaks
+
+        step = float(ev_per_bin) / 1000.0
+        b0 = max(0, int(np.floor(max(lo_kev, min_kev) / step)))
+        b1 = min(self.n_bins, int(np.ceil(hi_kev / step)))
+        y = np.asarray(self.summed()[b0:b1], float)
+        if len(y) < 3 or y.max() <= 0:
+            return []
+        idx, props = find_peaks(y, prominence=0)
+        if not len(idx):
+            return []
+        prom = props["prominences"]
+        keep = prom >= 0.01 * prom.max()
+        idx, prom = idx[keep], prom[keep]
+        return [(b0 + int(i) + 0.5) * step for i in idx[np.argsort(prom)[::-1]]]
+
     def display_top_kev(self, incident_kev=None, ev_per_bin=DEFAULT_EV_PER_BIN):
         """Upper end of the energy axis worth showing.
 

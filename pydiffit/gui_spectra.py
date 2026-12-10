@@ -27,6 +27,11 @@ ELEMENT_COLORS = ("#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564
                   "#7f7f7f", "#bcbd22", "#17becf")
 
 
+def band_inside(band, view):
+    """True when the band (lo, hi) lies within ``view`` (lo, hi), all in keV."""
+    return min(view) <= min(band) and max(band) <= max(view)
+
+
 class SpectraWindowQt(W.QWidget):
     """Spectra of one fluorescence-detector file, with an energy band whose sum
     becomes a column."""
@@ -158,7 +163,7 @@ class SpectraWindowQt(W.QWidget):
             on.setStyleSheet(f"QCheckBox {{ color: {color}; font-weight: bold; }}")
             on.setToolTip(f"with 'use Vortex ROI', every scan also gets this band's sum, over "
                           f"the same elements, as vortex_roi{k + 2}, to fit or to normalise by")
-            on.toggled.connect(lambda _on, k=k: self.extra_from_boxes(k))
+            on.toggled.connect(lambda _on, k=k: self.extra_ticked(k, _on))
             row.addWidget(on)
             ex = {"on": on, "band": None}
             for key in ("lo", "hi"):
@@ -225,7 +230,7 @@ class SpectraWindowQt(W.QWidget):
         if first:
             app = self.master_app
             app.ensure_vortex(self.cube)  # an unset band: the tallest line
-            app.ensure_extra_rois("vortex")
+            self.place_extras_at_opening()
             self._following = True        # the main window's already: nothing to echo
             try:
                 self.ticks_from_text(app.var_vortex_el.get())
@@ -473,6 +478,53 @@ class SpectraWindowQt(W.QWidget):
                 self.extra_from_boxes(k)
         finally:
             self._following = False
+
+    def shown_kev(self):
+        """(lo, hi) energies of the bins shown."""
+        b0, b1 = sorted((self.x_from.value(), self.x_to.value()))
+        step = self.gain.value() / 1000.0
+        return b0 * step, b1 * step
+
+    def extras_on_lines(self, ks, view):
+        """{k: band} for ROIs ``ks`` (k + 2) on peaks seen in ``view`` (keV)."""
+        lines = self.cube.line_kevs(*view, self.gain.value())
+        return self.master_app.extra_bands_on_lines(ks, lines)
+
+    def place_extras_at_opening(self):
+        """ROIs 2-4 never placed, or beyond the range 'auto' shows (left from
+        another sample or energy: above the incident energy there is only
+        pile-up), go onto peaks of this spectrum that ROI 1 leaves free."""
+        app = self.master_app
+        if not app.vortex_is_set():
+            return
+        view = (0.0, self.cube.display_top_kev(incident_kev(self.scan), self.gain.value()))
+        ks, moved = [], False
+        for k in range(len(self.extras)):
+            on, v = app.extra_roi("vortex", k)
+            if v is None or not band_inside(v, view):
+                ks.append(k)
+                moved = moved or on
+        for k, band in self.extras_on_lines(ks, view).items():
+            app.set_extra_roi("vortex", k, values=band)
+        if moved:  # ticked ones were summed where they were: once this window is up
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, lambda: app.extra_rois_changed("vortex"))
+
+    def extra_ticked(self, k, on):
+        """Ticking a ROI that lies outside the energies shown puts it on a peak
+        that is shown, instead of somewhere off to the right."""
+        ex = self.extras[k]
+        if on and not (self._updating or self._following) and ex["band"] is not None:
+            view = self.shown_kev()
+            if not band_inside(self.extra_band(k), view):
+                lo, hi = self.extras_on_lines([k], view)[k]
+                self._updating = True
+                try:
+                    ex["lo"].setValue(lo)
+                    ex["hi"].setValue(hi)
+                finally:
+                    self._updating = False
+        self.extra_from_boxes(k)
 
     def extra_from_boxes(self, k):
         """Draw band k + 2 where its fields say, and hand it to the main window."""

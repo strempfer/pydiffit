@@ -985,6 +985,27 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         if changed:
             self.store_extra_rois()
 
+    def extra_bands_on_lines(self, ks, lines):
+        """{k: (lo, hi)} for Vortex ROIs ``ks`` (k + 2): each on the first of
+        ``lines`` (energies, most prominent first) that ROI 1 and the other
+        ROIs leave free, as wide as ROI 1.  Free means the new band would not
+        overlap theirs.  A ROI with no line left keeps the old
+        default, ROI 1's band widened."""
+        lo, hi = self.vortex_band()
+        half = (hi - lo) / 2 if hi > lo else 0.15
+        taken = [(lo, hi)] + [tuple(r["v"]) for j, r in enumerate(self.extra_rois["vortex"])
+                              if j not in ks and r["v"] is not None]
+        out = {}
+        for k in ks:
+            c = next((e for e in lines
+                      if all(not (min(b) - half < e < max(b) + half) for b in taken)), None)
+            if c is None:
+                out[k] = tuple(self.default_extra_roi("vortex", k))
+                continue
+            out[k] = (round(max(0.0, c - half), 3), round(c + half, 3))
+            taken.append(out[k])
+        return out
+
     def extra_roi(self, kind, k):
         """(on, values) of ROI k + 2 of ``kind``."""
         r = self.extra_rois[kind][k]

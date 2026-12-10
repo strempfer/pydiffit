@@ -3101,6 +3101,54 @@ def test_spectra_file_never_confused_with_camera_or_stream(tmp_path):
     assert spectra_file_frames(str(tmp_path / "pos_stream" / "scan_000001.h5")) is None
 
 
+def _cube_with_lines(n, lines, bins=512):
+    """(frames, 1, bins): a flat count per bin, a noise peak at 0.08 keV, and a
+    line of 5 bins at each bin given, with the height given."""
+    a = np.ones((n, 1, bins), np.uint32)
+    a[:, 0, 7:10] += 50                     # detector noise: no place for a ROI
+    for b, h in lines.items():
+        a[:, 0, b - 2:b + 3] += h
+        a[:, 0, b] += h                     # peaked, as a line is
+    return a
+
+
+def test_spectra_rois_2_4_go_onto_other_lines(monkeypatch, tmp_path):
+    """ROIs 2-4 unset or beyond the energies shown go onto the most prominent
+    lines that ROI 1 and the other ROIs leave free (Kb_comm scan 619: ticked
+    ROIs from another sample sat off to the right); one ticked outside the
+    energies shown comes into them."""
+    pytest.importorskip("pyqtgraph")
+    from pydiffit.spectra import SpectraCube
+
+    cube = _cube_with_lines(21, {200: 300, 300: 100, 120: 30, 400: 10})
+    _scan_with_files(tmp_path, 1, 21, [("vortex", "vortex/scan_000001.h5", cube)])
+    lines = SpectraCube(str(tmp_path / "vortex/scan_000001.h5")).line_kevs(0, 5.12)
+    assert lines == pytest.approx([2.005, 3.005, 1.205, 4.005])  # not the noise
+    w = _qt_app(monkeypatch, str(tmp_path), scans=(0,))
+    try:
+        w.extra_rois["vortex"] = [{"on": True, "v": [9.0, 9.5]},   # left from elsewhere
+                                  {"on": False, "v": None},        # never placed
+                                  {"on": False, "v": [1.1, 1.3]}]  # placed: kept
+        w.open_spectra()
+        sw = w.spectra_window
+        assert w.vortex_band() == pytest.approx((1.855, 2.155))    # ROI 1: the tallest
+        bands = [w.extra_roi("vortex", k)[1] for k in range(3)]
+        assert bands == [pytest.approx([2.855, 3.155]),            # as wide as ROI 1
+                         pytest.approx([3.855, 4.155]),            # 1.205 is ROI 4's
+                         pytest.approx([1.1, 1.3])]
+        assert sw.extra_band(0) == pytest.approx((2.855, 3.155))   # and shown so
+        sw.set_x_bins(0, 350)                                      # 0 to 3.5 keV
+        sw.extras[2]["on"].setChecked(False)
+        w.set_extra_roi("vortex", 2, values=(1.6, 1.8))            # ROI 4 off the line
+        w.extra_rois_changed("vortex")
+        sw.extras[1]["on"].setChecked(True)                        # ROI 3 at 4 keV: not shown
+        assert w.extra_roi("vortex", 1) == (True, pytest.approx([1.055, 1.355]))
+    finally:
+        if w.spectra_window is not None:
+            w.spectra_window.close()
+        w.close()
+
+
 def test_spectra_window_adds_a_dead_time_corrected_column(monkeypatch, tmp_path):
     pytest.importorskip("pyqtgraph")
     _spectra_scan(tmp_path, 1, 21, 4, dt=[1.5, 1.0, 1.0, 1.0])
