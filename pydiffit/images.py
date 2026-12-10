@@ -692,7 +692,11 @@ class ImageStack:
         if len(boxes) == 1:  # the usual case, ROI 1 alone
             got = self.roi_sums(*boxes[0], progress=progress)
             return None if got is None else [got]
-        bounds = [self.bbox(*b) for b in boxes]
+        return self.bounds_sums([self.bbox(*b) for b in boxes], progress)
+
+    def bounds_sums(self, bounds, progress=None):
+        """Sums of every frame over pixel bounds (x0, x1, y0, y1), as a list,
+        from one read (see roi_sums_many)."""
         hit = [(x0, x1, y0, y1) for x0, x1, y0, y1 in bounds if x1 > x0 and y1 > y0]
         cached = None
         if hit:
@@ -709,6 +713,45 @@ class ImageStack:
             out.append(data[:, y0 - oy:y1 - oy, x0 - ox:x1 - ox].sum(axis=(1, 2),
                                                                     dtype=np.float64))
         return out
+
+
+def background_subtracted(stack, roi, backgrounds, progress=None):
+    """(sums, errors) of ROI 1 (cx, cy, w, h) in ``stack`` less the background
+    the ``backgrounds`` boxes give, or None if ``progress`` aborted the read.
+
+    The background is counts per pixel, pooled over the boxes, times ROI 1's
+    pixels.  Where a box overlaps ROI 1 -- the default ROIs 2-4 are larger
+    squares on ROI 1's centre -- the overlap is left out of it: those counts
+    are the signal, and the box is used as the frame around ROI 1.  A box
+    entirely inside ROI 1 has no pixels left and is passed over.  Errors:
+    Poisson of ROI 1's counts and of the background counts, the latter scaled
+    by ROI 1's pixels over the background's.
+    """
+    def area(b):
+        x0, x1, y0, y1 = b
+        return max(0, x1 - x0) * max(0, y1 - y0)
+
+    r = stack.bbox(*roi)
+    bounds = [r]
+    for box in backgrounds:
+        b = stack.bbox(*box)
+        cut = (max(b[0], r[0]), min(b[1], r[1]), max(b[2], r[2]), min(b[3], r[3]))
+        if area(b) - area(cut) > 0:
+            bounds += [b, cut]
+    got = stack.bounds_sums(bounds, progress)
+    if got is None:
+        return None
+    sums = got[0]
+    counts = np.zeros_like(sums)
+    pixels = 0
+    for k in range(1, len(bounds), 2):
+        counts += got[k] - (got[k + 1] if area(bounds[k + 1]) else 0.0)
+        pixels += area(bounds[k]) - area(bounds[k + 1])
+    if not pixels:
+        return sums, np.sqrt(np.maximum(sums, 1.0))
+    scale = area(r) / pixels
+    errors = np.sqrt(np.maximum(sums, 1.0) + scale ** 2 * np.maximum(counts, 0.0))
+    return sums - scale * counts, errors
 
 
 def _read_error(exc):

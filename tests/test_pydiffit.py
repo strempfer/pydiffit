@@ -3268,8 +3268,10 @@ def test_only_one_roi_makes_y(monkeypatch, tmp_path):
         w.var_use_vortex.set(True)                       # unticks the PAD ROI
         assert not w.var_use_roi.get() and w.roi_kind() == "vortex"
         assert w.cb["y"].get() == "vortex_roi"
+        assert "lamb_roi" not in w.scan.columns          # no longer kept up to date
         w.var_use_roi.set(True)                          # and back
         assert not w.var_use_vortex.get() and w.cb["y"].get() == "lamb_roi"
+        assert "vortex_roi" not in w.scan.columns
     finally:
         w.close()
 
@@ -3992,6 +3994,80 @@ def test_image_window_rois_2_to_4_are_columns_with_use_pad_roi(monkeypatch, tmp_
         w.close()
 
 
+def test_background_subtracted_leaves_out_what_overlaps_roi_1(tmp_path):
+    """BG: counts per pixel of the BG boxes, without their part inside ROI 1,
+    pooled, times ROI 1's pixels; Poisson errors of both."""
+    from pydiffit.images import ImageStack, background_subtracted
+
+    _, images, _ = _master_with_images(tmp_path, n=4)
+    st = ImageStack(images)
+    roi, frame, beside = (25, 20, 10, 10), (25, 20, 20, 20), (5, 5, 4, 6)
+    s1 = st.roi_sums(*roi)
+    ring = st.roi_sums(*frame) - s1                    # 400 - 100 pixels around ROI 1
+    sums, err = background_subtracted(st, roi, [frame])
+    assert np.allclose(sums, s1 - 100 / 300 * ring)
+    assert np.allclose(err, np.sqrt(s1 + (100 / 300) ** 2 * ring))
+    # two boxes are pooled: their counts over their pixels
+    other = st.roi_sums(*beside)
+    sums, _ = background_subtracted(st, roi, [frame, beside])
+    assert np.allclose(sums, s1 - 100 * (ring + other) / (300 + 24))
+    # a box inside ROI 1 has nothing left to give: ROI 1 as it is
+    sums, err = background_subtracted(st, roi, [(25, 20, 4, 4)])
+    assert np.allclose(sums, s1) and np.allclose(err, np.sqrt(s1))
+    st.close()
+
+
+def test_bg_tick_subtracts_a_roi_from_roi_1(monkeypatch, tmp_path):
+    """Image window: BG on ROI 2 ticks it, and ROI 1 -- 'use PAD ROI', Add
+    column, the batch note -- is less its background; unticking ROI 2 ends it."""
+    pytest.importorskip("pyqtgraph")
+    from pydiffit.images import background_subtracted
+
+    folder = _roi_folder(tmp_path, frames=(1, 2), plain=())
+    w = _qt_app(monkeypatch, folder, scans=(0,))
+    w.extra_rois = w.read_extra_rois(None)
+    try:
+        w.open_images()
+        win = w.image_window
+        w.var_use_roi.set(True)
+        w.roi_changed(retake_y=True)
+        plain = np.array(w.scan.columns["eiger_roi"])
+        win.extras[0]["bg"].setChecked(True)               # ROI 2: 30 x 30 on ROI 1
+        assert win.extras[0]["on"].isChecked() and w.extra_roi("pad", 0)[0]
+        assert w.settings["extra_rois"]["pad"][0]["bg"] is True
+        want, err = background_subtracted(win.stack, w.roi_box(), [w.extra_roi("pad", 0)[1]])
+        assert np.allclose(w.scan.columns["eiger_roi"], want)   # re-summed at once
+        assert np.allclose(w.scan.columns["eiger_roi_err"], err)
+        assert not np.allclose(want, plain)
+        assert "eiger_roi2" in w.scan.columns                   # its own column too
+        assert w.roi_note().endswith(" - BG ROI 2")
+        name = win.add_column()
+        assert np.allclose(w.scan.columns["eiger_roi1_a"], want)
+        assert "less BG" in win.status.text() or "BG ROI 2" in win.status.text()
+        assert name is None or name == "eiger_roi1_a"
+        w.cb["mon"].set("eiger_roi2")                      # normalised by ROI 2
+        w.column_chosen("mon")
+        win.extras[0]["on"].setChecked(False)              # unticking the ROI ends BG
+        assert not win.extras[0]["bg"].isChecked() and not w.extra_roi_bg("pad", 0)
+        assert np.allclose(w.scan.columns["eiger_roi"], plain)
+        # and its column goes, which no longer follows the ROI; so does the monitor
+        assert "eiger_roi2" not in w.scan.columns and "eiger_roi2_err" not in w.scan.columns
+        assert w.cb["mon"].get() != "eiger_roi2"
+        win.extras[0]["on"].setChecked(True)               # back with the tick
+        assert "eiger_roi2" in w.scan.columns
+        w.show_scan_index(1)                               # on another scan too
+        assert "eiger_roi2" in w.scan.columns
+        w.var_use_roi.set(False)                           # 'use PAD ROI' off: all go
+        for scan in w.scans[:2]:
+            assert not {"eiger_roi", "eiger_roi2"} & set(scan.columns)
+        assert "eiger_roi1_a" in w.scans[0].columns        # but not the one added by hand
+        assert w.cb["y"].get() == w.scan.default_y
+    finally:
+        if w.image_window is not None:
+            w.image_window.close()
+        w.close()
+
+
 def test_reset_roi_resets_the_ticked_rois_2_to_4(monkeypatch, tmp_path):
     pytest.importorskip("pyqtgraph")
     folder = _roi_folder(tmp_path, frames=(1,), plain=())
@@ -4053,19 +4129,22 @@ def test_rois_2_to_4_are_kept_with_session_and_procedure(monkeypatch, tmp_path):
     w = _qt_app(monkeypatch, folder, scans=(0,))
     w.extra_rois = w.read_extra_rois(None)
     try:
-        w.set_extra_roi("pad", 2, on=True, values=(1, 2, 3, 4))
+        w.set_extra_roi("pad", 2, values=(1, 2, 3, 4), bg=True)   # BG ticks it
         w.set_extra_roi("vortex", 1, on=True, values=(1.0, 2.0))
         saved = json.loads(json.dumps(w.session_dict()["extra_rois"]))
-        assert w.procedure_dict()["extra_rois"]["pad"][2] == {"on": True, "v": [1, 2, 3, 4]}
+        assert w.procedure_dict()["extra_rois"]["pad"][2] == \
+            {"on": True, "v": [1, 2, 3, 4], "bg": True}
         w.extra_rois = w.read_extra_rois(None)
         w.restore_extra_rois(saved)
         assert w.extra_roi("pad", 2) == (True, [1.0, 2.0, 3.0, 4.0])
+        assert w.extra_roi_bg("pad", 2) and w.background_boxes() == ((1.0, 2.0, 3.0, 4.0),)
         assert w.extra_roi("vortex", 1) == (True, [1.0, 2.0])
         w.restore_extra_rois(None)                           # an older session: kept
         assert w.extra_roi("pad", 2)[0] is True
         # malformed settings are taken as unset, not as an error
         bad = w.read_extra_rois({"pad": [{"on": True, "v": [1, 2]}, "x"], "vortex": 3})
-        assert bad["pad"][0] == {"on": True, "v": None} and bad["vortex"][0]["v"] is None
+        assert bad["pad"][0] == {"on": True, "v": None, "bg": False}
+        assert bad["vortex"][0]["v"] is None
     finally:
         w.close()
 

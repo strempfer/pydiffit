@@ -52,6 +52,7 @@ class ImageWindowQt(W.QWidget):
         self.scan = scan
         self.stack = master.roi_stack(path)  # shared with 'use ROI', so opened once
         self.sums = None            # last computed ROI sums, for the Add button
+        self.sums_err = None        # their errors, when a background was subtracted
         self._updating = False      # spin boxes <-> rectangle, without a loop
         self._relevel = False       # rescale the display at the next frame
         self._busy = False          # reading frames; processEvents lets clicks in
@@ -142,9 +143,15 @@ class ImageWindowQt(W.QWidget):
                 s.valueChanged.connect(lambda _v, k=k: self.extra_from_boxes(k))
                 sp[key] = s
                 row.addWidget(s)
+            bg = W.QCheckBox("BG")
+            bg.setToolTip(f"background: subtract ROI {k + 2}'s counts per pixel, times ROI 1's "
+                          f"pixels, from ROI 1\n(the part of it inside ROI 1 left out; several "
+                          f"BG ROIs are pooled).  Ticks ROI {k + 2} too.")
+            bg.toggled.connect(lambda _on, k=k: self.extra_bg_ticked(k, _on))
+            row.addWidget(bg)
             row.addStretch(1)
             box.addLayout(row)
-            self.extras.append({"on": on, "sp": sp, "roi": None})
+            self.extras.append({"on": on, "sp": sp, "roi": None, "bg": bg})
 
         # -- buttons
         row = W.QHBoxLayout()
@@ -273,6 +280,7 @@ class ImageWindowQt(W.QWidget):
         session): nothing is echoed back."""
         if self._busy:
             return
+        self.sums = None  # a background ROI may have changed: ROI 1 is summed anew
         self._following = True
         try:
             for k, ex in enumerate(self.extras):
@@ -280,6 +288,7 @@ class ImageWindowQt(W.QWidget):
                 self._updating = True
                 try:
                     ex["on"].setChecked(on)
+                    ex["bg"].setChecked(self.master_app.extra_roi_bg("pad", k))
                     if v is not None:
                         for key, value in zip(("cx", "cy", "w", "h"), v):
                             ex["sp"][key].setValue(int(round(value)))
@@ -308,6 +317,16 @@ class ImageWindowQt(W.QWidget):
             app = self.master_app
             if app.set_extra_roi("pad", k, on=on, values=self.extra_values(k)):
                 app.extra_rois_changed("pad")
+
+    def extra_bg_ticked(self, k, on):
+        """BG ticked or unticked on ROI k + 2: it is held by the main window,
+        which re-sums ROI 1 and shows the ROI ticked (follow_extra_rois)."""
+        if self._updating or self._following or self._busy:
+            return
+        app = self.master_app
+        if app.set_extra_roi("pad", k, bg=on, values=self.extra_values(k)):
+            app.extra_rois_changed("pad")
+        self.roi_status()
 
     def extra_from_rect(self, k):
         """ROI k + 2 was dragged: centre and width into its boxes."""
@@ -517,6 +536,11 @@ class ImageWindowQt(W.QWidget):
             got = self.stack.roi_sums_many([self.roi_values()] + [v for _, v in extras],
                                            progress=progress)
             self.sums = None if got is None else got[0]
+            self.sums_err = None
+            if got is not None and self.master_app.background_boxes():
+                # less the BG ROIs, read on the way (a BG ROI is a ticked one)
+                self.sums, self.sums_err = self.master_app.roi1_sums(self.stack,
+                                                                     self.roi_values())
             path = getattr(self.scan, "path", None)
             if got is not None and path:  # ROIs 2-4 read on the way, for add_column
                 for (_, v), sums in zip(extras, got[1:]):
@@ -541,7 +565,7 @@ class ImageWindowQt(W.QWidget):
         Greyed out rather than merely ignored, so that it is plain why dragging
         does nothing for the second or two the read takes.
         """
-        boxes = list(self.sp.values()) + [ex["on"] for ex in self.extras] + \
+        boxes = list(self.sp.values()) + [ex[b] for ex in self.extras for b in ("on", "bg")] + \
             [s for ex in self.extras for s in ex["sp"].values()]
         for s in boxes:
             s.setEnabled(not on)
@@ -554,7 +578,8 @@ class ImageWindowQt(W.QWidget):
     def roi_status(self):
         if self.sums is None:
             return
-        self.status.setText(f"ROI sum: {self.sums.min():.0f} to {self.sums.max():.0f}, "
+        bg = "" if self.sums_err is None else " less BG"
+        self.status.setText(f"ROI sum{bg}: {self.sums.min():.0f} to {self.sums.max():.0f}, "
                             f"mean {self.sums.mean():.0f}")
 
     def add_column(self):
@@ -562,6 +587,7 @@ class ImageWindowQt(W.QWidget):
         if sums is None:
             return
         cx, cy, w, h = self.roi_values()
+        bgs = [str(k + 2) for k, ex in enumerate(self.extras) if ex["bg"].isChecked()]
         from .images import roi_column
 
         base = roi_column(self.path, self.scan.path)
@@ -569,10 +595,12 @@ class ImageWindowQt(W.QWidget):
         extra = self.master_app.apply_extra_rois(self.scan, "pad", base)
         # the same box on this scan again shows its column: the frame shown
         # does not matter, every frame is summed
-        name = self.master_app.add_roi_column(self.scan, sums, f"roi {cx},{cy} {w}x{h}",
-                                              base=base, key=("pad", self.path, cx, cy, w, h))
+        bg = f" - BG ROI {','.join(bgs)}" if bgs and self.sums_err is not None else ""
+        name = self.master_app.add_roi_column(
+            self.scan, sums, f"roi {cx},{cy} {w}x{h}{bg}", base=base, errors=self.sums_err,
+            key=("pad", self.path, cx, cy, w, h, self.master_app.background_boxes()))
         if name:
-            self.status.setText(f"added '{name}' to the scan: ROI {cx},{cy} {w}x{h}"
+            self.status.setText(f"added '{name}' to the scan: ROI {cx},{cy} {w}x{h}{bg}"
                                 + (f"; and {', '.join(extra)}" if extra else ""))
 
     # ------------------------------------------------------------------ close

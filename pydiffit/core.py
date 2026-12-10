@@ -828,7 +828,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 self.remember_columns()  # no ROI in use until now: what to go back to
             if on and other.get():
                 other.set(False)
+                self.drop_roi_columns("vortex" if which == "pad" else "pad")
             if not on and not other.get():  # no ROI makes Y any more
+                self.drop_roi_columns(which)
                 if which == "pad":
                     self.roi_changed()
                 else:
@@ -840,6 +842,32 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 self.vortex_changed(retake_y=True)
         finally:
             self._ticking = False
+
+    def drop_roi_columns(self, kind, ks=None):
+        """Take the ROI columns 'use ROI' put in out of every loaded scan, once
+        they are no longer kept up to date: those of ROI 1 and ROIs 2-4 of
+        ``kind`` ('pad' or 'vortex'), or with ``ks`` only those of ROIs k + 2.
+        Left in, they would hold the sums of wherever the ROI was last, ready
+        to be picked as Y or monitor by mistake; ticking again brings them
+        back.  The columns added by hand (<det>_roi1_a ...) stay.  Returns
+        True if the shown scan lost a column."""
+        shown = False
+        for scan in self.scans:
+            put = getattr(scan, "roi_put", None)
+            if not put:
+                continue
+            copies = getattr(scan, "roi_copies", None) or {}
+            for name in list(put):
+                extra = self.extra_roi_columns.get(name)
+                if name in copies or self.roi_columns.get(name) != kind:
+                    continue
+                if ks is not None and (extra is None or extra[1] not in ks):
+                    continue
+                put.discard(name)
+                if scan.columns.pop(name, None) is not None and scan is self.scan:
+                    shown = True
+                scan.columns.pop(name + "_err", None)
+        return shown
 
     def remember_columns(self):
         """Y, monitor and error as they are before an ROI is switched on, and
@@ -863,7 +891,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
 
     def roi_note(self):
         cx, cy, w, h = (int(round(v)) for v in self.roi_box())
-        return f"{cx},{cy} {w}x{h}"
+        bg = [str(k + 2) for k, r in enumerate(self.extra_rois["pad"])
+              if r.get("bg") and r["v"] is not None]
+        return f"{cx},{cy} {w}x{h}" + (f" - BG ROI {','.join(bg)}" if bg else "")
 
     def roi_base(self, name):
         """ROI 1's column of the detector an ROI column comes from: 'eiger_roi'
@@ -945,21 +975,23 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             got = (saved or {}).get(kind) if isinstance(saved, dict) else None
             for k in range(cls.N_EXTRA_ROIS):
                 item = got[k] if isinstance(got, list) and k < len(got) else None
-                on, v = False, None
+                on, v, bg = False, None, False
                 if isinstance(item, dict):
                     on = bool(item.get("on"))
+                    bg = on and kind == "pad" and bool(item.get("bg"))
                     try:
                         v = [float(a) for a in item.get("v")]
                         v = v if len(v) == n else None
                     except (TypeError, ValueError):
                         v = None
-                rows.append({"on": on, "v": v})
+                rows.append({"on": on, "v": v, "bg": bg})
             out[kind] = rows
         return out
 
     def store_extra_rois(self):
         """Into the settings, which are written when a window closes or at quit."""
-        self.settings["extra_rois"] = {k: [dict(on=r["on"], v=r["v"]) for r in rows]
+        self.settings["extra_rois"] = {k: [dict(on=r["on"], v=r["v"], bg=bool(r.get("bg")))
+                                           for r in rows]
                                        for k, rows in self.extra_rois.items()}
 
     def default_extra_roi(self, kind, k):
@@ -1011,20 +1043,58 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         r = self.extra_rois[kind][k]
         return r["on"], (list(r["v"]) if r["v"] is not None else None)
 
-    def set_extra_roi(self, kind, k, on=None, values=None):
-        """Set ROI k + 2 (only what is given); True if anything changed."""
+    def extra_roi_bg(self, kind, k):
+        """Whether ROI k + 2 of ``kind`` is a background ROI (BG)."""
+        return bool(self.extra_rois[kind][k].get("bg"))
+
+    def set_extra_roi(self, kind, k, on=None, values=None, bg=None):
+        """Set ROI k + 2 (only what is given); True if anything changed.
+
+        ``bg`` (PAD only): the ROI is background, subtracted from ROI 1.  A
+        background ROI is a ticked one -- its own column comes too -- so
+        ticking BG ticks the ROI, and unticking the ROI unticks BG."""
         r = self.extra_rois[kind][k]
-        old = (r["on"], r["v"])
+        old = (r["on"], r["v"], bool(r.get("bg")))
         if on is not None:
             r["on"] = bool(on)
+            if not on:
+                r["bg"] = False
+        if bg is not None and kind == "pad":
+            r["bg"] = bool(bg)
+            if bg:
+                r["on"] = True
         if values is not None:
             r["v"] = [float(a) for a in values]
         if r["on"] and r["v"] is None:
             r["v"] = self.default_extra_roi(kind, k)
-        if (r["on"], r["v"]) == old:
+        if (r["on"], r["v"], bool(r.get("bg"))) == old:
             return False
         self.store_extra_rois()
+        if old[0] and not r["on"] and self.drop_roi_columns(kind, [k]):
+            self.select_scan()  # Y or monitor on that column goes back to the default
         return True
+
+    def background_boxes(self):
+        """(cx, cy, w, h) of the PAD ROIs 2-4 ticked as background (BG)."""
+        return tuple(tuple(r["v"]) for r in self.extra_rois["pad"]
+                     if r.get("bg") and r["v"] is not None)
+
+    def roi1_sums(self, stack, box=None, progress=None):
+        """(sums, errors) of PAD ROI 1 (``box``, else the main window's) in
+        ``stack``, less the background of the BG ROIs if any are ticked;
+        errors None for plain Poisson.  None if ``progress`` aborted."""
+        from .images import background_subtracted
+
+        box = tuple(self.roi_box() if box is None else box)
+        bgs = self.background_boxes()
+        if not bgs:
+            got = stack.roi_sums(*box, progress=progress)
+            return None if got is None else (got, None)
+        return background_subtracted(stack, box, bgs, progress)
+
+    def roi_key(self, path):
+        """What ROI 1's sums for the scan file ``path`` depend on."""
+        return (path, self.roi_box(), self.background_boxes())
 
     def extra_roi_boxes(self, kind):
         """[(k, values)] of the ticked ROIs 2-4 of ``kind``; column ``<base>{k + 2}``."""
@@ -1195,7 +1265,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         if not path:
             return None
         if self.roi_is_set():  # checked first: it saves opening the master
-            key = (path, self.roi_box())
+            key = self.roi_key(path)
             if key in self.roi_sums_cache:
                 return self.roi_sums_cache[key]
         images_path = image_path_for_scan(path)
@@ -1204,10 +1274,11 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         try:
             stack = self.roi_stack(images_path)
             self.ensure_roi(stack)
-            key = (path, self.roi_box())
+            key = self.roi_key(path)
             if key in self.roi_sums_cache:
                 return self.roi_sums_cache[key]
-            sums = (stack.roi_sums(*self.roi_box()), roi_column(images_path, path), None)
+            values, errors = self.roi1_sums(stack)
+            sums = (values, roi_column(images_path, path), errors)
         except Exception as exc:  # unreadable frames, missing filter, ...
             bad = self.roi_stacks.pop(images_path, None)
             if bad is not None:
@@ -1236,7 +1307,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         path = getattr(scan, "path", None)
         if kind == "pad":
             got = self.roi_sums_for(scan) if compute else \
-                self.roi_sums_cache.get((path, self.roi_box()))
+                self.roi_sums_cache.get(self.roi_key(path))
         elif kind == "vortex":
             got = self.vortex_sums_for(scan) if compute else \
                 self.roi_sums_cache.get(self.vortex_key(path))
@@ -1273,6 +1344,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 messagebox.showerror("ROI column", msg)
             return None
         scan.columns[name] = values
+        if not hasattr(scan, "roi_put"):
+            scan.roi_put = set()
+        scan.roi_put.add(name)  # for drop_roi_columns
         # Poisson errors of a sum of counts; a sum of 0 would give a zero error
         # and an infinite weight in the fit, so the floor is one count.
         scan.columns[name + "_err"] = (np.sqrt(np.maximum(values, 1.0)) if errors is None
