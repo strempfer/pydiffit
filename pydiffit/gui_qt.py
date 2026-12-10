@@ -8,7 +8,15 @@ scan list, insert/delete/see for the report).
 import os
 import sys
 
-import matplotlib
+# Name the Qt binding for matplotlib and pyqtgraph instead of letting them
+# guess it.  matplotlib's guessing tries "import PyQt6", and that import works
+# even when only a leftover site-packages/PyQt6/ folder is there (Python treats
+# it as an empty namespace package).  pyqtgraph then sees PyQt6 in sys.modules,
+# picks it, and fails on PyQt6.QtCore.  pydiffit uses PySide6 only.
+os.environ["QT_API"] = "pyside6"
+os.environ["PYQTGRAPH_QT_LIB"] = "PySide6"
+
+import matplotlib  # noqa: E402
 
 matplotlib.use("QtAgg")
 import numpy as np  # noqa: E402
