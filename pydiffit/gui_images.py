@@ -152,8 +152,7 @@ class ImageWindowQt(W.QWidget):
         row.addWidget(self.status, 1)
         b = W.QPushButton("Add column to the scan")
         b.setToolTip("sum ROI 1 over every frame and put it in the scan as a new column,\n"
-                     "<detector>_roi1_a, _b, ... (the same ROI again: the same column).\n"
-                     "Data > Remove added ROI columns takes them out again.")
+                     "<detector>_roi1_a, _b, ... (the same ROI again: the same column)")
         b.clicked.connect(self.add_column)
         row.addWidget(b)
         b = W.QPushButton("Close")

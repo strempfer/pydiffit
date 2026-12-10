@@ -185,8 +185,7 @@ class SpectraWindowQt(W.QWidget):
         b = W.QPushButton("Add column to the scan")
         b.setToolTip("sum the ROI band of the ticked elements over every frame, "
                      "dead-time corrected, as a new column of the scan:\n"
-                     "vortex_roi1_a, _b, ... (the same band again: the same column).\n"
-                     "Data > Remove added ROI columns takes them out again.")
+                     "vortex_roi1_a, _b, ... (the same band again: the same column)")
         b.clicked.connect(self.add_column)
         row.addWidget(b)
         b = W.QPushButton("Close")

@@ -1301,7 +1301,6 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         scan read afresh -- another folder, or the file changing on disk.  A
         session records the column shown, not its numbers, so it does not bring
         the column back either; 'Write data + fit' is what keeps the numbers.
-        Data > 'Remove added ROI columns' takes them out again.
 
         ``base`` is the detector's column name (eiger_roi, lamb_roi); the column
         is ``<base>1_a``, ``<base>1_b``, ... -- a copy of ROI 1, never to be
@@ -1352,30 +1351,6 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.cb["y"].set(name)
         self.cb["err"].set(name + "_err")
         self.column_chosen("y")
-
-    def remove_added_roi_columns(self):
-        """Data > 'Remove added ROI columns': take the columns added with 'Add
-        column to the scan' (PAD images, fluorescence spectra) out of every
-        scan.  The ROI columns 'use ROI' makes (lamb_roi, lamb_roi2 ...) stay:
-        they would only come back with the next scan shown.  Returns how many
-        columns went."""
-        gone = 0
-        for scan in self.scans:
-            copies = getattr(scan, "roi_copies", None)
-            if not copies:
-                continue
-            for name in copies:
-                if scan.columns.pop(name, None) is not None:
-                    gone += 1
-                scan.columns.pop(name + "_err", None)
-            copies.clear()
-        if not gone:
-            self.set_status("No ROI columns added by hand to remove")
-            return 0
-        if self.scan is not None:
-            self.select_scan()  # a removed column shown falls back to the defaults
-        self.set_status(f"Removed {gone} added ROI column{'s' * (gone != 1)}")
-        return gone
 
     def step_scan(self, d, step=1):
         """Previous (d = -1) / next (d = 1) scan, ``step`` scans at a time (the

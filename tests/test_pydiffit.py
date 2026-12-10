@@ -2335,12 +2335,6 @@ def test_add_roi_column_shows_it_with_its_errors(monkeypatch, tmp_path):
         w.cb["y"].set("eiger_roi1_b")
         assert w.add_roi_column(scan, sums, base="eiger_roi", key=1) == "eiger_roi1_a"
         assert w.cb["y"].get() == "eiger_roi1_a" and "eiger_roi1_c" not in scan.columns
-        # Data > Remove added ROI columns: both gone, y back to the scan's own
-        assert w.remove_added_roi_columns() == 2
-        assert not [c for c in scan.columns if c.startswith("eiger_roi1_")]
-        assert w.cb["y"].get() == scan.default_y
-        assert w.remove_added_roi_columns() == 0
-        assert w.add_roi_column(scan, sums, base="eiger_roi", key=1) == "eiger_roi1_a"
     finally:
         w.close()
     assert core  # imported for the monkeypatched save_settings
