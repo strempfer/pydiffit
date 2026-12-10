@@ -204,81 +204,18 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      "port with interactive model building, Bluesky HDF5, SPEC and FIO "
                      "support, batch fitting with peak matching, plots against temperature "
                      "and metadata."),
-        ("Nov 2026", "pydiffit 0.4.0: Qt interface (PySide6) for macOS and Linux."),
-        ("Nov 2026", "pydiffit 0.5.0: Qt only (Tk interface removed); batch results can be "
-                     "saved and loaded and follow re-fits of a scan; Duplicate peak; "
-                     "application icon."),
-        ("Nov 2026", "pydiffit 0.6.0: one batch results window with scan list, sorting and "
-                     "Add to results; knife-edge type 'edge' with estimate for one or more "
-                     "edges; batch runs estimating only the first scan; step for Prev/Next."),
-        ("Nov 2026", "pydiffit 0.7.0: Ask Claude panel (requests in plain language, carried "
-                     "out in the window); average of marked scans and batch runs of averaged "
-                     "groups; summation in the batch results; combine by multiply and divide; "
-                     "batch fits keeping the current model; history in the select field."),
-        ("Dec 2026", "pydiffit 0.8.0: absorption coefficient from fluorescence (Brückel et "
-                     "al. 2001, App. A; thick or thin sample) and absorption correction of "
-                     "scans; Claude Code in a terminal works in the open window; narrow scan "
-                     "list panel; installation help; CC BY 4.0 license."),
-        ("Dec 2026", "pydiffit 0.8.1: repository moved to github.com/strempfer/pydiffit."),
-        ("Dec 2026", "pydiffit 0.8.2: public repository; installation over https without "
-                     "a GitHub account."),
-        ("Dec 2026", "pydiffit 0.8.3: window fits 1080 px screens; auto estimate and auto "
-                     "fit on the Estimate row; the Ask Claude panel enlarges the window "
-                     "instead of shrinking plot and fit panel."),
-        ("Dec 2026", "pydiffit 0.8.4: batch results list only metadata with strong changes "
-                     "by default (or moderate, or all); Remove shows the next fit; shorter "
-                     "Batch run notes."),
-        ("Dec 2026", "pydiffit 0.8.5: batch results: select scans by range, compare with "
-                     "other runs, Write fit results (FITRES), selected scan marked, fit "
-                     "results first in the table; Follow retries files being written; "
-                     "NeXus and NSLS-II SPEC improvements."),
-        ("Dec 2026", "pydiffit 0.9.0: simultaneous fit of a series with shared "
-                     "parameters; procedures (save, load, run, also pydiffit --run without "
-                     "a window); Append to results table removed."),
-        ("Dec 2026", "pydiffit 0.9.1: on PyPI: python -m pip install pydiffit."),
-        ("Dec 2026", "pydiffit 0.9.2: detector images (ROI): the area-detector frames beside "
-                     "a Bluesky scan, with a frame slider and an ROI whose sum becomes a "
-                     "column of the scan, so the intensity can be re-made with an ROI of "
-                     "your own instead of the one the beamline summed over; Stokes fit of "
-                     "analyzer eta' scans (P1, P2, |P3|); peak type atan (XAS edges); batch "
-                     "runs keep the columns shown; FIO detector chosen by its peak."),
-        ("Dec 2026", "pydiffit 0.9.3: scans with detector frames blue in the list; one ROI "
-                     "for the session in the main window, 'use ROI' re-making every scan "
-                     "shown from its frames, 'reset ROI'; batch runs on the ROI (refused if "
-                     "a scan has no frames); the image window follows the scan list, with a "
-                     "choice of colour tables; Ctrl+I."),
-        ("Dec 2026", "pydiffit 0.9.4: Lambda detector images, the ROI column named after the "
-                     "detector (eiger_roi, lamb_roi); detectors told apart by what "
-                     "their files hold (Vortex and position-stream files are never taken for "
-                     "images); hot pixels count as unmeasured; autoscaling from the measured "
-                     "pixels; a batch on the ROI refuses scans whose frames and points differ."),
-        ("Dec 2026", "pydiffit 0.9.5: README brought up to date (peak type atan, Stokes fit, "
-                     "averaging, simultaneous fit, absorption from fluorescence, Ask Claude, "
-                     "the diffit command table); diffit command list in the help corrected."),
-        ("Dec 2026", "pydiffit 0.9.6: EPICS scan files (.mda, 1-D scans); fluorescence "
-                     "spectra of multi-element detectors "
-                     "(Vortex, 1, 4 or 7 elements): spectra per element against energy, an "
-                     "energy band as ROI, dead-time corrected sums as a column (Ctrl+E); "
-                     "'use Vortex ROI' beside 'use PAD ROI', for fits and batch runs (the "
-                     "batch 'ROI' chooses PAD or Vortex); scans coloured by the detector "
-                     "files they have; 'PAD' for the Eiger and Lambda throughout, as the "
-                     "Vortex is a detector too; a taller scan list (Up/Down step through "
-                     "it)."),
-        ("Dec 2026", "pydiffit 0.9.7: peak type kiessig for X-ray reflectivity: the "
-                     "thickness of a film from its Kiessig fringes, x as 2theta, theta or q "
-                     "(Model > XRR settings), the energy from each scan; pydiffit.nb: the "
-                     "fits of the window in Jupyter notebooks and scripts (scans, data "
-                     "operations, PAD and Vortex ROIs, estimate, fit, add peaks and "
-                     "components, summation, batch runs, parameter files shared with the "
-                     "window, plots of batch results and fits of them), with an example "
-                     "notebook; the pydiffit environment as a Jupyter kernel."),
-        ("Dec 2026", "pydiffit 0.9.8: ROIs 2-4 for the PAD and the Vortex, ticked in their "
-                     "windows, put into every scan as <det>_roi2..4 by use PAD/Vortex ROI "
-                     "(for Y or monitor, batch runs too), kept in settings, sessions and "
-                     "procedures; roi= in pydiffit.nb; unticking an ROI brings back the Y, "
-                     "monitor and error columns shown before; installation on Windows, "
-                     "with the tests run on Windows too; software used and citations "
-                     "(lmfit, SciPy)."),
+        ("Nov 2026", "pydiffit 0.4-0.7: Qt interface (PySide6); batch results window with "
+                     "saving, sorting and re-fits; knife-edge type 'edge'; average of marked "
+                     "scans; summation; Ask Claude panel."),
+        ("Dec 2026", "pydiffit 0.8: absorption coefficient from fluorescence and absorption "
+                     "correction; Claude Code in a terminal works in the open window; batch "
+                     "results with scan selection, comparison of runs and FITRES output; "
+                     "public repository on GitHub."),
+        ("Dec 2026", "pydiffit 0.9: on PyPI; simultaneous fits and procedures; detector "
+                     "images and ROIs (Eiger, Lambda); Vortex fluorescence spectra; Stokes "
+                     "fit; peak types atan and kiessig (X-ray reflectivity); EPICS .mda "
+                     "files; pydiffit.nb for notebooks and scripts; Windows."),
+        ("", "All versions in detail: CHANGELOG.md on GitHub."),
     ]
 
     def open_help(self, anchor=""):

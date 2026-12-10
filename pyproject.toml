@@ -39,6 +39,7 @@ Homepage = "https://github.com/strempfer/pydiffit"
 Source = "https://github.com/strempfer/pydiffit"
 Documentation = "https://strempfer.github.io/pydiffit/pydiffit/help.html"
 Issues = "https://github.com/strempfer/pydiffit/issues"
+Changelog = "https://github.com/strempfer/pydiffit/blob/main/CHANGELOG.md"
 
 [project.gui-scripts]
 pydiffit = "pydiffit.__main__:main"
