@@ -52,6 +52,7 @@ from .common import (
     scan_number,
     simpledialog,
 )
+from .dbsource import DatabaseMixin
 from .follow import FollowMixin
 from .results import BatchCore, batch_rows, merge_row, same_scan, sort_raw  # noqa: F401  (tests)
 from .procedure import ProcedureMixin
@@ -65,6 +66,8 @@ from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, STEP_RISE, STEP_TYPES, FitMod
 from .readers import (
     EMPTY,
     PendingScan,
+    prefetch,
+    stop_prefetch,
     Scan,
     get_xy,
     list_scan_files,
@@ -132,7 +135,7 @@ FROM_FILE = "from file..."
 THICK, THIN = "thick (self-absorption, A.7)", "thin / dilute (no self-absorption)"
 
 
-class Core(SessionMixin, FollowMixin, ProcedureMixin):
+class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
     """State and logic of the main window (see module docstring)."""
 
     def init_state(self):
@@ -169,6 +172,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.labels = {"x": "", "y": "", "title": ""}
         self.range_user = False  # True once the user set the fit range explicitly
         self.folder_mode = False  # True: one scan file per scan, path is the folder
+        self.db_source = None  # the experiment shown from the database (dbsource)
         self.show_model = False  # model curve hidden until estimate / add / fit / load
         self.settings = load_settings()
         # ROIs 2-4 of each detector: placed in the PAD / spectra windows, used
@@ -276,19 +280,31 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             d = parent if parent != d else None
         return d or os.path.expanduser("~")
 
-    def remember(self, kind, path):
-        """Store last folder / file location and the recent list in ~/.pydiffit.json."""
-        path = os.path.abspath(path)
-        if kind == "folder":
-            self.settings["last_folder"] = path
+    def remember(self, kind, path, catalog=None):
+        """Store last folder / file location and the recent list in ~/.pydiffit.json.
+        A database entry keeps the folder as recorded, and its catalogue."""
+        entry = [kind, path]
+        if kind == "database":
+            entry.append(catalog)
         else:
-            self.settings["last_file_dir"] = os.path.dirname(path)
+            entry[1] = path = os.path.abspath(path)
+            if kind == "folder":
+                self.settings["last_folder"] = path
+            else:
+                self.settings["last_file_dir"] = os.path.dirname(path)
         recent = [r for r in self.settings.get("recent", []) if r[1] != path]
-        self.settings["recent"] = ([[kind, path]] + recent)[:10]
+        self.settings["recent"] = ([entry] + recent)[:10]
         save_settings(self.settings)
         self.update_recent_menu()
 
-    def open_recent(self, kind, path):
+    def open_recent(self, kind, path, catalog=None):
+        if kind == "database":  # its folder if this computer sees it, else the database
+            self.open_experiment(path, catalog=catalog)
+            return
+        if kind == "folder" and not os.path.exists(path):  # a beamline folder: its runs
+            self.open_experiment(path, from_db=True, quiet=True)
+            if (self.db_source or {}).get("path") == path:
+                return
         if not os.path.exists(path):
             messagebox.showerror("Open recent", f"{path}\nno longer exists.")
             return
@@ -311,6 +327,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
     def reload(self, quiet=False):
         if not self.path:
             return
+        if self.db_source:
+            self.reload_database(quiet=quiet)
+            return
         sel = self.lst.curselection()
         cur = self.scans[sel[0]].name if sel else None
         if self.folder_mode:
@@ -330,6 +349,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                 messagebox.showerror("Read error", f"{path}\n\n{exc}")
             return
         self.folder_mode = False
+        self.db_source = None
         self.remember("file", path)
         idx = keep_selection[0] if keep_selection else 0
         self.set_scans(path, scans, os.path.basename(path), idx, reset=not keep_selection)
@@ -377,6 +397,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self._follow_retry = {}
         self._fill_gen = getattr(self, "_fill_gen", 0) + 1  # stops a fill still running
         self.folder_mode = True
+        self.db_source = None
         self.remember("folder", folder)
         self.set_scans(folder, scans, f"{os.path.basename(folder)}/  (scan folder)", idx,
                        reset=not reloading)
@@ -464,6 +485,12 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
     def start_fill(self):
         gen = self._fill_gen
         self._fill_next = len(self.scans) - 1  # newest first
+        # the masters' first bytes read ahead in threads, in the order of the fill:
+        # the network storage's wait for each file overlaps (readers.prefetch)
+        stop_prefetch(getattr(self, "_prefetch", None))
+        self._prefetch = prefetch(
+            [s.path for s in reversed(self.scans)
+             if getattr(s, "pending", False) and not s.empty])
         if self.pending_count():
             self.set_status(f"Reading {self.pending_count()} scan files of {self.path} ...")
             self.schedule(lambda: self.fill_slice(gen))
@@ -528,6 +555,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.set_status(msg)
 
     def set_scans(self, path, scans, label, idx, reset=True):
+        stop_prefetch(getattr(self, "_prefetch", None))  # files of the data shown before
+        self._prefetch = None
         if reset:
             self.clear_model()
         self.path = path
@@ -630,14 +659,16 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         scan (``verify``), which opens the master anyway; until then a scan has
         no colour.  The answer is kept per file, so Reload need not ask again
         -- except a scan without detector files, whose file may have been
-        written since (set_scans).
+        written since (set_scans).  A run of the database is coloured from what
+        the database records (LazyDBScan.detector_kinds), without its master.
         """
         color = getattr(self.lst, "set_color", None)
         path = getattr(scan, "path", None)
         if color is None or not path:
             return
         verdicts = self.__dict__.setdefault("_frame_verdicts", {})
-        got = verdicts.get(path)
+        own = getattr(scan, "detector_kinds", None)  # a run of the database knows
+        got = own() if own is not None else verdicts.get(path)
         if got is None:
             if not verify and getattr(scan, "pending", False):
                 return  # coloured when its master is read
@@ -2593,7 +2624,14 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             messagebox.showerror("Load batch results", f"{p}\n\nis not a pydiffit batch results file.")
             return None
         src = st.get("source")
-        if src and os.path.exists(src) and not any(self.find_scan(r) is not None for r in rows):
+        if src and (st.get("database") or st.get("folder_mode")) and not os.path.exists(src) \
+                and not any(self.find_scan(r) is not None for r in rows):
+            # from the database: as saved, or a scan folder this computer does not see
+            db = st.get("database") or {}
+            self.open_experiment(src, db.get("name"), from_db=True, catalog=db.get("catalog"),
+                                 quiet=True)
+            self.process_events()
+        elif src and os.path.exists(src) and not any(self.find_scan(r) is not None for r in rows):
             if st.get("folder_mode"):
                 self.open_folder(src)
             else:

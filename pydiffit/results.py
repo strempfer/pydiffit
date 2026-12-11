@@ -825,7 +825,8 @@ class BatchCore:
             return
         sources = {r.get("_source") for r in self.raw_rows}
         st = {"pydiffit_batch": 1, "version": __version__, "title": self.window_title(),
-              "source": src, "folder_mode": bool(app.folder_mode), "sort": self.sort_key,
+              "source": src, "folder_mode": bool(app.folder_mode),
+              "database": getattr(app, "db_source", None), "sort": self.sort_key,
               "sort_desc": self.sort_desc, "rows": self.raw_rows}
         if src is None and len(sources) == 1:
             st["source"] = sources.pop()

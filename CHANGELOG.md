@@ -4,6 +4,10 @@ All released versions of pydiffit, newest first. The help page (*History and
 credits*) gives the short history; release tags are on
 [GitHub](https://github.com/strempfer/pydiffit/tags).
 
+## Unreleased
+
+experiments from a Bluesky database (*Database...*, Ctrl+D), any databroker MongoDB catalogue of the computer: the experiment folders of a time span (runs without an experiment by day) with runs, scan numbers and samples, filtered as you type; opened from their files where this computer sees them, else straight from the database (every counter, detector statistic and motor, the baseline), so away from `/gdata` too, the whole list with its colours at once; Reload, Follow new scans, sessions and batch results work either way; optional `pymongo` (older than 4.17). Scan folders read about 8× faster on the network storage: the files' first bytes are read ahead in parallel.
+
 ## 0.9.9 (Dec 2026)
 
 plot style above the plot: *Fit* or *Compare* (all scans as connected points, the others as open circles in their own colours, named), with ticks for each part; scans coloured by the detector files their master links, without opening them; PAD ROIs 2–4 can be background (*BG*), subtracted from ROI 1; Vortex ROIs 2–4 start on other lines of the spectrum; unticked ROIs take their columns with them; hand-added ROI columns `<det>_roi1_a`, `_b`…, the same ROI not twice; font size of all windows (View menu, Ctrl++ / Ctrl+- / Ctrl+0); batch x pull-down with the most varying metadata first; marked scans drawn again after batch runs; *PAD images* no longer fail when a stray PyQt6 folder is installed.

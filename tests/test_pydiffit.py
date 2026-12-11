@@ -4365,3 +4365,267 @@ def test_marked_scans_left_out_of_the_overlay_are_named(monkeypatch):
         assert w.scans[2].name.split()[0] in msg
     finally:
         w.close()
+
+
+# ---------------------------------------------------------------- Bluesky database
+class _FakeCollection:
+    """The bit of a pymongo collection pydiffit.database uses: find with equality,
+    $in and $gt, a projection and a sort."""
+
+    def __init__(self, docs, database=None):
+        self.docs, self.database = docs, database
+
+    @staticmethod
+    def _match(doc, query):
+        for k, want in query.items():
+            v = doc.get(k)
+            if isinstance(want, dict):
+                if "$in" in want and v not in want["$in"]:
+                    return False
+                for op, ok in (("$gt", lambda a, b: a > b), ("$gte", lambda a, b: a >= b),
+                               ("$lt", lambda a, b: a < b)):
+                    if op in want and not (v is not None and ok(v, want[op])):
+                        return False
+            elif v != want:
+                return False
+        return True
+
+    def aggregate(self, pipeline):
+        """Only database.file_detectors' pipeline: the external keys' detectors."""
+        docs = self.find(pipeline[0]["$match"])
+        return [{"run_start": d["run_start"],
+                 "ext": [v["object_name"] for v in d.get("data_keys", {}).values()
+                         if v.get("external")]} for d in docs]
+
+    def find(self, query, projection=None, sort=None):
+        out = [d for d in self.docs if self._match(d, query)]
+        if sort:
+            out.sort(key=lambda d: d.get(sort[0][0]))
+        return [dict(d) for d in out]
+
+
+class _FakeDB(dict):
+    def __getitem__(self, k):
+        return self.setdefault(k, _FakeCollection([], self))
+
+
+def _fake_run(db, k, path="/gdata/x/exp_26-3/data/lineup", ended=True, npts=11):
+    uid = f"run{k}"
+    start = {"uid": uid, "time": 1000.0 + k, "scan_id": k, "plan_name": "scan",
+             "motors": ["energy"], "detectors": ["scaler1"], "num_points": npts,
+             "hints": {"dimensions": [[["energy"], "primary"]], "detectors": ["I0"],
+                       "monitor": "Time"},
+             "master_file_path": f"{path}/scan_{k:06d}_master.hdf",
+             "experiment_name": "exp_26-3", "experiment_path": path, "sample": "Fe"}
+    db["run_start"].docs.append(start)
+    db["event_descriptor"].docs += [{"uid": f"{uid}p", "run_start": uid, "name": "primary",
+                                     "data_keys": {
+                                         "energy": {"object_name": "energy"},
+                                         "lamb_image": {"object_name": "lamb",
+                                                        "external": "FILESTORE:"}}},
+                                    {"uid": f"{uid}b", "run_start": uid, "name": "baseline"}]
+    x = np.linspace(7.0, 7.1, npts)
+    for i, e in enumerate(x):
+        db["event"].docs.append({"descriptor": f"{uid}p", "seq_num": i + 1, "time": 2000.0 + i,
+                                 "data": {"energy": e, "I0": 100 + 1e4 * np.exp(
+                                     -((e - 7.05) / 0.01) ** 2), "lamb_image": "ref/0",
+                                          "label": "text", "busy": False}})
+    for i, t in enumerate((10.0, 10.4)):
+        db["event"].docs.append({"descriptor": f"{uid}b", "seq_num": i + 1, "time": 3000.0 + i,
+                                 "data": {"lakeshore_temp": t, "energy_setpoint": 7.0}})
+    if ended:
+        db["run_stop"].docs.append({"run_start": uid, "exit_status": "success",
+                                    "num_events": {"primary": npts, "baseline": 2}})
+    return start
+
+
+def test_database_catalog_address(tmp_path, monkeypatch):
+    """The address is read from the databroker catalogue by hand (no PyYAML),
+    skipping commented lines and stopping at the next entry."""
+    from pydiffit import database
+
+    text = """sources:
+  4id_polar:
+    args:
+      # metadatastore_db: mongodb://old/db
+      metadatastore_db: mongodb://u:p@host/4id_polar-bluesky
+    driver: bluesky-mongo-normalized-catalog
+  other:
+    args:
+      metadatastore_db: mongodb://elsewhere/db
+"""
+    assert database.catalog_uri(text) == "mongodb://u:p@host/4id_polar-bluesky"
+    assert database.catalog_uri(text, "other") == "mongodb://elsewhere/db"
+    assert database.catalog_uri(text, "missing") is None
+    assert database.catalog_names_in(text) == ["4id_polar", "other"]
+    (tmp_path / "cat.yml").write_text(text)
+    monkeypatch.setenv("INTAKE_PATH", str(tmp_path))
+    monkeypatch.delenv("PYDIFFIT_MONGO_URI", raising=False)
+    assert database.find_uri() == "mongodb://u:p@host/4id_polar-bluesky"
+    # this computer's own catalogue files left out
+    monkeypatch.setattr(database, "catalog_files", lambda: [str(tmp_path / "cat.yml")])
+    assert database.catalog_names() == ["4id_polar", "other"]
+    assert database.default_catalog("other") == "other"
+    assert database.default_catalog("gone") == "4id_polar"
+    monkeypatch.setenv("PYDIFFIT_MONGO_URI", "mongodb://env/db")
+    assert database.find_uri() == "mongodb://env/db"
+    assert database.catalog_names() == ["PYDIFFIT_MONGO_URI"]
+
+
+def test_database_runs_without_experiment_by_day():
+    """Runs that record no experiment (other beamlines, older runs) are opened
+    by the day they were taken."""
+    import time as _time
+
+    from pydiffit import database
+
+    db = _FakeDB()
+    t0 = _time.mktime(_time.strptime("2024-03-05", "%Y-%m-%d"))
+    for k, dt in ((1, 3600.0), (2, 7200.0), (3, 90000.0)):
+        s = _fake_run(db, k)
+        s["time"] = t0 + dt
+        for key in ("experiment_name", "experiment_path", "master_file_path"):
+            del s[key]
+    _fake_run(db, 4)["time"] = t0 + 4000.0  # with an experiment: not among them
+    assert database.day_span("day:2024-03-05") == (t0, pytest.approx(t0 + 86400, abs=3600))
+    scans = database.experiment_scans(db["run_start"], "day:2024-03-05")
+    assert [s.name for s in scans] == ["scan_000001  scan energy  (11 pts)",
+                                       "scan_000002  scan energy  (11 pts)"]
+    assert scans[0].path == "db:run1" and len(scans[0].columns["I0"]) == 11
+
+
+def test_database_runs_as_lazy_scans():
+    """Runs are listed from their start documents and named as from their master
+    files; the numeric scalars of the primary stream become the columns (image
+    references, strings and flags left out), the baseline md: metadata."""
+    from pydiffit import database
+
+    db = _FakeDB()
+    for k in (1, 2):
+        _fake_run(db, k)
+    _fake_run(db, 3, ended=False, npts=5)
+    _fake_run(db, 4, path="/gdata/x/exp_26-3/data/other")
+    _fake_run(db, 6, ended=False)  # cut off: no end, and runs came after it
+    db["run_start"].docs[-1]["time"] = 1001.2
+    _fake_run(db, 5, ended=False)  # failed before its first point: left out
+    db["run_start"].docs[-1]["time"] = 1001.4  # before run3, which may still be going
+    db["run_stop"].docs.append({"run_start": "run5", "exit_status": "fail",
+                                "num_events": {"baseline": 2}})
+    scans = database.experiment_scans(db["run_start"], "/gdata/x/exp_26-3/data/lineup")
+    assert [s.name for s in scans] == ["scan_000001  scan energy  (11 pts)",
+                                       "scan_000006  scan energy  (11 pts)  (no end recorded)",
+                                       "scan_000002  scan energy  (11 pts)",
+                                       "scan_000003  scan energy  (5 pts)  (running)"]
+    assert scans[1].done and not scans[3].done
+    del scans[1]
+    s = scans[0]
+    assert s._columns is None and s.path.endswith("scan_000001_master.hdf")
+    assert sorted(s.columns) == ["I0", "energy"] and len(s.columns["energy"]) == 11
+    assert (s.default_x, s.default_y, s.default_mon) == ("energy", "I0", "")
+    assert s.meta["md:lakeshore_temp"] == pytest.approx(10.2)
+    assert s.meta["md:lakeshore_temp_err"] == pytest.approx(0.2)
+    assert "T_lakeshore_temp (baseline)" in s.meta and "md:energy_setpoint" not in s.meta
+    assert s.meta["sample"] == "Fe" and s.meta["format"] == "database"
+    assert not scans[2].done
+    assert s.file_detectors == ("lamb",) and not s.files_here  # /gdata/x: not here
+    assert s.detector_kinds() == (False, False)  # images out of reach: no colour
+    s.files_here = True
+    assert s.detector_kinds() == (True, False)  # no lamb/ folder: as the database says
+    newer = database.experiment_scans(db["run_start"], "/gdata/x/exp_26-3/data/lineup",
+                                      since=1001.5)
+    assert [s.uid for s in newer] == ["run2", "run3"]  # run6 started before
+    # the columns in the order of the master file's (by name)
+    assert list(s.columns) == sorted(s.columns)
+
+
+def test_database_colours_from_detector_folders(tmp_path):
+    """A run of the database is coloured when its detector file is in the
+    detector folder (one listing per folder, no file opened)."""
+    from pydiffit import database
+
+    db = _FakeDB()
+    path = str(tmp_path)
+    for k in (1, 2):
+        _fake_run(db, k, path)
+    (tmp_path / "lamb").mkdir()
+    (tmp_path / "lamb" / "scan_000001.h5").write_bytes(b"")
+    s1, s2 = database.experiment_scans(db["run_start"], path)
+    assert s1.files_here and s1.detector_file("lamb") == "lamb/scan_000001.h5"
+    assert s1.detector_kinds() == (True, False)
+    assert s2.detector_kinds() == (False, False)  # its file not there (yet)
+    s1.start["detectors_file_relative_path"] = {"lamb": "lamb/other.h5"}
+    assert s1.detector_kinds() == (False, False)  # the start document's word wins
+
+
+def test_database_experiment_in_window(monkeypatch, tmp_path):
+    """An experiment whose folder is out of reach opens from the database; fit,
+    Reload, Follow new scans (a run added once it has ended, a running one taking
+    its final name) and a session saved and opened again all work."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    db = _FakeDB()
+    path = str(tmp_path / "gone" / "lineup")  # not on this computer
+    for k in (1, 2):
+        _fake_run(db, k, path)
+    _fake_run(db, 3, path, ended=False)
+    w = make_app()
+    monkeypatch.setattr(w, "db_collection", lambda catalog=None: db["run_start"])
+    try:
+        w.open_experiment(path, "exp_26-3")
+        assert w.db_source["path"] == path and w.folder_mode
+        assert len(w.scans) == 3 and w.scans.index(w.scan) == 2
+        w.show_scan_index(1)
+        assert w.x is not None and len(w.x) == 11
+        w.estimate(quiet=True, n=1)
+        res = w.do_fit(quiet=True)
+        assert res.success and abs(res.params["p1_center"].value - 7.05) < 1e-3
+        w.reload()
+        assert len(w.scans) == 3 and w.scans.index(w.scan) == 1
+        w.var_follow.set(True)
+        w.follow_tick()  # nothing new
+        assert w.scans.index(w.scan) == 1
+        _fake_run(db, 4, path, ended=False)
+        w.follow_tick()  # still going: not yet
+        assert len(w.scans) == 3
+        for uid in ("run3", "run4"):
+            db["run_stop"].docs.append({"run_start": uid, "exit_status": "success",
+                                        "num_events": {"primary": 11}})
+        w.follow_tick()
+        assert [s.name.split()[0] for s in w.scans] == [f"scan_{k:06d}" for k in (1, 2, 3, 4)]
+        assert "(running)" not in w.scans[2].name and w.scans.index(w.scan) == 3
+        w.var_follow.set(False)
+        w.show_scan_index(1)
+        p = tmp_path / "s.json"
+        w.save_session(str(p))
+        w.db_source = None
+        w.scans = []
+        w.open_session(str(p))
+        assert w.db_source["path"] == path and w.scan.name.startswith("scan_000002")
+        assert "not found" not in w.status_text()
+    finally:
+        w.close()
+
+
+def test_prefetch_reads_ahead_and_stops(tmp_path):
+    """The masters' first bytes are read in threads ahead of the folder fill;
+    a prefetch can be stopped, and a missing file does no harm."""
+    from pydiffit import readers
+
+    paths = []
+    for k in range(5):
+        p = tmp_path / f"scan_{k:06d}_master.hdf"
+        p.write_bytes(b"x" * 10000)
+        paths.append(str(p))
+    assert readers.prefetch(paths[:1]) is None  # one file: read as it comes
+    ex = readers.prefetch(paths + [str(tmp_path / "gone.hdf")])
+    readers.stop_prefetch(ex)
+    readers.stop_prefetch(None)
+    ex = readers.prefetch(paths)
+    ex.shutdown(wait=True)  # all read without errors
+    assert len(readers.read_folder(str(tmp_path))) == 0  # no HDF5: all skipped, no hang

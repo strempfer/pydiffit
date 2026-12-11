@@ -84,7 +84,10 @@ class FollowMixin:
         if not self.path:
             return
         before = {_key(s) for s in self.scans if not getattr(s, "pending", False)}
-        if self.folder_mode:
+        if getattr(self, "db_source", None):
+            if not self.update_database():
+                return
+        elif self.folder_mode:
             if not self.update_folder():
                 return
         else:

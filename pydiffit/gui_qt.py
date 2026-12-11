@@ -359,6 +359,142 @@ class FormDialogQt(W.QDialog):
                 for w in self.widgets]
 
 
+def short_db_error(exc, width=160):
+    """The gist of a database error for one line: pymongo's messages run on
+    with timeouts and the whole topology description."""
+    text = str(exc).splitlines()[0]
+    text = text.replace("The database could not be read: ", "cannot read the database: ")
+    for cut in (" (configured timeouts", ", Timeout:", " Topology Description"):
+        text = text.split(cut)[0]
+    return text if len(text) <= width else text[:width - 3] + "..."
+
+
+class ExperimentDialogQt(W.QDialog):
+    """File > Open experiment from database: the experiment folders with runs in a
+    time span, newest first, with a filter; Open takes the folder's files when this
+    computer sees them, else the runs from the database."""
+
+    COLS = ("experiment", "folder", "runs", "scans", "last run", "samples")
+
+    def __init__(self, app):
+        super().__init__(app)
+        from .database import SPANS, catalog_names
+
+        self.app = app
+        self.rows = []
+        self.setWindowTitle("Open experiment from database")
+        lay = W.QVBoxLayout(self)
+        self.span = W.QComboBox()
+        self.span.addItems([s[0] for s in SPANS])
+        self.span.setCurrentText(app.settings.get("database_span", SPANS[0][0]))
+        self.spans = dict(SPANS)
+        self.filter = W.QLineEdit()
+        self.filter.setPlaceholderText("filter: experiment, folder or sample")
+        self.filter.setClearButtonEnabled(True)
+        self.catalog = W.QComboBox()
+        self.catalog.addItems(catalog_names())
+        self.catalog.setCurrentText(app.db_catalog() or "")
+        self.catalog.setToolTip("the databroker catalogues of this computer "
+                                "(~/.local/share/intake/*.yml)")
+        lay.addWidget(hbox(W.QLabel("catalogue"), self.catalog, W.QLabel("  runs of the"),
+                           self.span, W.QLabel("  "), self.filter, stretch=False))
+        t = self.table = W.QTreeWidget()
+        t.setHeaderLabels(list(self.COLS))
+        t.setRootIsDecorated(False)
+        t.setAlternatingRowColors(True)
+        t.setSortingEnabled(False)
+        t.setMinimumSize(px(860), px(420))
+        t.itemDoubleClicked.connect(lambda *_: self.accept())
+        lay.addWidget(t)
+        self.where = W.QComboBox()
+        self.where.addItems(["database", "folder if reachable, else database"])
+        self.where.setCurrentIndex(int(app.settings.get("database_open_from") == "folder"))
+        self.where.setToolTip("the database gives the whole list at once, with its colours; "
+                              "a folder's files are read one by one in the background.  "
+                              "The data are the same, and where the files are reachable "
+                              "the PAD and Vortex windows open them either way.  "
+                              "The folder's files also give the detector images (PAD, "
+                              "Vortex); the database has every counter, detector "
+                              "statistic and motor of each point, and the baseline")
+        self.note = W.QLabel()
+        self.note.setStyleSheet("color: gray;")
+        self.note.setWordWrap(True)  # a row of its own: long messages wrap, not widen
+        self.note.setMinimumWidth(1)
+        bb = W.QDialogButtonBox(W.QDialogButtonBox.Open | W.QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(self.note)
+        lay.addWidget(hbox(W.QLabel("open from"), self.where, stretch=True))
+        lay.addWidget(bb)
+        self.span.currentTextChanged.connect(lambda _t: self.fill())
+        self.catalog.currentTextChanged.connect(lambda _t: self.fill())
+        self.filter.textChanged.connect(lambda _t: self.show_rows())
+        QtCore.QTimer.singleShot(0, self.fill)
+
+    def fill(self):
+        self.app.set_busy(True)
+        try:
+            self.note.setText("")
+            self.note.setToolTip("")
+            self.note.setStyleSheet("color: gray;")
+            self.rows = self.app.database_experiments(self.spans[self.span.currentText()],
+                                                      self.catalog.currentText() or None)
+        except RuntimeError as exc:
+            self.rows = []
+            self.note.setText(short_db_error(exc))
+            self.note.setToolTip(str(exc))  # the whole message
+            self.note.setStyleSheet("color: firebrick;")
+        finally:
+            self.app.set_busy(False)
+        self.show_rows()
+
+    def show_rows(self):
+        import time as _time
+
+        words = self.filter.text().lower().split()
+        t = self.table
+        t.clear()
+        shown = 0
+        for r in self.rows:
+            hay = " ".join([r["name"] or "", r["path"] or ""] + r["samples"]).lower()
+            if not all(w in hay for w in words):
+                continue
+            last = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(r["last"])) \
+                if r["last"] else ""
+            scans = f"{r['scan_lo']}–{r['scan_hi']}" if r["scan_lo"] is not None else ""
+            samples = ", ".join(r["samples"][:4]) + (" ..." if len(r["samples"]) > 4 else "")
+            path = r["path"] or ""
+            day = path.startswith("day:")
+            it = W.QTreeWidgetItem(["(no experiment)" if day else r["name"] or "",
+                                    path[4:] if day else os.path.basename(path.rstrip("/")),
+                                    str(r["runs"]), scans, last, samples])
+            it.setToolTip(1, "runs of that day that record no experiment" if day else path)
+            it.setData(0, Qt.UserRole, (path, r["name"]))
+            if day:
+                it.setForeground(0, QtGui.QBrush(QtGui.QColor("gray")))
+            elif not os.path.isdir(path):
+                it.setForeground(1, QtGui.QBrush(QtGui.QColor("gray")))
+            t.addTopLevelItem(it)
+            shown += 1
+        for k in range(len(self.COLS) - 1):
+            t.resizeColumnToContents(k)
+        if t.topLevelItemCount():
+            t.setCurrentItem(t.topLevelItem(0))
+        if self.rows:
+            self.note.setText(f"{shown} of {len(self.rows)} experiment folders"
+                              "  (grey: folder not reachable here)")
+
+    def choice(self):
+        it = self.table.currentItem()
+        if it is None:
+            return None
+        path, name = it.data(0, Qt.UserRole)
+        folder = self.where.currentIndex() == 1
+        self.app.settings["database_span"] = self.span.currentText()
+        self.app.settings["database_open_from"] = "folder" if folder else "database"
+        return path, name, None, self.catalog.currentText() or None  # as just chosen
+
+
 class TextWindowQt(W.QWidget):
     """Read-only listing with Copy and Save buttons."""
 
@@ -625,6 +761,7 @@ class App(Core, W.QMainWindow):
         self._action(m, "Open file... (SPEC, ASCII, HDF5, FIO, MDA)", self.ask_open,
                      QtGui.QKeySequence.Open)
         self._action(m, "Open folder of scans (HDF5, FIO, MDA)...", self.ask_open_folder)
+        self._action(m, "Open experiment from database...", self.ask_open_database, "Ctrl+D")
         self.recent_menu = m.addMenu("Open recent")
         self._action(m, "Reload (also finds new scans)", self.reload, "Ctrl+R")
         self._action(m, "HDF5 tree...", self.inspect_hdf5)
@@ -720,12 +857,18 @@ class App(Core, W.QMainWindow):
     def update_recent_menu(self):
         m = self.recent_menu
         m.clear()
-        for kind, path in self.settings.get("recent", []):
+        for kind, path, *extra in self.settings.get("recent", []):
             label = (f"{os.path.basename(path)}/   ({os.path.dirname(path)})" if kind == "folder"
                      else f"{os.path.basename(path)}   ({os.path.dirname(path)})")
             if kind == "session":
                 label = "session: " + label
-            self._action(m, label, lambda k=kind, p=path: self.open_recent(k, p))
+            elif kind == "database":
+                label = "database: " + label
+            if kind == "database" and path.startswith("day:"):
+                label = f"database: runs of {path[4:]}"
+            if kind == "database" and extra and extra[0]:
+                label += f"  [{extra[0]}]"
+            self._action(m, label, lambda k=kind, p=path, e=extra: self.open_recent(k, p, *e))
         if not self.settings.get("recent"):
             a = m.addAction("(empty)")
             a.setEnabled(False)
@@ -765,6 +908,10 @@ class App(Core, W.QMainWindow):
         L.setContentsMargins(6, 6, 6, 6)
         L.addWidget(hbox(button("Open file...", self.ask_open),
                          button("Open folder...", self.ask_open_folder),
+                         button("Database...", self.ask_open_database,
+                                tip="experiments of the beamline's Bluesky database: their "
+                                    "folders, or their runs from the database where the "
+                                    "folders are out of reach"),
                          button("Reload", self.reload)))
         fol = W.QCheckBox("Follow new scans")
         fol.setToolTip("check the file or folder every 3 s; show each new scan")
@@ -1244,6 +1391,10 @@ class App(Core, W.QMainWindow):
     # ---------------------------------------------------------------- core hooks
     def set_status(self, msg):
         self.statusBar().showMessage(msg)
+
+    def choose_experiment(self):
+        d = ExperimentDialogQt(self)
+        return d.choice() if d.exec() == W.QDialog.Accepted else None
 
     def show_directory(self, d):
         self.lbl_dir.setText(d)

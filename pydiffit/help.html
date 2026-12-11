@@ -140,7 +140,8 @@ pydiffit in one step.</p>
 <h2 id="quick">Quick start</h2>
 <ol>
   <li><b>Open data.</b> Press <i>Open file...</i> for a SPEC, ASCII or NeXus file, or
-      <i>Open folder...</i> for a folder of HDF5 or FIO scans. Opening one such scan file loads its whole folder.</li>
+      <i>Open folder...</i> for a folder of HDF5 or FIO scans. Opening one such scan file loads its whole folder.
+      <i>Database...</i> lists the experiments of the beamline's database (<a href="#database">below</a>).</li>
   <li><b>Pick a scan</b> in the list. X, Y and monitor are chosen automatically and can be changed in the dropdowns.</li>
   <li><b>Estimate.</b> Choose the peak type, leave N at 0 to let the program find the peaks, and press <i>Estimate</i>.</li>
   <li><b>Fit.</b> Press <i>FIT</i> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd>. The parameter table and the report below it show the results.</li>
@@ -156,12 +157,44 @@ any one of them, lists the folder:</p>
 <ul>
   <li>The entry shows scan type, scanned motor and planned points; the newest scan is selected.</li>
   <li>Large folders open at once: the files are listed first and read in the background, the rows on screen and the
-      newest first; a scan you select is read right away. Files still being written show <i>(no data yet)</i>; files
+      newest first; a scan you select is read right away. The first bytes of the files are read ahead in parallel,
+      as the network storage makes each file's first read wait: some 5&nbsp;ms a scan instead of 35&nbsp;ms. Files still being written show <i>(no data yet)</i>; files
       without data (aborted scans) and other files are left out &mdash; open SPEC files with <i>Open file...</i>.</li>
   <li><i>Reload</i> (<kbd>Cmd</kbd>+<kbd>R</kbd>) picks up new scans and keeps the selection.</li>
   <li><i>Follow new scans</i> checks every 3 s and shows each new scan. With <i>fit + add to results</i> it is also
       fitted (estimated first with <i>auto estimate</i>, otherwise from the current model) and added to the batch
       results.</li>
+</ul>
+<h3 id="database">Experiments from the beamline database (APS POLAR)</h3>
+<p><i>Database...</i> (<i>File &gt; Open experiment from database</i>, <kbd>Ctrl</kbd>+<kbd>D</kbd>) lists the
+experiment folders of the beamline's Bluesky database with runs in the past month, three months, year or ever, the
+newest first: experiment, folder, number of runs, scan numbers, last run and samples. Type into the filter to find one;
+<i>Open</i> or a double-click opens it.</p>
+<ul>
+  <li>The runs come from the database itself: every counter, detector statistic and motor of each point, the same
+      values as in the files, and the baseline for the batch results. Only the detector images (PAD, Vortex) are in
+      the files alone; where this computer sees the folder (folders shown grey are out of reach, e.g. away from
+      <code>/gdata</code>) the PAD and spectra windows open them as for any scan. <i>open from: folder if
+      reachable</i> opens reachable folders from their files instead, as <i>Open folder...</i> does; the choice is
+      kept, also for <i>Open recent</i>.</li>
+  <li>The scans are named as from their files (<code>scan_000100  scan energy  (31 pts)</code>), so sessions and batch
+      results saved with either open with the other; a session of a folder that is out of reach opens from the
+      database. Runs still going show <i>(running)</i>; an older run without an end (the acquisition stopped) shows
+      <i>(no end recorded)</i>, and runs that ended without a single point are left out.</li>
+  <li>From the database the list comes complete at once: names with scan type, motor and points, and the colours
+      for detector files, from what the database records (each file looked up in a listing of its detector folder,
+      no file opened). A folder's files are read in the background instead, a few seconds for hundreds of scans. Where the files are reachable, the PAD and spectra windows open them for
+      scans from the database too.</li>
+  <li><i>Reload</i> and <i>Follow new scans</i> ask the database; a new run is shown once it has ended.</li>
+  <li>Runs that record no experiment (other beamlines, POLAR before 2025-04) are listed by day,
+      <i>(no experiment)</i>; type a date such as <code>2024-11</code> into the filter to find them.</li>
+  <li><i>catalogue</i> chooses the database: every databroker catalogue of this computer that names a MongoDB
+      (<code>metadatastore_db</code>) in <code>~/.local/share/intake/*.yml</code>, the one chosen last first. For
+      another beamline, copy its entry from a beamline computer's
+      <code>~/.local/share/intake/databroker_catalogs.yml</code>, or give the address in the environment variable
+      <code>PYDIFFIT_MONGO_URI</code> (then that one alone). It needs the optional package <code>pymongo</code>,
+      older than 4.17 (newer ones refuse the beamline's MongoDB 4.2):
+      <code>pip install "pymongo&lt;4.17"</code>. pydiffit only reads from the database.</li>
 </ul>
 <h3 id="spec">SPEC files</h3>
 <p>Files written by SPEC and the <code>.dat</code> files written by Bluesky; each <code>#S</code> block is one scan:</p>
