@@ -6,7 +6,7 @@ credits*) gives the short history; release tags are on
 
 ## Unreleased
 
-fits with a free parameter starting exactly on its limit (e.g. a width at its maximum, handed on from scan to scan in a batch run) are done with scipy's `least_squares`: before, the fit stopped at once and returned the start values unchanged, reported as a success.
+fits with limits on free parameters are done with scipy's `least_squares`: with lmfit's `leastsq` a fit starting on or just below a limit (e.g. a width at its maximum, handed on from scan to scan in a batch run) stopped at once and returned the start values unchanged as a success, and fits running into a limit could end as failed without errors.
 
 ## 0.9.9 (Dec 2026)
 
