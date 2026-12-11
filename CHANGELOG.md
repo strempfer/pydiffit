@@ -4,6 +4,10 @@ All released versions of pydiffit, newest first. The help page (*History and
 credits*) gives the short history; release tags are on
 [GitHub](https://github.com/strempfer/pydiffit/tags).
 
+## Unreleased
+
+plot style above the plot: *Fit* or *Compare* (all scans as connected points, the others as open circles in their own colours, named), with ticks for each part; scans coloured by the detector files their master links, without opening them; PAD ROIs 2–4 can be background (*BG*), subtracted from ROI 1; Vortex ROIs 2–4 start on other lines of the spectrum; unticked ROIs take their columns with them; hand-added ROI columns `<det>_roi1_a`, `_b`…, the same ROI not twice; font size of all windows (View menu, Ctrl++ / Ctrl+- / Ctrl+0); batch x pull-down with the most varying metadata first; marked scans drawn again after batch runs; *PAD images* no longer fail when a stray PyQt6 folder is installed.
+
 ## 0.9.8 (Dec 2026)
 
 ROIs 2–4 for the PAD and the Vortex, ticked in their windows, put into every scan as `<det>_roi2`…`4` by *use PAD/Vortex ROI* (for Y or monitor, batch runs too), kept in settings, sessions and procedures; `roi=` in `pydiffit.nb`; unticking an ROI brings back the Y, monitor and error columns shown before; installation on Windows, with the tests run on Windows too; software used and citations (lmfit, SciPy).
