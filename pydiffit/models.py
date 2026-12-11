@@ -460,7 +460,14 @@ class FitModel:
         kws = {}
         if max_nfev:
             kws["max_nfev"] = int(max_nfev)
-        return lmfit.minimize(resid, params, method="leastsq", nan_policy="omit", **kws)
+        # A start value on a limit: scipy's least_squares, which keeps the bounds as
+        # they are.  leastsq goes through lmfit's bounds transform, whose slope is
+        # zero on a bound, so it would stop at once with every parameter unchanged
+        # and report success (a batch then hands that on from scan to scan).
+        on_limit = any(p.vary and not p.expr and (p.value <= p.min or p.value >= p.max)
+                       for p in params.values())
+        return lmfit.minimize(resid, params, method="least_squares" if on_limit else "leastsq",
+                              nan_policy="omit", **kws)
 
     def integrals(self, params):
         """Integrated intensity of each peak (value, error) where defined."""

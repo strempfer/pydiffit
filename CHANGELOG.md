@@ -4,6 +4,10 @@ All released versions of pydiffit, newest first. The help page (*History and
 credits*) gives the short history; release tags are on
 [GitHub](https://github.com/strempfer/pydiffit/tags).
 
+## Unreleased
+
+fits with a free parameter starting exactly on its limit (e.g. a width at its maximum, handed on from scan to scan in a batch run) are done with scipy's `least_squares`: before, the fit stopped at once and returned the start values unchanged, reported as a success.
+
 ## 0.9.9 (Dec 2026)
 
 plot style above the plot: *Fit* or *Compare* (all scans as connected points, the others as open circles in their own colours, named), with ticks for each part; scans coloured by the detector files their master links, without opening them; PAD ROIs 2–4 can be background (*BG*), subtracted from ROI 1; Vortex ROIs 2–4 start on other lines of the spectrum; unticked ROIs take their columns with them; hand-added ROI columns `<det>_roi1_a`, `_b`…, the same ROI not twice; font size of all windows (View menu, Ctrl++ / Ctrl+- / Ctrl+0); batch x pull-down with the most varying metadata first; marked scans drawn again after batch runs; *PAD images* no longer fail when a stray PyQt6 folder is installed.

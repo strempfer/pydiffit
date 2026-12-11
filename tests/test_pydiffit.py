@@ -53,6 +53,22 @@ def test_two_gauss_fit(xy):
     assert integ == pytest.approx(1000 * 0.1 * np.sqrt(np.pi / LN2), rel=0.03)
 
 
+def test_fit_from_start_on_limit(xy):
+    """A width starting on its upper limit (as a batch hands on a fit that ended
+    there): the other parameters are still fitted, not returned unchanged."""
+    x, y = xy
+    m = FitModel(peaks=["gauss", "gauss"], bg_order=1, xl=x[0])
+    p = m.make_params()
+    p["bg0"].value, p["bg1"].value = 25, 0.5
+    for k, (h, c) in enumerate([(300, -0.8), (800, 1.0)], 1):
+        p[f"p{k}_height"].value, p[f"p{k}_center"].value = h, c
+        p[f"p{k}_hwhm"].set(value=0.08, max=0.08)
+    r = m.fit(p, x, y, np.sqrt(np.maximum(y, 1)))
+    assert r.params["p2_hwhm"].value == pytest.approx(0.08)
+    assert r.params["p2_height"].value != pytest.approx(800, rel=1e-3)
+    assert r.params["p1_center"].value == pytest.approx(-0.8, abs=0.02)
+
+
 def test_fixed_and_expr(xy):
     x, y = xy
     m = FitModel(peaks=["gauss", "gauss"], bg_order=1, xl=x[0])
