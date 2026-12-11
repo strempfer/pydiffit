@@ -2,7 +2,7 @@
 #   conda env create -f environment-git.yml
 #   conda activate pydiffit
 #   pydiffit
-# Change the tag (@v0.9.8) for another version, or remove it for the newest main.
+# Change the tag (@v0.9.9) for another version, or remove it for the newest main.
 name: pydiffit
 channels:
   - conda-forge
@@ -17,4 +17,4 @@ dependencies:
   - h5py>=3.6
   - pip
   - pip:
-    - git+https://github.com/strempfer/pydiffit.git@v0.9.8
+    - git+https://github.com/strempfer/pydiffit.git@v0.9.9
