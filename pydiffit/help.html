@@ -258,6 +258,8 @@ step through the scans.</p>
   <li><b>Weights.</b> <i>Weight A</i> and <i>Weight B</i> give the weighting w = A/(σ² + B). B starts at 0, so that the reduced chi-squared keeps its statistical meaning.</li>
 </ul>
 
+<p><b>Plot style.</b> The row above the plot sets how the scans are drawn. <i>Fit</i> shows the scan to fit as points with error bars and the other selected scans as faint lines behind it; <i>Compare</i> draws every scan as connected points, each other scan as open circles in a colour of its own and named in the legend (up to 12, then "+ N more"). The ticks beside it change one thing at a time &mdash; <i>connect</i>, <i>error bars</i>, <i>other scans as points</i>, <i>scan names</i> &mdash; and the style then reads <i>Custom</i>. The choice is kept for the next start and in sessions.</p>
+
 <h2 id="dataops">Data manipulation</h2>
 <p><i>Data &gt; Transform / combine data</i> changes the data. The operations are applied every time a scan is loaded, also in batch fits, in this order:</p>
 <table>

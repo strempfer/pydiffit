@@ -16,7 +16,10 @@ cameras at all -- the Vortex fluorescence detector writes (frames, elements,
 4096 energy bins) and pos_stream (points, 24 columns) at the very same path.  A
 master may name several of these, in any order, so the first file recorded is
 not necessarily the camera: a file counts as images only when its frames are
-two-dimensional pictures of at least MIN_IMAGE_SIDE pixels each way.
+two-dimensional pictures of at least MIN_IMAGE_SIDE pixels each way.  Only the
+colours of the scan list go by name (detector_kinds): they must cost no more
+than the master, which is read anyway, and a wrong name is caught when the
+window opens the file.
 
 What this module reads
   * ``entry/data/data`` in the detector file: ``(n_frames, ny, nx)``, indexed
@@ -366,6 +369,79 @@ def detector_path_for_scan(path, frames_of):
     return None
 
 
+# Detector names in a master's records: the Vortex (Xspress3) writes spectra,
+# pos_stream writes the positions of a fly scan, every other detector (eiger,
+# lamb, the pvapy stream) writes camera frames.  Matched at the start of a name.
+SPECTRA_DETECTORS = ("vortex", "xspress")
+IGNORED_DETECTORS = ("pos_stream",)
+
+
+def recorded_detectors(path):
+    """[(detector name, file)] the master ``path`` records, each file resolved
+    against the master's own folder (an absolute one cut to its basename, as
+    detector_path_for_scan does), without repeats.
+
+    From the entry/externals links (the link's name is the detector's), then
+    the detectors_file_relative_path lines ('lamb: lamb/scan_000277.h5') for
+    masters written without links, and pvapy's pva_streaming file as 'pva'.
+    """
+    import h5py
+
+    found = []
+    try:
+        with h5py.File(path, "r") as f:
+            group = f.get(EXTERNALS_PATH)
+            if isinstance(group, h5py.Group):
+                for name in group:
+                    try:
+                        link = group.get(name, getlink=True)
+                    except Exception:
+                        continue
+                    if isinstance(link, h5py.ExternalLink) and link.filename:
+                        found.append((name, link.filename))
+            item = f.get(DETECTORS_FILE_PATH)
+            if item is not None:
+                for line in _decode(item[()]).splitlines():
+                    name, sep, value = line.partition(":")
+                    value = value.strip().strip("'\"")
+                    if sep and value:
+                        found.append((name.strip(), value))
+            item = f.get(PVA_STREAMING_PATH)
+            if item is not None:
+                value = _block_value(_decode(item[()]), "file_name")
+                if value:
+                    found.append(("pva", value))
+    except OSError:
+        return []
+    folder = os.path.dirname(os.path.abspath(path))
+    out = []
+    for name, rec in found:
+        if os.path.isabs(rec) or rec.startswith(("/", "\\")):
+            rec = os.path.basename(rec)
+        item = (name, os.path.normpath(os.path.join(folder, rec)))
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def detector_kinds(path):
+    """(frames, spectra): whether the master ``path`` records a camera file,
+    and a fluorescence-spectra file, that is on disk -- what colours the scan
+    list.  By the detector's name (SPECTRA_DETECTORS, IGNORED_DETECTORS); the
+    files are not opened, so it costs one open of the master.  The windows
+    check the contents when they open the file (detector_path_for_scan)."""
+    frames = spectra = False
+    for name, file in recorded_detectors(path):
+        low = name.lower()
+        if low.startswith(IGNORED_DETECTORS) or not os.path.isfile(file):
+            continue
+        if low.startswith(SPECTRA_DETECTORS):
+            spectra = True
+        else:
+            frames = True
+    return frames, spectra
+
+
 def roi_column(images_path, scan_path=None):
     """Name of the ROI column made from ``images_path``, after its detector:
     'eiger_roi' for eiger/scan_000310.h5, 'lamb_roi' for lamb/scan_000107.h5.
@@ -387,95 +463,6 @@ def scan_stem(path):
     """'scan_000310_master.hdf' -> 'scan_000310', the stem a detector file shares."""
     stem = os.path.splitext(os.path.basename(path))[0]
     return stem[: -len("_master")] if stem.endswith("_master") else stem
-
-
-def detector_folders(folder):
-    """({dir: stems} holding detector images, {dir: stems} holding spectra) for
-    the subdirectories of ``folder`` -- eiger/ and lamb/ against vortex/;
-    pos_stream/ and anything else is in neither.
-
-    A detector writes the same kind of file for every scan, so one file tells
-    what a subdirectory holds: one open per detector, not one per scan.
-    """
-    from .spectra import spectra_file_frames  # spectra imports this module
-
-    exts = (".h5", ".hdf5", ".hdf")
-    images, spectra = {}, {}
-    try:
-        subs = [e.path for e in os.scandir(folder) if e.is_dir()]
-    except OSError:
-        return images, spectra
-    for sub in subs:
-        try:
-            names = sorted(n for n in os.listdir(sub) if os.path.splitext(n)[1] in exts)
-        except OSError:
-            continue
-        if not names:
-            continue
-        sample = os.path.join(sub, names[-1])
-        stems = {os.path.splitext(n)[0] for n in names}
-        if is_image_file(sample):
-            images[os.path.abspath(sub)] = stems
-        elif spectra_file_frames(sample) is not None:
-            spectra[os.path.abspath(sub)] = stems
-    return images, spectra
-
-
-def image_folders(folder):
-    """{subdirectory path: stems} of the subdirectories holding detector images."""
-    return detector_folders(folder)[0]
-
-
-def folder_has_frames(folder, folders=None):
-    """Stems in ``folder`` that have a detector-image file, from the file names.
-
-    For marking a scan list as it is listed: image_path_for_scan is the full
-    answer but opens every master, 5.5 s for the 1254 scans of one run here,
-    which would undo the lazy listing; this is a few hundredths of a second.  A
-    name is only a first guess -- see frames_confirmed for the check made once a
-    scan has been read.  ``folders``: image_folders(folder), if already known.
-    """
-    found = set()
-    for stems in (image_folders(folder) if folders is None else folders).values():
-        found |= stems
-    try:
-        for name in os.listdir(folder):
-            stem, ext = os.path.splitext(name)
-            if ext in (".h5", ".hdf5", ".hdf") and stem.startswith("pva"):
-                found.add(stem[4:] if stem.startswith("pva_") else stem[3:])
-    except OSError:
-        pass
-    return found
-
-
-def files_confirmed(path, image_dirs, spectra_dirs, check_images=True, check_spectra=True):
-    """(images, spectra): whether the scan file ``path`` really has detector
-    frames, and fluorescence spectra, to use.
-
-    Cheap when the master records the file and it lies in a folder known to hold
-    that kind (detector_folders): the master's word, read once here, about 2 ms,
-    without opening the detector file (~14 ms on the beamline disk).  Otherwise
-    -- a file found only by its name -- the full check, which wants one frame
-    per scan point.
-    """
-    from .spectra import spectra_path_for_scan
-
-    base = os.path.dirname(os.path.abspath(path))
-    recorded = []
-    for rec in _recorded_image_paths(path):
-        cand = os.path.join(base, os.path.basename(rec) if os.path.isabs(rec) else rec)
-        if os.path.isfile(cand):
-            recorded.append(os.path.dirname(os.path.abspath(cand)))
-    images = check_images and (any(d in image_dirs for d in recorded)
-                               or image_path_for_scan(path) is not None)
-    spectra = check_spectra and (any(d in spectra_dirs for d in recorded)
-                                 or spectra_path_for_scan(path) is not None)
-    return bool(images), bool(spectra)
-
-
-def frames_confirmed(path, folders):
-    """Whether the scan file ``path`` really has detector frames to use."""
-    return files_confirmed(path, folders, {}, check_spectra=False)[0]
 
 
 # ----------------------------------------------------------------- the stack

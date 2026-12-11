@@ -1784,6 +1784,61 @@ def test_batch_average_groups(monkeypatch):
         w.close()
 
 
+def test_plot_style_compare_and_fit(monkeypatch, tmp_path):
+    """Style above the plot: Compare draws every scan as connected points, the
+    others in colours of their own and named; a tick changed reads 'Custom';
+    Fit is the look of before; kept in the settings and in sessions."""
+    from matplotlib.collections import LineCollection
+    from pydiffit import core
+
+    w = _qt_app(monkeypatch, scans=(0, 1, 2, 3))
+    try:
+        assert w.cb_plot_style.get() == "Fit" and w.plot_ticks() == (False, True, False, False)
+        w.lst.selection_clear(0, core.END)
+        for i in (0, 1, 2, 3):
+            w.lst.selection_set(i)
+        w.select_scan()
+        assert len(w._overlay) == 3
+
+        def others():
+            return [ln for ln in w.ax.get_lines() if ln.get_zorder() == 1]
+
+        # Fit: faint lines, one legend entry, error bars, no line through the data
+        assert all(ln.get_marker() in ("None", None, "") for ln in others())
+        labels = w.ax.get_legend_handles_labels()[1]
+        assert "3 other selected" in labels
+        assert any(isinstance(c, LineCollection) for c in w.ax.collections)  # error bars
+
+        w.plot_style_chosen("Compare")
+        assert w.plot_ticks() == (True, False, True, True)
+        lines = others()
+        assert len(lines) == 3 and all(ln.get_marker() == "o" for ln in lines)
+        assert all(ln.get_markerfacecolor() == "none" for ln in lines)   # open circles
+        assert all(ln.get_linestyle() == "-" for ln in lines)
+        assert len({ln.get_color() for ln in lines}) == 3
+        assert "tab:blue" not in {ln.get_color() for ln in lines}
+        labels = w.ax.get_legend_handles_labels()[1]
+        assert labels[:3] == [w.scans[i].name.split()[0] for i in (1, 2, 3)]
+        assert w.scan.name.split()[0] in labels                # the shown one too
+        data = [ln for ln in w.ax.get_lines() if ln.get_color() == "tab:blue"]
+        assert data and data[0].get_linestyle() == "-"         # connected
+        assert not any(isinstance(c, LineCollection) for c in w.ax.collections)
+        assert w.settings["plot_style"] == {"style": "Compare", "ticks": [True, False, True, True]}
+
+        w.var_errbars.set(True)                                # one tick: Custom
+        assert w.cb_plot_style.get() == "Custom"
+        assert any(isinstance(c, LineCollection) for c in w.ax.collections)
+        w.save_session(str(tmp_path / "s.json"))
+
+        w.plot_style_chosen("Fit")
+        assert w.plot_ticks() == (False, True, False, False)
+        assert "3 other selected" in w.ax.get_legend_handles_labels()[1]
+        w.open_session(str(tmp_path / "s.json"))
+        assert w.cb_plot_style.get() == "Custom" and w.plot_ticks() == (True, True, True, True)
+    finally:
+        w.close()
+
+
 def test_average_marked_keeps_marking_and_switches_off(monkeypatch):
     """Average marked keeps the marked scans; picking another scan by hand shows
     that scan and switches the average off."""
@@ -2515,18 +2570,47 @@ def _roi_folder(tmp_path, frames=(1, 2, 4), plain=(3,), n=21):
     return str(tmp_path)
 
 
-def test_folder_has_frames_agrees_with_the_resolver(tmp_path):
-    """The cheap file-name check colours the list; it must say what the
-    authoritative (but slow) resolver says."""
-    from pydiffit.images import folder_has_frames, image_path_for_scan, scan_stem
+def test_detector_kinds_agrees_with_the_resolver(tmp_path):
+    """The master's word colours the list; on these files it must say what the
+    resolver the image window uses (which opens the files) says."""
+    from pydiffit.images import detector_kinds, image_path_for_scan
 
     folder = _roi_folder(tmp_path, frames=(1, 2, 4), plain=(3, 5))
-    have = folder_has_frames(folder)
-    assert have == {"scan_000001", "scan_000002", "scan_000004"}
     for k in range(1, 6):
         master = os.path.join(folder, f"scan_{k:06d}_master.hdf")
-        assert (scan_stem(master) in have) == (image_path_for_scan(master) is not None), k
-    assert folder_has_frames(str(tmp_path / "no-such-folder")) == set()
+        assert detector_kinds(master)[0] == (image_path_for_scan(master) is not None), k
+    assert detector_kinds(str(tmp_path / "no-such-file.hdf")) == (False, False)
+
+
+def test_detector_kinds_from_the_master_s_links_alone(tmp_path):
+    """Kb_comm scans 619 and 1619: links only, named after the detector --
+    vortex is spectra, pos_stream nothing, anything else frames; a file of
+    another name than the master's counts (the name is the master's word), a
+    file not on disk does not."""
+    from pydiffit.images import detector_kinds
+
+    def master(k, links):
+        path = tmp_path / f"scan_{k:06d}_master.hdf"
+        _bluesky_file(path, "huber_euler_mu", 5, 10.0)
+        with h5py.File(path, "r+") as f:
+            for name, rel in links.items():
+                f[f"entry/externals/{name}"] = h5py.ExternalLink(rel, "/entry/instrument")
+        return str(path)
+
+    for rel in ("vortex/scan_000001.h5", "eiger/scan_000002.h5", "pos_stream/scan_000002.h5",
+                "lamb/scan_000003_data.h5", "pos_stream/scan_000005.h5"):
+        (tmp_path / rel).parent.mkdir(exist_ok=True)
+        (tmp_path / rel).write_bytes(b"")              # not opened: on disk is enough
+    assert detector_kinds(master(1, {"vortex": "vortex/scan_000001.h5"})) == (False, True)
+    assert detector_kinds(master(2, {"eiger": "eiger/scan_000002.h5",
+                                     "pos_stream": "pos_stream/scan_000002.h5"})) == (True, False)
+    assert detector_kinds(master(3, {"lamb": "lamb/scan_000003_data.h5"})) == (True, False)
+    assert detector_kinds(master(4, {"lamb": "lamb/scan_000004.h5"})) == (False, False)  # gone
+    assert detector_kinds(master(5, {"pos_stream": "pos_stream/scan_000005.h5"})) == \
+        (False, False)
+    # an absolute path, as from another mount: its basename, beside the master
+    assert detector_kinds(master(6, {"eiger": "/net/elsewhere/eiger/scan_000002.h5"})) == \
+        (False, False)
 
 
 def test_scans_with_frames_are_blue_in_the_list(monkeypatch, tmp_path):
@@ -2535,6 +2619,10 @@ def test_scans_with_frames_are_blue_in_the_list(monkeypatch, tmp_path):
     folder = _roi_folder(tmp_path, frames=(1, 2, 4), plain=(3,))
     w = _qt_app(monkeypatch, folder, scans=(3,))
     try:
+        for _ in range(500):                # coloured as the masters are read
+            w._qapp.processEvents()
+            if not w.pending_count():
+                break
         blue = QColor(w.FRAME_COLOR)
         marked = [w.lst.w.item(i).foreground().color() == blue for i in range(4)]
         assert marked == [True, True, False, True]
@@ -2860,7 +2948,7 @@ def _lambda_frames(n, spot=(200, 60)):
 def test_the_camera_is_chosen_over_a_vortex_file_recorded_first(tmp_path):
     """A master names its Vortex (frames, elements, bins) cube like the camera's
     file, at the same path inside; first-recorded must not mean 'the images'."""
-    from pydiffit.images import ImageStack, folder_has_frames, image_path_for_scan
+    from pydiffit.images import ImageStack, detector_kinds, image_path_for_scan
 
     vortex = np.zeros((21, 7, 4096), np.uint32)
     master = _scan_with_files(tmp_path, 1, 21, [("vortex", "vortex/scan_000001.h5", vortex),
@@ -2869,7 +2957,8 @@ def test_the_camera_is_chosen_over_a_vortex_file_recorded_first(tmp_path):
     assert image_path_for_scan(master).endswith(os.path.join("lamb", "scan_000001.h5"))
     only_vortex = _scan_with_files(tmp_path, 2, 21, [("vortex", "vortex/scan_000002.h5", vortex)])
     assert image_path_for_scan(only_vortex) is None
-    assert folder_has_frames(str(tmp_path)) == {"scan_000001"}  # lamb/ yes, vortex/ no
+    assert detector_kinds(master) == (True, True)                # lamb and vortex
+    assert detector_kinds(only_vortex) == (False, True)
     with pytest.raises(RuntimeError, match="not detector images"):
         ImageStack(str(tmp_path / "vortex" / "scan_000002.h5"))
 

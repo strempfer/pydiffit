@@ -14,6 +14,9 @@ class SessionMixin:
                       "cb_type", "cb_method", "var_maxfev", "var_su_left", "var_su_right",
                       "var_logy", "var_logx", "var_deriv", "var_peaks", "var_resid",
                       "var_show_marked",
+                      # the style first: the ticks restored after it are what counts
+                      "cb_plot_style", "var_connect", "var_errbars", "var_others_points",
+                      "var_scan_names",
                       "var_use_roi", "var_roi_cx", "var_roi_cy",
                       "var_roi_w", "var_roi_h",
                       "var_use_vortex", "var_vortex_lo", "var_vortex_hi", "var_vortex_el")

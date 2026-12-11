@@ -424,6 +424,7 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             return False
         if retry:
             getattr(self, "_scan_cache", {}).pop(sc.path, None)
+            getattr(self, "_frame_verdicts", {}).pop(sc.path, None)  # its detector file too
         got = self.read_scan_file(sc.path)
         if isinstance(got, list) and not got:  # not a scan file
             del self.scans[i]
@@ -539,7 +540,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         lbl = getattr(self, "lbl_file", None)  # a GUI may show the file elsewhere
         if lbl is not None:
             lbl.configure(text=label)
-        self._frame_folder = None  # Reload must see detector files written since
+        # Reload must see detector files written since: a scan found without
+        # any is asked again, those found with them are kept
+        self._frame_verdicts = {p: v for p, v in getattr(self, "_frame_verdicts", {}).items()
+                                if any(v)}
         # Other data, or the same files re-read: the sums may be stale, and an
         # open stack of a file rewritten since holds the old frames.
         self.roi_sums_cache.clear()
@@ -617,53 +621,29 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
                      BOTH_COLOR: "PAD frames and fluorescence spectra on disk "
                                  "(Ctrl+I, Ctrl+E)"}
 
-    def frame_stems(self, folder):
-        """Which scans of ``folder`` have detector frames by name, read once per
-        folder; the detector folders found on the way are kept (_frame_dirs for
-        the camera, _spectra_dirs and _spectra_stems for the fluorescence
-        detector)."""
-        from .images import detector_folders, folder_has_frames
-
-        if getattr(self, "_frame_folder", None) != folder:
-            self._frame_folder = folder
-            self._frame_dirs, self._spectra_dirs = detector_folders(folder)
-            self._frame_stems = folder_has_frames(folder, self._frame_dirs)
-            self._spectra_stems = set().union(*self._spectra_dirs.values()) \
-                if self._spectra_dirs else set()
-        return self._frame_stems
-
     def mark_frames(self, i, scan, verify=False):
         """Colour row ``i`` by the detector files that scan can use: blue for
         camera frames, green for fluorescence spectra, red for both.
 
-        In two steps.  When the folder is listed, by file name only (see
-        images.folder_has_frames): the full check opens every master, which
-        costs seconds for a thousand scans and would undo the lazy listing.
-        Then ``verify`` -- when the background reading reaches the scan, which
-        opens its master anyway -- with the same checks the windows and the
-        batch use, and the answer is kept, so Reload does not go back to the
-        name.  A name is not enough: in one Lambda run (2026-2), 32
-        'lamb/scan_NNNNNN.h5' were single images from another time.
+        From what the master records (images.detector_kinds): a detector file
+        it links that is on disk.  Read when the background reading reaches the
+        scan (``verify``), which opens the master anyway; until then a scan has
+        no colour.  The answer is kept per file, so Reload need not ask again
+        -- except a scan without detector files, whose file may have been
+        written since (set_scans).
         """
         color = getattr(self.lst, "set_color", None)
         path = getattr(scan, "path", None)
         if color is None or not path:
             return
-        from .images import files_confirmed, scan_stem
-
         verdicts = self.__dict__.setdefault("_frame_verdicts", {})
         got = verdicts.get(path)
         if got is None:
-            folder = os.path.dirname(os.path.abspath(path))
-            stem = scan_stem(path)
-            by_name = (stem in self.frame_stems(folder), stem in self._spectra_stems)
-            if not any(by_name):
-                return  # no detector file of that name at all: nothing to check
-            if verify:
-                got = verdicts[path] = files_confirmed(path, self._frame_dirs, self._spectra_dirs,
-                                                       *by_name)
-            else:
-                got = by_name  # by name, for now
+            if not verify and getattr(scan, "pending", False):
+                return  # coloured when its master is read
+            from .images import detector_kinds
+
+            got = verdicts[path] = detector_kinds(path)
         frames, spectra = got
         tone = (self.BOTH_COLOR if frames and spectra else self.FRAME_COLOR if frames
                 else self.SPECTRA_COLOR if spectra else None)
@@ -2779,6 +2759,66 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         self.txt.delete("1.0", END)
         self.txt.insert("1.0", self.report_text(with_header=False) + extra)
 
+    # ---- plot style: presets of the ticks above the plot
+    PLOT_TICKS = ("var_connect", "var_errbars", "var_others_points", "var_scan_names")
+    PLOT_PRESETS = {"Fit": (False, True, False, False),       # the shown scan to fit
+                    "Compare": (True, False, True, True)}    # all scans alike
+    # the other scans drawn as points: tab10 without the shown scan's blue and
+    # the fit's red; past eight the colours come round again with another marker
+    OTHER_COLORS = ("tab:orange", "tab:green", "tab:purple", "tab:brown", "tab:pink",
+                    "tab:gray", "tab:olive", "tab:cyan")
+    OTHER_MARKERS = ("o", "s", "^", "D", "v")
+    MAX_NAMED = 12  # scans named in the legend; the rest as '+ N more'
+
+    def plot_ticks(self):
+        """(connect, error bars, other scans as points, scan names); the Fit
+        preset where there are no ticks (scripts, the notebook)."""
+        if not all(hasattr(self, a) for a in self.PLOT_TICKS):
+            return self.PLOT_PRESETS["Fit"]
+        return tuple(bool(getattr(self, a).get()) for a in self.PLOT_TICKS)
+
+    def apply_plot_style(self, saved):
+        """Style and ticks from the settings (or a session): {'style', 'ticks'}."""
+        saved = saved if isinstance(saved, dict) else {}
+        style = saved.get("style") if saved.get("style") in self.PLOT_PRESETS else None
+        ticks = saved.get("ticks")
+        if not (isinstance(ticks, (list, tuple)) and len(ticks) == len(self.PLOT_TICKS)):
+            ticks = self.PLOT_PRESETS[style or "Fit"]
+        self._styling = True
+        try:
+            for attr, on in zip(self.PLOT_TICKS, ticks):
+                getattr(self, attr).set(bool(on))
+            self.cb_plot_style.set(self.style_of(ticks))
+        finally:
+            self._styling = False
+
+    def style_of(self, ticks):
+        """The preset these ticks are, or 'Custom'."""
+        ticks = tuple(bool(t) for t in ticks)
+        return next((name for name, p in self.PLOT_PRESETS.items() if p == ticks), "Custom")
+
+    def plot_style_chosen(self, name):
+        """A preset chosen above the plot: its ticks, and the plot drawn so."""
+        if name in self.PLOT_PRESETS:
+            self.apply_plot_style({"style": name})
+        else:  # 'Custom' chosen by hand: nothing to set, show what the ticks are
+            self.cb_plot_style.set(self.style_of(self.plot_ticks()))
+        self.store_plot_style()
+        self.redraw(rescale_y=True)
+
+    def plot_tick_changed(self):
+        """A tick above the plot: the drop-down says which preset that is now."""
+        if getattr(self, "_styling", False):
+            return
+        self.cb_plot_style.set(self.style_of(self.plot_ticks()))
+        self.store_plot_style()
+        self.redraw(rescale_y=True)
+
+    def store_plot_style(self):
+        """Into the settings, written when pydiffit quits."""
+        ticks = self.plot_ticks()
+        self.settings["plot_style"] = {"style": self.style_of(ticks), "ticks": list(ticks)}
+
     def redraw(self, autoscale=False, rescale_y=False):
         """autoscale: new data, fit x and y to the data.  rescale_y: keep the x view
         but fit y to the data (and the fitted curve).  A model that does not belong
@@ -2795,26 +2835,44 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
         m = self.mask()
         deriv = self.derivative_view()
         overlay = self.shown_overlay()
+        connect, errbars, as_points, names = self.plot_ticks()
         cmap = matplotlib.colormaps["viridis"]
-        for k, (_, xo, yo) in enumerate(overlay):
+        n_other = len(overlay)
+        for k, (name, xo, yo) in enumerate(overlay):
             if deriv:
                 o = np.argsort(xo, kind="stable")
                 xo, yo = xo[o], yo[o]
                 ok = np.diff(xo) != 0
                 yo = np.diff(yo)[ok] / np.diff(xo)[ok]
                 xo = (xo[:-1] + xo[1:])[ok] / 2
-            ax.plot(xo, yo, "-", lw=0.8, alpha=0.6, zorder=1,
-                    color=cmap(k / max(1, len(overlay) - 1)),
-                    label=f"{len(overlay)} other selected" if k == 0 else None)
+            if names:  # each named, up to MAX_NAMED; the rest in one entry
+                label = (name.split()[0] if k < self.MAX_NAMED else
+                         f"+ {n_other - self.MAX_NAMED} more" if k == self.MAX_NAMED else None)
+            else:
+                label = f"{n_other} other selected" if k == 0 else None
+            if as_points:
+                # open markers: told from the shown scan's filled ones at a glance
+                ax.plot(xo, yo, ls="-" if connect else "none", lw=1, ms=4, zorder=1,
+                        mfc="none", mew=1,
+                        marker=self.OTHER_MARKERS[(k // len(self.OTHER_COLORS))
+                                                  % len(self.OTHER_MARKERS)],
+                        color=self.OTHER_COLORS[k % len(self.OTHER_COLORS)], label=label)
+            else:
+                ax.plot(xo, yo, "-", lw=0.8, alpha=0.6, zorder=1,
+                        color=cmap(k / max(1, n_other - 1)), label=label)
         avg = self.avg_label()
         data_label = f"average ({len(self.avg_indices())} scans)" if avg else "data"
+        if names and n_other and self.scan is not None and not avg:
+            data_label = self.scan.name.split()[0]  # named like the others
+        fmt = "o-" if connect else "o"
         if deriv:  # knife edges: dy/dx shows the beam profile
             xd, yd, ed = self.derivative_data(m)
-            ax.errorbar(xd, yd, ed, fmt="o", ms=3, color="tab:blue", ecolor="tab:blue",
-                        elinewidth=0.6, label=f"{data_label} dy/dx", zorder=2)
+            ax.errorbar(xd, yd, ed if errbars else None, fmt=fmt, ms=3, lw=1, color="tab:blue",
+                        ecolor="tab:blue", elinewidth=0.6, label=f"{data_label} dy/dx", zorder=2)
         else:
-            ax.errorbar(self.x[m], self.y[m], self.e[m], fmt="o", ms=3, color="tab:blue",
-                        ecolor="tab:blue", elinewidth=0.6, label=data_label, zorder=2)
+            ax.errorbar(self.x[m], self.y[m], self.e[m] if errbars else None, fmt=fmt, ms=3,
+                        lw=1, color="tab:blue", ecolor="tab:blue", elinewidth=0.6,
+                        label=data_label, zorder=2)
             if (~m).any():
                 ax.plot(self.x[~m], self.y[~m], "x", ms=4, color="gray", zorder=1,
                         label="not fitted")
@@ -2859,7 +2917,8 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin):
             ax.set_yscale("log")
         if self.var_logx.get():
             ax.set_xscale("log")
-        ax.legend(fontsize=8, loc="best")
+        entries = len(ax.get_legend_handles_labels()[1])
+        ax.legend(fontsize=8, loc="best", ncol=2 if entries > 6 else 1)
         # cla() on axes sharing x does not reset their data limits (matplotlib), so
         # old residuals could stretch the x axis: recompute from the current artists.
         for a in (ax, axr):

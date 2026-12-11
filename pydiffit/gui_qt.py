@@ -898,6 +898,33 @@ class App(Core, W.QMainWindow):
         scale_canvas(self.canvas)  # plot text follows the font size (View menu)
         self.toolbar = NavigationToolbar2QT(self.canvas, center)
         C.addWidget(self.toolbar)
+        # plot style: a preset (Fit, Compare) of the ticks beside it
+        style = W.QComboBox()
+        style.addItems(list(self.PLOT_PRESETS) + ["Custom"])
+        style.setToolTip("Fit: the shown scan as points with error bars, the other selected "
+                         "scans as faint lines behind.\nCompare: every scan as connected "
+                         "points, each in its own colour and named in the legend.\n"
+                         "The ticks change one thing at a time (then 'Custom').")
+        self.cb_plot_style = Combo(style)
+        prow = [W.QLabel("Style:"), style]
+        for attr, text, tip in (
+                ("var_connect", "connect", "join the points with lines (the shown scan, and "
+                                           "the other scans when drawn as points)"),
+                ("var_errbars", "error bars", "error bars on the shown scan"),
+                ("var_others_points", "other scans as points",
+                 "the other selected scans as open circles in colours of their own "
+                 "(off: faint lines behind)"),
+                ("var_scan_names", "scan names", "name each of the other selected scans in "
+                                                 "the legend (off: 'N other selected')")):
+            box = W.QCheckBox(text)
+            box.setToolTip(tip)
+            setattr(self, attr, CheckVar(box))
+            prow.append(box)
+        self.apply_plot_style(self.settings.get("plot_style"))
+        style.activated.connect(lambda _i: self.plot_style_chosen(style.currentText()))
+        for attr in self.PLOT_TICKS:
+            getattr(self, attr).w.toggled.connect(lambda _on: self.plot_tick_changed())
+        C.addWidget(hbox(*prow, stretch=True))
         C.addWidget(self.canvas, 1)
         self.canvas.mpl_connect("button_press_event", self.on_click)
         self.span = SpanSelector(self.ax, self.on_span, "horizontal", useblit=True,
