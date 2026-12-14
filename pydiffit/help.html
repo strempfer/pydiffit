@@ -94,7 +94,8 @@ design, requests and testing.</p>
 
 <h2 id="install">Installation</h2>
 <p><a href="https://github.com/strempfer/pydiffit">github.com/strempfer/pydiffit</a>; macOS, Linux, Windows;
-Python 3.9 or newer.</p>
+Python 3.9 or newer. <code>pydiffit.sh</code> finds a conda environment named <code>pydiffit</code> by itself
+(macOS, Linux).</p>
 <h3 id="install-pip">pip (simplest)</h3>
 <pre>python -m pip install pydiffit          # "pydiffit[all]": with the optional packages
 pydiffit [file or folder]</pre>
@@ -114,7 +115,8 @@ conda env create -f environment.yml      # once
 conda activate pydiffit
 python -m pip install -e .               # optional: a 'pydiffit' command
 ./pydiffit.sh [file or folder]</pre>
-<p>Update with <code>git pull</code>; <code>git checkout v0.9.9</code> for a release. Without conda:
+<p>Update with <code>git pull</code>; <code>git checkout v0.9.9</code> for a release. Without git:
+<i>Code &gt; Download ZIP</i> on GitHub. Without conda:
 <code>python -m pip install -r requirements.txt</code>. One step: <code>conda env create -f environment-git.yml</code>.</p>
 <h3 id="install-optional">Optional packages and checks</h3>
 <ul>
@@ -144,9 +146,9 @@ python -m pip install -e .               # optional: a 'pydiffit' command
 <ul>
   <li>Large folders open at once; files are read in the background, a selected scan right away. Files still being
       written show <i>(no data yet)</i>; empty and non-scan files are left out.</li>
-  <li><i>Reload</i> (<kbd>Ctrl</kbd>+<kbd>R</kbd>) adds new scans. <i>Follow new scans</i> shows each new scan and
-      re-reads the shown one when its file changes; with <i>fit + add to results</i> it is fitted and added to the
-      batch results.</li>
+  <li><i>Reload</i> (<kbd>Ctrl</kbd>+<kbd>R</kbd>) adds new scans. <i>Follow new scans</i> checks every 3 s, shows
+      each new scan and re-reads the shown one when its file changes; with <i>fit + add to results</i> it is fitted
+      (estimated first with <i>auto estimate</i>, otherwise from the current model) and added to the batch results.</li>
 </ul>
 <h3 id="database">Experiments from the beamline database (APS POLAR)</h3>
 <p><i>Database...</i> (<kbd>Ctrl</kbd>+<kbd>D</kbd>) lists the experiment folders of the Bluesky database for a time
@@ -166,7 +168,8 @@ span, newest first, with a filter; <i>Open</i> loads one.</p>
 <h3 id="spec">SPEC files</h3>
 <p>SPEC files and Bluesky <code>.dat</code> files, one scan per <code>#S</code>, recognized by content. Aborted scans
 show measured/planned points (<code>56/61 pts</code>); an hklscan uses the moving index as X. Temperatures from
-columns like <code>T-DegK</code> and from <code>#X</code> lines.</p>
+columns like <code>T-DegK</code> and from <code>#X</code> lines. Scans aborted before the first point are
+skipped.</p>
 <h3 id="fio">Folder of FIO files (SPECTRA, HASYLAB)</h3>
 <p>One scan per <code>.fio</code> file, opened like HDF5 scans and sorted by number. Columns from the
 <code>Col</code> lines (the first named after <code>Scan_type</code>), <code>%p</code> parameters as metadata,
@@ -178,8 +181,8 @@ temperature columns for the batch window.</p>
 unrecorded ROI. pydiffit re-sums the frames over your ROI:</p>
 <ul>
   <li>Scan list colours: <b>blue</b> PAD frames, <b>green</b> fluorescence spectra, <b>red</b> both.</li>
-  <li><b>PAD ROI</b> (centre, width in pixels, under the weights) starts at 20 &times; 20 on the beam centre;
-      <i>reset ROI</i> returns there.</li>
+  <li><b>PAD ROI</b> (centre, width in pixels, under the weights) starts at 20 &times; 20 on the beam centre
+      (the Lambda records none: the middle of the detector); <i>reset ROI</i> returns there.</li>
   <li><b>use PAD ROI</b>: Y becomes the ROI sum (<code>eiger_roi</code>, <code>lamb_roi</code>) with &radic;counts
       errors, for every scan shown. It excludes <i>use Vortex ROI</i>.</li>
   <li><b>Image window</b> (<i>File &gt; PAD images</i>, <kbd>Ctrl</kbd>+<kbd>I</kbd>): frames with a draggable ROI,
@@ -188,16 +191,19 @@ unrecorded ROI. pydiffit re-sums the frames over your ROI:</p>
       monitor, also in batch runs; kept in settings, sessions and procedures.</li>
   <li><b>Batch:</b> <i>ROI</i> in the Batch run dialog (PAD or Vortex); scans without frames, with another frame count
       or another detector are refused.</li>
-  <li>Gaps, masked and hot pixels count as zero. Needs <code>pip install pydiffit[images]</code>.</li>
+  <li>Gaps, masked and hot pixels count as zero. The ROI column is not written to the data file (<i>Write data +
+      fit</i> keeps it). Needs <code>pip install pydiffit[images]</code>.</li>
 </ul>
 <h3 id="spectra">Fluorescence spectra (Vortex)</h3>
 <p><i>File &gt; Fluorescence spectra</i> (<kbd>Ctrl</kbd>+<kbd>E</kbd>): the spectra of a 1-, 4- or 7-element
 detector, saved in <code>vortex/</code>.</p>
 <ul>
-  <li>One spectrum per element, frame slider, log scale. Energy is nominal (10 eV/bin); correct <i>eV/bin</i> if
-      needed.</li>
-  <li>The <b>ROI</b> is an energy band (drag or type); tick the <b>elements</b> to sum. Each element is
-      <b>dead-time corrected</b> frame by frame.</li>
+  <li>One spectrum per element, frame slider, log scale. <i>Bins shown</i>: <i>auto</i> runs up to the incident
+      energy + 25 % (above it only pile-up), <i>full</i> shows all bins. Energy is nominal (10 eV/bin); correcting
+      <i>eV/bin</i> keeps the ROI on its energy.</li>
+  <li>The <b>ROI</b> is an energy band (drag or type); tick the <b>elements</b> to sum (unticked ones are not
+      drawn); <i>sum elements</i> draws the ticked ones added up as one curve. Each element is <b>dead-time
+      corrected</b> frame by frame.</li>
   <li><b>use Vortex ROI</b> makes the band sum Y (<code>vortex_roi</code>) for every scan shown; <i>el.</i> picks
       elements (<code>all</code>, <code>1,2,4</code>, <code>1-4</code>). ROIs 2&ndash;4 give
       <code>vortex_roi2</code>&hellip;<code>4</code>.</li>
@@ -206,9 +212,11 @@ detector, saved in <code>vortex/</code>.</p>
 </ul>
 <h3 id="otherformats">Other formats</h3>
 <ul>
-  <li><b>NeXus / multi-entry HDF5:</b> each top-level group is a scan; <code>@default</code>, <code>@signal</code>,
-      <code>@axes</code> pick X and Y, an NXmonitor the monitor.</li>
-  <li><b>ASCII columns</b> with optional header; a third column is offered as error.</li>
+  <li><b>NeXus / multi-entry HDF5</b> (<code>.nxs</code>, <code>.nx5</code>, <code>.h5</code>, <code>.hdf5</code>,
+      <code>.hdf</code>): each top-level group is a scan; <code>@default</code>, <code>@signal</code>,
+      <code>@axes</code> pick X and Y, an NXmonitor the monitor, the NXsample temperature a temperature.</li>
+  <li><b>ASCII columns:</b> whitespace, comma or semicolon separated, <code>#</code> comments, optional header; a
+      third column is offered as error.</li>
 </ul>
 <p><i>File &gt; HDF5 tree</i> shows a file's structure; <kbd>Up</kbd>/<kbd>Down</kbd> step through the scan list.</p>
 <div class="note">A new file or folder clears model, range and exclusions (<kbd>Ctrl</kbd>+<kbd>Z</kbd> restores the
@@ -217,7 +225,8 @@ model); moving between scans keeps them.</div>
 <h2 id="columns">Columns, monitor, weights</h2>
 <ul>
   <li><b>X, Y, Monitor, Error</b> default to the Bluesky hints (SPEC: scanned motor, last column). A column picked by
-      hand is kept for the following scans that have it.</li>
+      hand is kept for the following scans that have it; X still follows the scan when the scanned motor changes or
+      the chosen column does not move. A new file or folder goes back to the defaults.</li>
   <li><b>Monitor:</b> Y / monitor &times; <i>Mon. norm</i>; zero-monitor points are dropped.</li>
   <li><b>Errors:</b> &radic;counts, propagated; data below 1 (currents, ratios) get one error from the scan's
       noise.</li>
@@ -237,7 +246,8 @@ model); moving between scans keeps them.</div>
 <table>
   <tr><th>Operation</th><th>What it does</th></tr>
   <tr><td>Average of scans</td><td><i>Average marked</i>: point-by-point average of the marked scans over their common
-      x range, errors &radic;(&Sigma;e&sup2;)/N. Not in batch runs.</td></tr>
+      x range, the others interpolated onto the first, errors &radic;(&Sigma;e&sup2;)/N. Press again with fewer than
+      two marked to switch back; untick <i>show marked scans</i> to hide the single scans. Not in batch runs.</td></tr>
   <tr><td>Combine with scan</td><td>Add, average, subtract, multiply, divide or append another scan, interpolated onto
       x.</td></tr>
   <tr><td>New x = / New y =</td><td>numpy expressions of x and y, e.g. <code>4*pi*sin(radians(x/2))/1.54</code>,
@@ -245,13 +255,17 @@ model); moving between scans keeps them.</div>
   <tr><td>Average to N points</td><td>Averages neighbouring points.</td></tr>
   <tr><td>Corrections to data</td><td>Bose and form factor applied to the data instead of the fit.</td></tr>
   <tr><td>Absorption correction</td><td>y &times; &mu;(E)(1 + sin&alpha;/sin&beta;) from a
-      <a href="#absorption">mu(E)</a> scan.</td></tr>
+      <a href="#absorption">mu(E)</a> scan (sin&alpha;/sin&beta; = 1 when symmetric); x must be the energy in the same
+      unit. Also in batch runs.</td></tr>
 </table>
 <p>A red note shows when the data are modified.</p>
 
 <h2 id="range">Fit range and exclusions</h2>
 <ul>
-  <li><b>Range:</b> type min/max or <i>Drag</i>; <i>Full</i> resets. A range you set is kept for following scans.</li>
+  <li><b>Range:</b> type min/max or <i>Drag</i>; a range beyond the data widens the plot, to see how the fit
+      continues. <i>Full</i> goes back to the whole scan and the default view.</li>
+  <li><b>New scans:</b> without a range of your own the range follows each scan's full extent; a typed, dragged or
+      loaded range is kept.</li>
   <li><b>Exclude:</b> drag regions; <b>Remove pts:</b> click points (<kbd>Esc</kbd> stops); <b>Clear excl.</b>
       restores all.</li>
 </ul>
@@ -265,30 +279,38 @@ with height <i>h</i>, center <i>c</i> and half width at half maximum <i>w</i>.</
   <tr><td><code>lorentz</code></td><td>h·w²/((x−c)² + w²)</td><td>π·h·w</td></tr>
   <tr><td><code>lorsq</code></td><td>h·w⁴/((x−c)² + w²)²</td><td>π·h·w/2</td></tr>
   <tr><td><code>lorc</code></td><td>Lorentzian &otimes; Gaussian resolution</td><td>π·h·w</td></tr>
-  <tr><td><code>harm</code></td><td>damped oscillator h·(w·c)²/((x²−c²)² + (w·x)²)</td><td>&ndash;</td></tr>
+  <tr><td><code>harm</code></td><td>damped oscillator h·(w·c)²/((x²−c²)² + (w·x)²); c frequency, w damping</td><td>&ndash;</td></tr>
   <tr><td><code>harmc</code></td><td>oscillator &otimes; resolution</td><td>&ndash;</td></tr>
-  <tr><td><code>power</code></td><td>h·(x−c)^w above c</td><td>&ndash;</td></tr>
-  <tr><td><code>powerbelow</code></td><td>h·(c−x)^w below c, e.g. order parameter, c = T<sub>c</sub>, w = 2β</td><td>&ndash;</td></tr>
-  <tr><td><code>ba</code></td><td>Blech-Averbach, x = Q, c = r</td><td>&ndash;</td></tr>
+  <tr><td><code>power</code></td><td>h·(x−c)^w above c, zero below; w the exponent</td><td>&ndash;</td></tr>
+  <tr><td><code>powerbelow</code></td><td>h·(c−x)^w below c, e.g. order parameter, c = T<sub>c</sub>, w = 2β;
+      <i>Estimate</i> fits a line to log y against log(c − x). Best with a constant background</td><td>&ndash;</td></tr>
+  <tr><td><code>ba</code></td><td>Blech-Averbach h·sin(Qr)/(Qr) + w·[sin(Qr)/(Qr)³ − cos(Qr)/(Qr)²], x = Q, c = r</td><td>&ndash;</td></tr>
   <tr><td><code>uf</code></td><td><a href="#userfunction">user function</a></td><td>&ndash;</td></tr>
   <tr><td><code>pvoigt</code></td><td>pseudo-Voigt, η = 0.5</td><td>mean</td></tr>
-  <tr><td><code>pvoigtf</code></td><td>pseudo-Voigt, free η = <code>shape</code></td><td>η-weighted</td></tr>
-  <tr><td><code>pearson7</code></td><td>Pearson VII, m = <code>shape</code> (1 Lorentzian, large Gaussian)</td><td>closed form</td></tr>
-  <tr><td><code>splitgauss</code></td><td>asymmetric Gaussian, widths w(1 ∓ a), a = <code>shape</code></td><td>as Gaussian</td></tr>
-  <tr><td><code>edge</code></td><td>erf step h/2·[1 + erf(√ln2·(x−c)/w)] (knife edge)</td><td>|h|</td></tr>
-  <tr><td><code>atan</code></td><td>arctan step h·[½ + arctan((x−c)/w)/&pi;] (XAS edge)</td><td>|h|</td></tr>
+  <tr><td><code>pvoigtf</code></td><td>pseudo-Voigt η·Lorentzian + (1 − η)·Gaussian, η = <code>shape</code> (0 … 1)</td><td>η-weighted</td></tr>
+  <tr><td><code>pearson7</code></td><td>Pearson VII h/[1 + ((x−c)/w)²·(2^(1/m) − 1)]^m, m = <code>shape</code> (1 Lorentzian, large Gaussian)</td><td>closed form</td></tr>
+  <tr><td><code>splitgauss</code></td><td>asymmetric Gaussian, half widths w(1 − a) left, w(1 + a) right, a = <code>shape</code> (−0.9 … 0.9); w the mean half width</td><td>as Gaussian</td></tr>
+  <tr><td><code>edge</code></td><td>erf step h/2·[1 + erf(√ln2·(x−c)/w)] (knife edge), the integral of a Gaussian beam of half width w; h &lt; 0 for a falling edge</td><td>|h|</td></tr>
+  <tr><td><code>atan</code></td><td>arctan step h·[½ + arctan((x−c)/w)/&pi;] (XAS edge), the integral of a Lorentzian of half width w (core-hole lifetime); h &lt; 0 for a falling step</td><td>|h|</td></tr>
   <tr><td><code>kiessig</code></td><td>reflectivity of one film, below</td><td>&ndash;</td></tr>
 </table>
 <p>Types with <code>shape</code> have a fourth parameter <code>p<i>k</i>_shape</code>. The report gives integrals with
 errors.</p>
-<p><b>Knife edges:</b> <code>edge</code>; <i>Estimate</i> finds every step; center = beam position, 2w = beam FWHM;
-<i>Plot &gt; Derivative</i> shows the profile.</p>
+<p><b>Knife edges:</b> <code>edge</code>; <i>Estimate</i> finds every step (N = 0) or the N largest; asking for more
+than there are splits the largest into a narrow and a broad component (a beam with tails). <i>Add (click plot)</i>
+puts one edge at the click. Center = beam position, 2w = beam FWHM (Gaussian profile); <i>Plot &gt; Derivative</i>
+shows the profile.</p>
 <p><b>XAS edges:</b> <code>atan</code> or <code>edge</code>, height = edge jump, center = edge energy; add a
-<code>lorentz</code> or <code>pvoigt</code> for the white line.</p>
+<code>lorentz</code> or <code>pvoigt</code> for the white line. In the batch results the "integral" of a step is its
+height.</p>
 <p id="xrr"><b>X-ray reflectivity:</b> <code>kiessig</code> fits one film above the critical edge,
 h·(0.1/q)<sup>4</sup>·exp(−q²w²)·[1 + m·cos(q′c)], q′ = √(q² − q<sub>c</sub>²): c thickness, w roughness (&Aring;),
-m contrast (negative for a film denser than the substrate). <i>Model &gt; XRR settings</i>: x as 2&theta;, &theta; or
-q, energy, q<sub>c</sub>. Fit above about 3&nbsp;q<sub>c</sub>; no Parratt model yet.</p>
+h the level at q = 0.1&nbsp;&Aring;<sup>&minus;1</sup>, m the contrast: negative for a film denser than the
+substrate (metal on Si), positive for a lighter one (polymer on Si). <i>Model &gt; XRR settings</i>: x as 2&theta;,
+&theta; or q; the energy (0 = from each scan's energy column or <code>md:energy</code>); q<sub>c</sub> of the film
+(4&radic;(&pi;&rho;), e.g. Si 0.032, Ni 0.057, Au 0.079 &Aring;<sup>&minus;1</sup>). Fit above about 3&nbsp;q<sub>c</sub>
+and look at it in log y; <i>Estimate</i> finds the thickness from the fringe period. Densities, the critical edge and
+multilayers need a full (Parratt) model, not yet in pydiffit.</p>
 
 <h2 id="peaks">Working with peaks</h2>
 <ul>
@@ -306,11 +328,13 @@ width.</div>
 <h2 id="estimate">Estimate</h2>
 <ul>
   <li><b>N = 0:</b> peaks more than 5 error bars above noise and at least 1 % of the tallest.</li>
-  <li><b>N &gt; 0:</b> the N most prominent; missing ones at the largest residual maxima.</li>
+  <li><b>N &gt; 0:</b> the N most prominent above three error bars; missing ones at the largest residual maxima.</li>
   <li><b>Keep current peaks:</b> adds or drops peaks to reach N, new ones from the residual.</li>
+  <li><b>Types:</b> existing peaks keep theirs; new ones get the type selected in the Peaks box.</li>
 </ul>
 <p>A broad component under a narrow peak is not found: use <i>Add component</i>. <b>Auto estimate</b> / <b>auto
-fit</b> act on each newly shown scan, so <kbd>Up</kbd>/<kbd>Down</kbd> shows each scan fitted.</p>
+fit</b> act on each newly shown scan when a single scan is selected (auto fit estimates first if there is no model),
+so <kbd>Up</kbd>/<kbd>Down</kbd> shows each scan fitted.</p>
 
 <h2 id="params">Parameters, fixing, constraints</h2>
 <table>
@@ -334,10 +358,13 @@ fit</b> act on each newly shown scan, so <kbd>Up</kbd>/<kbd>Down</kbd> shows eac
   <li><b>Report:</b> &chi;&sup2;<sub>red</sub>, R<sub>w</sub>, then per peak center, height, widths and integral with
       errors (<code>*</code> fixed, <code>=</code> constrained), correlations above 0.7, constraints.</li>
   <li><b>Warnings</b> (<code>!</code>): no convergence, missing errors, parameters at a limit, widths below the point
-      spacing, errors larger than values, correlations above 0.99.</li>
-  <li><b>Long listing</b> (<i>Fit</i> menu): the report with the data table. Residuals are plotted below.</li>
-  <li><b>Summation</b> (<i>SU</i> row): integral above a straight background through the given outer points;
-      <i>Add to results</i> or <i>Fit &gt; Summation</i>.</li>
+      spacing, errors larger than values, correlations above 0.99. The status bar counts them after each fit.</li>
+  <li><b>Long listing</b> (<i>Fit</i> menu): the report with the data table. Residuals (y − fit)/error are plotted
+      below.</li>
+  <li><b>Summation</b> (<i>SU</i> row): integral above a straight background through the given numbers of outer
+      points; press <i>SUM</i> or Return. The numbers are also the default of summation batch runs. <i>Add to
+      results</i>, or <i>Fit &gt; Summation</i> for short and long listings (the long one marks each point as
+      background or peak).</li>
 </ul>
 
 <h2 id="corr">Resolution and corrections</h2>
@@ -356,38 +383,51 @@ THz or meV); magnetic form factor ⟨j0⟩² from the seven International Tables
 <ul>
   <li>&mu;(E) = &mu;(E1)(E1/E)&sup3; + &mu;<sub>X</sub>(E), with tabulated &mu;(E1), &mu;(E2) below/above the edge
       and &mu;(EF) at the fluorescence line (given, or from formula and density with <code>xraydb</code>).</li>
-  <li>Thick sample: self-absorption with the geometry sin&alpha;/sin&beta;; <b>thin / dilute</b>: linear, no
-      geometry. Too strong white lines stop with a saturation message.</li>
+  <li>Thick sample: I<sub>F</sub> = (C1 f + C2 &mu;<sub>X</sub>) / (&mu;(E1) f + &mu;<sub>X</sub> + &mu;(EF)
+      sin&alpha;/sin&beta;), f = (E1/E)&sup3;, &alpha;, &beta; the incidence and exit angles; C1 and C2 from the
+      measured I<sub>F</sub> at E1 and E2. I<sub>F</sub> can at most reach C2: too strong white lines stop with a
+      saturation message.</li>
+  <li><b>Thin / dilute</b> (no self-absorption): I<sub>F</sub> = A f + B &mu;<sub>X</sub>, A and B from E1 and E2;
+      no EF or geometry.</li>
+  <li>Errors: those of I<sub>F</sub> and, through I<sub>F</sub>(E1) and I<sub>F</sub>(E2), of C1 and C2 (or A and B),
+      summed linearly. E1 and E2 default to the first and last point.</li>
   <li>For dichro scans, show XAS (P + M)/2 first; the result corrects their XMCD.</li>
 </ul>
 <p>The result, <i>mu(E) from &lt;scan&gt;</i>, joins the scan list; choose it under <i>Data &gt; Transform /
 combine</i> to correct energy scans. Save it with <i>Write data + fit</i>, reload with <i>from file...</i>.</p>
 
 <h2 id="batch">Batch fitting</h2>
-<p>Mark scans, or type ranges <i>start,end,step</i> in <i>select</i> (e.g. 863,905,6,950,960,1), then <i>Batch run</i>:
+<p>Mark scans, or type ranges <i>start,end,step</i> in <i>select</i> (e.g. 863,905,6,950,960,1; end and step of
+the last range may be left out), or give them in the <i>scans</i> field of the batch dialog, pre-filled from the
+marked scans. Then <i>Batch run</i>:
 <i>fit</i>, <i>summation</i> or <i>simultaneous fit</i>. Every scan uses the columns shown at the start.</p>
 <h3 id="groups">Groups of averaged scans</h3>
 <p><i>average groups</i>: N = groups of N marked scans, or ranges (10,14,1,20,24,1) = one group each; each average is
-fitted as one (<code>avg first..last (N)</code>).</p>
+fitted as one (<code>avg first..last (N)</code>). With ranges the marking is not used, so one marked scan is
+enough; clicking a group's row shows the average again.</p>
 <h3 id="summationrun">Summation run</h3>
 <p>No fit: each scan integrated above a straight background (<code>su_integral</code> with error).</p>
 <h3 id="fitrun">Fit run</h3>
 <table>
   <tr><th>Start from</th><th>Use when</th></tr>
-  <tr><td>estimate before each fit</td><td>Peaks move, appear or vanish (the model is kept when the count matches).</td></tr>
+  <tr><td>estimate before each fit</td><td>Peaks move, appear or vanish. With as many peaks as the model, its types,
+      fixed values, bounds and constraints are kept with new start values; otherwise the peaks found are used.</td></tr>
   <tr><td>previous result</td><td>Slowly changing series.</td></tr>
   <tr><td>same starting parameters</td><td>Every scan from the current model.</td></tr>
-  <tr><td>estimate first scan, then &hellip;</td><td>Only the first scan is estimated.</td></tr>
+  <tr><td>estimate first scan, then &hellip;</td><td>Only the first scan is estimated (type and N from the Peaks box or
+      the dialog).</td></tr>
 </table>
-<p><i>Number of peaks</i>: as found, or always N; tied components count with their peak. <i>Keep the current
-model</i>: fit the first scan by hand, then run.</p>
+<p><i>Number of peaks</i>: as found, or always N; without a model the batch estimates first; tied components count
+with their peak. <i>Keep the current model</i>: fit the first scan by hand, then run; with the estimate modes only the
+start values of free peaks change.</p>
 <h3 id="global">Simultaneous fit (shared parameters)</h3>
 <p>All scans at once; <i>shared parameters</i> (e.g. <code>p*_hwhm</code>, <code>p1_shape</code>, <code>bg</code>)
-get one value, the rest per scan. Gives stabler heights for weak or overlapping peaks. Fit one scan first;
+get one value, the rest per scan (<code>*</code> any peak number, <code>bg</code> all background terms). Gives stabler heights for weak or overlapping peaks. Fit one scan first;
 constraints and bounds apply everywhere.</p>
 <h3 id="procedure">Procedures: repeat an analysis</h3>
 <p><i>Fit &gt; Save procedure</i> stores columns, data operations, model, range and the last batch settings
-(<code>p&lt;scan&gt;.json</code>); <i>Load</i> / <i>Run procedure on scans</i> reuse it. Without a window:</p>
+(<code>p&lt;scan&gt;.json</code>; run a <i>Batch run</i> once before saving); <i>Load</i> / <i>Run procedure on
+scans</i> reuse it. Without a window:</p>
 <pre>pydiffit --run p63.json /data/sample2 --scans 100,180,2 --out /data/results</pre>
 <p>writes <code>_batch.json</code>, <code>.csv</code> and <code>_fitres.dat</code>.</p>
 <h3 id="stokes">Polarization analysis (Stokes parameters)</h3>
@@ -396,24 +436,32 @@ I(&eta;&prime;) = I0 (1 + P1 cos 2&eta;&prime; + P2 sin 2&eta;&prime;):</p>
 <ol>
   <li>Batch-fit the scans; plot the integral against <code>md:huber_euler_ana_eta</code> (or
       <code>md:huber_hp_ana_eta</code>).</li>
-  <li><i>Send to main window</i>, then <i>Fit &gt; Stokes fit</i>: I0, P1, P2, P<sub>lin</sub>, angle &psi; and |P3|
-      with errors.</li>
+  <li><i>Send to main window</i>, then <i>Fit &gt; Stokes fit</i>: I0, P1, P2,
+      P<sub>lin</sub> = &radic;(P1&sup2;+P2&sup2;), &psi; = &frac12;&nbsp;atan2(P2, P1),
+      |P3| = &radic;(1 &minus; P1&sup2; &minus; P2&sup2;), with errors including the P1&ndash;P2 correlation.</li>
 </ol>
-<p>Needs at least three &eta;&prime; (mod 180&deg;); |P3| assumes full polarization.</p>
+<p>&eta;&prime; in degrees, at least three values (mod 180&deg;), e.g. 0, 45, 90, 135&deg;. |P3| assumes full
+polarization; its sign is not measured. Only good fits (with <i>Select scans</i> only the selected) are sent; the main
+window's range and exclusions apply. An &eta;&prime; scan measured at the peak can be fitted directly.</p>
 
 <h2 id="batchwin">Batch results window</h2>
 <ul>
-  <li>Collects every batch run, <i>Add to results</i> and loaded results; a repeated scan replaces its row.</li>
+  <li>Collects every batch run, <i>Add to results</i> and loaded results; a repeated scan replaces its row.
+      <i>Fit &gt; Batch results window</i> opens it empty to place it (position remembered); <i>Remove</i> and
+      <i>Clear</i> take scans out. A summation integral joins its scan's row; the <i>Show</i> boxes <i>Fit</i> and
+      <i>Sum</i> choose what is plotted and sent.</li>
   <li><b>Peak matching</b> by position and width, numbered left to right; drifting peaks keep their number.</li>
   <li><b>Plot:</b> tick height, center, width, integral per peak; <i>Other</i> adds background, &chi;&sup2;, column
-      means, temperatures and metadata.</li>
+      means, temperatures and metadata. Listed by default: strong changes (over 10&nbsp;% and 100&times; the noise); with
+      both boxes off also moderate ones; <i>show all</i>: everything that varies. Column averages always.</li>
   <li><b>X:</b> scan number, temperature, or any quantity that changes; x error bars show the spread in a scan.</li>
   <li><b>Layouts:</b> one panel per quantity, single plot, or normalized; log y, failed fits shown or hidden.</li>
   <li><b>Scan list:</b> sort by any quantity or by hand; failed fits red. Click a point or scan to show its fit.</li>
   <li><b>Send to main window</b> makes the plotted quantity a scan to fit (e.g. <code>powerbelow</code> for
       T<sub>c</sub>); <b>Write fit results</b> (FITRES) writes it as a column file.</li>
   <li><b>Select scans</b> by a quantity range; <b>Compare with...</b> overlays saved runs.</li>
-  <li><b>Output:</b> table, CSV, plot (PNG, PDF, SVG); <i>Save / Load results</i> (JSON with the models).</li>
+  <li><b>Output:</b> table, CSV, plot (PNG, PDF, SVG); <i>Save / Load results</i> (JSON with the models;
+      loading reopens the data, so clicks and re-fits work as before).</li>
 </ul>
 <p>Metadata (<code>md:</code>): Bluesky baseline, SPEC <code>#O</code>/<code>#P</code>/<code>#Q</code>/<code>#U</code>,
 FIO <code>%p</code>.</p>
@@ -430,11 +478,13 @@ same functions as the buttons:</p>
 </ul>
 <h3 id="ask-requirements">Requirements</h3>
 <p>Claude Code installed and logged in (<code>claude</code>, <a href="https://claude.com/claude-code">claude.com/claude-code</a>);
-<code>mcp</code> in the pydiffit environment.</p>
+<code>mcp</code> in the pydiffit environment. Requests use that login, no API key.</p>
 <h3 id="ask-terminal">From a terminal</h3>
-<p>Claude Code in a terminal can work in the open window:</p>
+<p>Claude Code in a terminal can work in the open window; register once with the python of the pydiffit
+environment:</p>
 <pre>claude mcp add -s user pydiffit-gui -- python -m pydiffit.mcp_server --gui</pre>
-<p>Without <code>--gui</code> (or <code>pydiffit-mcp</code>) it reads and fits files without a window.</p>
+<p>Without <code>--gui</code> (or <code>pydiffit-mcp</code>) it reads and fits files without a window, also for other
+MCP clients. The open window's address is in <code>~/.pydiffit_gui.json</code>, readable only by you.</p>
 
 <h2 id="notebook">Jupyter notebooks</h2>
 <p><code>pydiffit.nb</code>: the window's readers, peak types, estimates and fits from Python. Example:
@@ -446,6 +496,9 @@ same functions as the buttons:</p>
 python -m pip install ipykernel
 python -m ipykernel install --user --name pydiffit --display-name "Python (pydiffit)"
 python -m pip install --no-deps --no-build-isolation -e /path/to/pydiffit   # git checkout only</pre>
+<p>Jupyter itself can come from any environment (<code>jupyter lab</code>); <code>import sys; sys.executable</code> shows
+which Python a notebook runs. Or install Jupyter into the pydiffit environment: <code>python -m pip install
+jupyterlab</code>.</p>
 <h3 id="nb-data">Scans from a file or a folder</h3>
 <pre>from pydiffit import nb
 nb.scans("sample.spec")                    # list: number, name, points, columns, temperatures
@@ -459,13 +512,15 @@ x, y, e = nb.data(s, x="huber_euler_mu", y="eiger_stats2_total", mon="gI0", xmin
 x, y, e = nb.data(s, mon="")               # no monitor; err="col"; pol="xas" for dichro scans</pre>
 <p>As the window: sorted in x, divided by the monitor, &radic;counts errors.</p>
 <h3 id="nb-roi">PAD and Vortex ROIs</h3>
-<pre>nb.pad_show(s, 20, center=(854, 506), width=30)          # frame 20 with the ROI
+<pre>nb.pad_show(s, 20)                                       # frame 20, ROI saved in the file, else beam centre
+nb.pad_show(s, 20, center=(854, 506), width=30, rois=[50]) # with ROI 2 drawn too
 y = nb.pad_roi(s, center=(854, 506), width=30)           # -> column "eiger_roi" with errors
 nb.pad_roi(s, center=(854, 506), width=50, roi=2)        # -> "eiger_roi2"
 st = nb.pad_frames(s)                                    # st.frame(i), st.beam_center
-nb.vortex_show(s, band=(5.75, 6.05))
+nb.vortex_show(s, band=(5.75, 6.05))                     # i=10: one frame; bands=[(6.3, 6.6)]: ROIs 2-4
 y = nb.vortex_roi(s, band=(5.75, 6.05), elements="1-4")  # -> "vortex_roi", dead-time corrected
 cube = nb.vortex_spectra(s)                              # cube.spectrum(i)</pre>
+<p>Without a band the tallest line &plusmn; 0.15 keV is used; a scan whose frames and points differ is refused.</p>
 <h3 id="nb-ops">Data operations</h3>
 <pre>nb.data(s, other=s2, op="-")               # + - * / avg append, s2 interpolated onto x
 nb.data(s, average=[s2, s3])               # Average marked
@@ -480,16 +535,23 @@ f = nb.fit(x, y, e, "pvoigt", at=[10.45, 10.62])   # started at these x
 f = nb.fit(s, n=1)                         # a scan, default columns
 f = nb.fit(x, y, e, "gauss", bg=0, method="poisson")
 f = nb.estimate(x, y, e, "gauss", n=1); f.refit()
-print(f.report()); f.plot(logy=True)
+print(f.report()); f.plot(logy=True, resid=False)
 f.values["p1_center"], f.errors["p1_center"], f.integrals, f.curve(xnew), f.row()</pre>
-<p>Types: <code>nb.peak_types()</code>. Reflectivity:
-<code>nb.fit(tt, y, peaks="kiessig", energy=8, qc=0.057)</code>.</p>
+<p>Parameter names as in the window: <code>bg0 bg1 bg2</code>, <code>p1_height p1_center p1_hwhm</code>
+(<code>p1_shape</code> for the four-parameter types). Types: <code>nb.peak_types()</code>; steps, power laws and
+<code>kiessig</code> get their own start values. Reflectivity: <code>nb.fit(tt, y, peaks="kiessig", energy=8,
+qc=0.057)</code> (<code>x_unit</code> "2theta", "theta" or "q"; from a scan the energy is read from it).</p>
 <h3 id="nb-model">Change the model</h3>
 <pre>f.add("lorentz", 10.62)                    # add a peak and fit
+f.add("gauss", 10.5, hwhm=0.01, fit=False) # with a width, without fitting yet
 f.add_component(1)                         # broad component tied to peak 1
+f.add_component(1, "lorentz", link=False)  # of another type, center free
+f.add("gauss", 30.17)                      # at a dip (difference of two scans) the peak starts negative
+g = nb.fit(x, y, e, peaks=None)            # background only, peaks added with g.add(...)
 f.remove(3); f.clear()
 f.refit(fix=["p1_hwhm"], p1_hwhm=0.02); f.refit(free=["p1_hwhm"])
-f.set("p2_hwhm", expr="p1_hwhm")           # also value=, vary=, min=, max=</pre>
+f.set("p2_hwhm", expr="p1_hwhm")           # also value=, vary=, min=, max=
+f.set("p1_center", min=10.4, max=10.5).refit()</pre>
 <h3 id="nb-sum">Summation</h3>
 <pre>r = nb.summation(x, y, e, left=5, right=5, xmin=29.5, xmax=30.7)   # r["su_integral"]
 rows = nb.batch_summation(folder, "740-760", 5, 5)</pre>
@@ -502,7 +564,11 @@ model, params = nb.load_params("p742.json")</pre>
 <pre>rows = nb.batch(folder, "740-760", "lorentz", n=1, xmin=10.2, xmax=10.8)
 rows = nb.batch(folder, "740-760", start=f, chain=True)    # from f, each from the previous
 rows = nb.batch(folder, "1077-1090", n=1, pad_roi=dict(center=(854, 506), width=30))
-rows = nb.batch(folder, "620-640", vortex_roi=dict(band=(5.75, 6.05)), other=ref, op="/")</pre>
+rows = nb.batch(folder, "620-640", vortex_roi=dict(band=(5.75, 6.05)), other=ref, op="/")
+rows = nb.batch("sample.spec", "1,20,1,40,60,2", "gauss")  # scan ranges start,end,step,...
+rows = nb.batch(folder, [742, 745, 750], at=[10.45])        # a list of scans; peaks at x
+rows = nb.batch(folder, "1077-1090", n=1, mon="eiger_roi2", # several ROIs: Y is the first
+                pad_roi=[dict(width=30), dict(width=50, roi=2)])</pre>
 <table>
   <tr><th>Argument</th><th>Meaning</th></tr>
   <tr><td><code>scans, first, last</code></td><td>ranges as <i>select</i>, a list, or the first/last n</td></tr>
@@ -511,16 +577,27 @@ rows = nb.batch(folder, "620-640", vortex_roi=dict(band=(5.75, 6.05)), other=ref
   <tr><td><code>start, chain</code></td><td>from a fit or parameter file; <code>chain</code>: from the previous result</td></tr>
   <tr><td><code>pad_roi, vortex_roi</code></td><td>ROI arguments as dict (list: Y first)</td></tr>
   <tr><td><code>xexpr, yexpr, avg, other, op</code></td><td>data operations</td></tr>
+  <tr><td><code>temperature</code></td><td>column whose mean is given per scan (default: the first temperature column)</td></tr>
 </table>
-<p>One row per scan, peaks matched as in the <a href="#batchwin">results window</a>; a pandas DataFrame if pandas is
-installed, else a list of dicts.</p>
+<p>One row per scan: <code>scan</code>, <code>name</code>, <code>temperature</code>, <code>ok</code>,
+<code>redchi</code>, <code>peaks</code>, every parameter with <code>_err</code> and <code>p<i>k</i>_integral</code>;
+peaks matched as in the <a href="#batchwin">results window</a>. With pandas a DataFrame
+(<code>rows.plot("temperature", "p1_center")</code>, <code>rows.to_csv(...)</code>), otherwise a list of dicts:</p>
+<pre>T = [r["temperature"] for r in rows]
+c = [r["p1_center"] for r in rows]
+plt.errorbar(T, c, [r["p1_center_err"] for r in rows], fmt="o")</pre>
 <h3 id="nb-results">Plot and fit batch results</h3>
 <pre>nb.plot_results(rows, y=["p*_center", "p*_hwhm", "intensity"])
+nb.plot_results(rows, y="p1_*", layout="single", x="&lt;data/field&gt;")   # any column as x
+nb.plot_results(rows, layout="normalized", where=("temperature", 10, 80), failed=True)
 nb.plot_results({"cooling": rows1, "warming": rows2}, y="p1_center")
 x, y, e = nb.result_data(rows, "p1_integral")   # Send to main window
 f = nb.fit(x, y, e, peaks="powerbelow", bg=0)
 rows = nb.load_results("TiSe2_p742_batch.json")</pre>
-<p><code>f.model</code>, <code>f.params</code>, <code>f.result</code> give the lmfit objects. The window itself:
+<p><code>intensity</code> is the sum of the peak integrals; x defaults to the temperature if it varies, else the scan
+number; the rows also hold each scan's column means (<code>&lt;col&gt;</code>) and <code>md:</code> values;
+<code>where</code> keeps scans with a column in a range, <code>failed=True</code> shows failed fits as open symbols.
+<code>f.model</code>, <code>f.params</code>, <code>f.result</code> give the lmfit objects. The window itself:
 <code>%gui qt</code>, <code>from pydiffit.gui_qt import make_app; w = make_app()</code>.</p>
 
 <h2 id="files">Saving and exporting</h2>
@@ -618,11 +695,12 @@ first column, Y the second.</p>
 
 <h2 id="history">History and credits</h2>
 <table class="timeline">
-  <tr><td>1986</td><td>First routines by Thomas Brückel: parameters and curve types.</td></tr>
+  <tr><td>1986</td><td>First routines by Thomas Brückel: parameters and curve types (routine headers March to August 1986).</td></tr>
   <tr><td>1988–1991</td><td>DIFFIT at the ILL, Grenoble (Brückel, Mary Vrtis): estimation, readers, Bose and form factor, pocket calculator, user function.</td></tr>
-  <tr><td>1990–1994</td><td>Help file (1990); FITFAX framework and new data input (1994).</td></tr>
-  <tr><td>Mar 1996</td><td>HASYLAB version with xSPECTRA (Thorsten Kracht): FIO reader, AUTO_FIT, FITRES.</td></tr>
-  <tr><td>1999–2002</td><td>Jörg Strempfer: SPEC, ASCII and Igor readers.</td></tr>
+  <tr><td>20 Aug 1990</td><td>DIFFIT help file by Brückel and Vrtis, ILL.</td></tr>
+  <tr><td>14 Mar 1994</td><td>FITFAX framework and new data input (GETDAT, LESDAT).</td></tr>
+  <tr><td>Mar 1996</td><td>HASYLAB version DIFFIT 03/96 with xSPECTRA (Thorsten Kracht): FIO reader, AUTO_FIT, FITRES.</td></tr>
+  <tr><td>1999–2002</td><td>Jörg Strempfer: SPEC reader (March 1999), ASCII (July 2001), Igor (November 2002).</td></tr>
   <tr><td>Nov 2026</td><td>pydiffit (Jörg Strempfer, Argonne): Python port with Bluesky HDF5, batch fits with peak matching, plots against metadata; 0.4&ndash;0.7: Qt interface, results window, <code>edge</code>, averages, summation, Ask Claude.</td></tr>
   <tr><td>Dec 2026</td><td>0.8: <a href="#absorption">absorption from fluorescence</a>, GitHub. 0.9: PyPI, <a href="#global">simultaneous fits</a>, <a href="#procedure">procedures</a>, <a href="#images">PAD</a> and <a href="#spectra">Vortex</a> ROIs, Stokes fit, <code>atan</code>, <a href="#xrr"><code>kiessig</code></a>, <a href="#mda">.mda</a>, <code>pydiffit.nb</code>, Windows.</td></tr>
 </table>
