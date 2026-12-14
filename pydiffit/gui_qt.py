@@ -858,7 +858,11 @@ class App(Core, W.QMainWindow):
     def update_recent_menu(self):
         m = self.recent_menu
         m.clear()
-        for kind, path, *extra in self.settings.get("recent", []):
+        for entry in self.settings.get("recent", []):
+            if not (isinstance(entry, (list, tuple)) and len(entry) >= 2
+                    and entry[0] in self.RECENT_KINDS):
+                continue  # another version's kind: left out
+            kind, path, *extra = entry
             label = (f"{os.path.basename(path)}/   ({os.path.dirname(path)})" if kind == "folder"
                      else f"{os.path.basename(path)}   ({os.path.dirname(path)})")
             if kind == "session":
@@ -870,7 +874,7 @@ class App(Core, W.QMainWindow):
             if kind == "database" and extra and extra[0]:
                 label += f"  [{extra[0]}]"
             self._action(m, label, lambda k=kind, p=path, e=extra: self.open_recent(k, p, *e))
-        if not self.settings.get("recent"):
+        if not self.recent_entries():
             a = m.addAction("(empty)")
             a.setEnabled(False)
 

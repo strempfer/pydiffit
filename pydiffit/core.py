@@ -285,6 +285,14 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
             d = parent if parent != d else None
         return d or os.path.expanduser("~")
 
+    RECENT_KINDS = ("file", "folder", "session", "database")
+
+    def recent_entries(self):
+        """(kind, path) of the Open recent list; entries of a kind this version does
+        not know (another version's) are left out."""
+        return [(r[0], r[1]) for r in self.settings.get("recent", [])
+                if isinstance(r, (list, tuple)) and len(r) >= 2 and r[0] in self.RECENT_KINDS]
+
     def remember(self, kind, path, catalog=None):
         """Store last folder / file location and the recent list in ~/.pydiffit.json.
         A database entry keeps the folder as recorded, and its catalogue."""
