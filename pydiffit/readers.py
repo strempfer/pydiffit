@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .dichro import combine_helicities, pol_key, polarization_meta, row_signs
+from .dichro import combine_helicities, group_size, pol_key, polarization_meta, row_signs
 
 # read HDF5 files that the data acquisition still has open (Follow new scans); set
 # before h5py is imported, a setting of the user wins
@@ -1192,6 +1192,8 @@ def get_xy(scan, xcol, ycol, moncol=None, errcol=None, mon_norm=1.0, wa=1.0, wb=
         e = e / m * mon_norm
     pol = pol_key(pol)
     signs = row_signs(scan) if pol != "all" else None
+    if signs is not None and group_size(signs, scan.meta.get("num_points")) is None:
+        signs = None  # helicities not paired (dichro_unpaired): the rows as they are
     if signs is not None:
         # grouped by the rows' order: before anything is dropped or sorted
         x, y, e = combine_helicities(x, y, e, signs, pol, scan.meta.get("num_points"))

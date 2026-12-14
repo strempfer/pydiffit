@@ -2776,7 +2776,8 @@ def test_averaging_on_the_roi_needs_frames_in_every_member(monkeypatch, tmp_path
         assert "eiger_roi" in w.scans[1].columns
         w.ops["avg_scans"] = [w.scans[0].name, w.scans[2].name]
         w.load_xy()
-        assert "scan_000003 has no PAD frames" in said[0]  # not a bare KeyError
+        assert not said  # said under the columns, no dialog to close
+        assert "scan_000003 has no PAD frames" in w.lbl_ops.cget("text")  # not a bare KeyError
     finally:
         w.ops["avg_scans"] = []
         w.close()
@@ -4976,7 +4977,7 @@ def test_follow_rereads_the_shown_file_when_it_changes(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------- dichro scans
-def _dichro_file(path, npts=5, unit=(1, -1, -1, 1), rows=None, positioner=True):
+def _dichro_file(path, npts=5, unit=(1, -1, -1, 1), rows=None, positioner=True, track=0.0):
     """A POLAR dichro master: every energy measured as + - - + (or + -), the phase
     retarder's positioner high for + and low for -, its own I0 in every row.
     Returns (energy of each point, P, M) as the rows give them (det / I0)."""
@@ -4997,7 +4998,10 @@ def _dichro_file(path, npts=5, unit=(1, -1, -1, 1), rows=None, positioner=True):
         d["det"] = ratio * i0 * 100
         d["I0"] = i0
         if positioner:
-            d["pr2_pzt_localdc"] = np.where(sign > 0, 19.7, 10.3)
+            # track: a retarder angle that follows the energy (pr3_th), its steps
+            # between points larger than the helicity offset
+            base = 15.0 + track * np.repeat(np.arange(npts), k)[:n]
+            d["pr2_pzt_localdc"] = base + np.where(sign > 0, 4.7, -4.7) * (0.01 if track else 1)
         md = e.create_group("instrument/bluesky/metadata")
         md["hints"] = ("detectors:\n- det\ndimensions:\n- !!python/tuple\n  - - energy\n"
                        "  - primary\nmonitor: I0\npolarization: dichro\n"
@@ -5229,3 +5233,58 @@ def test_recent_list_with_entries_of_a_newer_version(monkeypatch):
         assert [r["kind"] for r in GuiTools(w).recent_files()] == ["database", "folder"]
     finally:
         w.close()
+
+
+def test_dichro_positioner_following_the_energy(tmp_path):
+    """A phase retarder angle that follows the energy (Meyers' pr3_th: 41.348 /
+    41.328 at one energy, 41.364 / 41.344 a few later): the helicities from
+    each point's own rows, not from one threshold for the scan."""
+    from pydiffit.dichro import pattern
+    from pydiffit.readers import probe_scan_file
+
+    E, P, M = _dichro_file(tmp_path / "a.hdf", npts=8, track=0.2)
+    s = probe_scan_file(str(tmp_path / "a.hdf"))
+    assert pattern(s) == "+--+"
+    assert get_xy(s, "energy", "det", "I0")[1] == pytest.approx(P - M)
+    E, P, M = _dichro_file(tmp_path / "b.hdf", npts=8, unit=(1, -1), track=0.2)
+    s = probe_scan_file(str(tmp_path / "b.hdf"))
+    assert pattern(s) == "+-"
+    assert get_xy(s, "energy", "det", "I0")[1] == pytest.approx(P - M)
+
+
+def test_dichro_unpaired_shows_rows_and_no_dialog(tmp_path, monkeypatch):
+    """A dichro scan whose helicities do not repeat in groups shows its rows,
+    with a note; a scan that cannot be shown at all says why under the columns
+    and in the status bar, without a dialog, and the plot is emptied."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    _dichro_file(tmp_path / "scan_000001_master.hdf")
+    with h5py.File(tmp_path / "scan_000001_master.hdf", "a") as f:
+        v = f["entry/data/pr2_pzt_localdc"]
+        v[...] = np.sort(v[()])  # all - rows first, then all +: no pattern
+    w = make_app()
+    try:
+        w.open_folder(str(tmp_path))
+        while w.pending_count():
+            w._qapp.processEvents()
+        w.show_scan_index(0)
+        assert len(w.x) == 20
+        assert "do not repeat in groups: all rows shown" in w.lbl_ops.cget("text")
+
+        def broken(*a, **k):
+            raise ValueError("something wrong")
+
+        monkeypatch.setattr(w, "scan_data", broken)
+        w.load_xy()
+        assert w.x is None
+        assert "scan_000001: cannot be shown: something wrong" in w.lbl_ops.cget("text")
+        assert "something wrong" in w.statusBar().currentMessage()
+    finally:
+        w.close()
+

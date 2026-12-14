@@ -59,7 +59,7 @@ from .procedure import ProcedureMixin
 from .session import SessionMixin
 from .dataops import (COMBINE_OPS, average, average_scans, combine, mu_from_fluorescence,
                       tabulated_mu, transform)
-from .dichro import POL_LABELS, POL_MODES, POL_WHAT, pattern, pol_key
+from .dichro import POL_LABELS, POL_MODES, POL_WHAT, dichro_unpaired, pattern, pol_key
 from .estimate import edge_guess, edge_guesses, find_peak_guesses, kiessig_guess, power_guess
 from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, STEP_RISE, STEP_TYPES, FitModel,
                      atan_derivative, compile_user_function, edge_derivative,
@@ -1779,10 +1779,12 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
         try:
             self.x, self.y, self.e, self.counts = self.scan_data(self.scan, use_avg=True)
         except Exception as exc:
-            messagebox.showerror("Data error", str(exc))
+            # said under the columns and in the status bar, no dialog to close: the
+            # next scan is a click (or a key) away
+            self.not_shown(f"cannot be shown: {exc}")
             return
         if len(self.x) == 0:
-            self.set_status("no valid points")
+            self.not_shown("no valid points")
             return
         from .spectra import incident_kev
         self.model.xrr.energy_scan = incident_kev(self.scan) or 0.0  # XRR: q from 2theta
@@ -1794,6 +1796,18 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
             self.full_range(draw=False)
         self.result = None
         self.redraw(autoscale=True)
+
+    def not_shown(self, why):
+        """The shown scan has no data to draw: an empty plot (not the scan before),
+        and why, in red under the columns and in the status bar."""
+        name = self.scan.name.split()[0] if self.scan is not None else "scan"
+        msg = f"{name}: {why}"
+        self.x = self.y = self.e = self.counts = None
+        self._overlay = []
+        self.result = None
+        self.redraw()
+        self.lbl_ops.configure(text=msg)
+        self.set_status(msg)
 
     def selection_overlay(self):
         """(name, x, y) of the other selected scans, with the same columns and data
@@ -1880,6 +1894,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
         self.show_pol_state(bool(pat))
         if pat and self.pol_mode() != "all":
             parts.insert(0, f"{POL_WHAT[self.pol_mode()]} of the {pat} rows at each point")
+        elif self.scan is not None and self.pol_mode() != "all" and dichro_unpaired(self.scan):
+            pos = self.scan.meta.get("pol_positioner") or "the phase retarder"
+            parts.insert(0, f"dichro scan, but the helicities ({pos}) do not repeat in "
+                            "groups: all rows shown")
         if o["avg"]:
             parts.append(f"averaged to {o['avg']} pts")
         if o["op"] != "none" and o["other"] is not None:

@@ -103,23 +103,53 @@ def row_signs(scan):
     if not n:
         return None
     pos = meta.get("pol_positioner")
+    npts = meta.get("num_points")
     if pos in cols:
         v = np.asarray(cols[pos], float)
         fin = np.isfinite(v)
         if not fin.any():
             return None
-        lo, hi = v[fin].min(), v[fin].max()
-        if not hi > lo:
-            # one row so far (a run just started), or the retarder did not move
-            return None if n > 1 else np.ones(1, int)
-        s = np.where(v > (lo + hi) / 2, 1, -1)
-        return np.where(fin, s, 0)
+        # each point against its own rows: a retarder angle follows the energy
+        # (pr3_th), so a threshold for the whole scan would not do
+        sizes = [2, 4, 6, 8]
+        if npts and n % int(npts) == 0 and n // int(npts) in sizes:
+            sizes.insert(0, n // int(npts))
+        for k in dict.fromkeys(sizes):
+            unit = _unit(v, fin, k)
+            if unit is not None:
+                return np.where(fin, np.resize(unit, n), 0)
+        # one row so far (a run just started); else no pattern, or no movement
+        return np.ones(1, int) if n == 1 else None
     # no positioner column: POLAR's patterns, if the scan is complete
-    npts = meta.get("num_points")
     if npts and n % int(npts) == 0 and n // int(npts) in (2, 4):
         unit = (1, -1, -1, 1) if n // int(npts) == 4 else (1, -1)
         return np.tile(unit, n // len(unit))
     return None
+
+
+def _unit(v, fin, k):
+    """The helicities of one point (+1 / -1 for each of its k rows) if the
+    positioner values v, in groups of k rows, are above / below their group's
+    mean in the same pattern for (nearly) every group, with both helicities;
+    else None."""
+    g = len(v) // k
+    if g == 0:
+        return None
+    V, F = v[:g * k].reshape(g, k), fin[:g * k].reshape(g, k)
+    full = F.all(1)
+    if not full.any():
+        return None
+    V = V[full]
+    d = V - V.mean(1, keepdims=True)
+    tiny = 1e-9 * max(1.0, np.abs(V).max())
+    if (np.abs(d) <= tiny).any(1).all():
+        return None  # the positioner does not move within a point
+    S = np.sign(d).astype(int)
+    patterns, counts = np.unique(S, axis=0, return_counts=True)
+    best = patterns[np.argmax(counts)]
+    if counts.max() < 0.8 * len(S) or not _both(best) or (best == 0).any():
+        return None
+    return best
 
 
 def group_size(signs, num_points=None):
@@ -162,7 +192,7 @@ def combine_helicities(x, y, e, signs, mode="xmcd", num_points=None):
     if mode == "all":
         return x, y, e
     p = group_size(signs, num_points)
-    if not p:
+    if not p:  # get_xy shows the rows instead (dichro_unpaired)
         if len(y) < 2:  # the first row of a run: no point complete yet
             return x[:0], y[:0], e[:0]
         raise ValueError("the helicities of this dichro scan do not repeat in groups "
@@ -198,3 +228,10 @@ def combine_helicities(x, y, e, signs, mode="xmcd", num_points=None):
         else:
             yy, ee = M, eM
     return xm, yy, ee
+
+
+def dichro_unpaired(scan):
+    """A dichro scan whose helicities could not be paired into points (shown,
+    and fitted, as its rows)."""
+    meta = getattr(scan, "meta", None) or {}
+    return str(meta.get("polarization", "")).lower() == "dichro" and not pattern(scan)
