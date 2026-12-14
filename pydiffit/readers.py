@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .dichro import combine_helicities, pol_key, polarization_meta, row_signs
+
 # read HDF5 files that the data acquisition still has open (Follow new scans); set
 # before h5py is imported, a setting of the user wins
 os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
@@ -257,6 +259,8 @@ def read_spec(path):
                 for name, v in zip(onames.get(n, []), vals):
                     meta[f"md:{name}"] = v
             meta.update(cur["md"])
+            meta.update(polarization_meta(cur["hints"], cur.get("session_state"),
+                                          (cur.get("num_points") or "").strip() or None))
             parsed = parse_bluesky_command(cur["cmd"]) or parse_classic_spec_command(cur["cmd"])
             if parsed:
                 plan, motors, num = parsed
@@ -324,6 +328,8 @@ def read_spec(path):
                         pass
             elif line.startswith("#MD hints"):
                 cur["hints"] = line
+            elif line.startswith("#MD session_state") or line.startswith("#MD num_points"):
+                cur[line.split()[1]] = line.split("=", 1)[-1]
             elif line.startswith("#L "):
                 cur["raw_L"] = line[3:].strip()
                 cur["labels"] = re.split(r"\s{2,}", cur["raw_L"])
@@ -814,6 +820,7 @@ def probe_scan_file(path):
                 hx = axes[0]
             plan = mdv("plan_name") or ""
             npts = mdv("num_points")
+            meta.update(polarization_meta(mdv("hints"), mdv("session_state"), npts))
             title = _decode(entry["title"][()]) if "title" in entry else ""
             for key, val in (("plan_name", plan), ("title", title), ("motor", hx),
                              ("start_time", _decode(entry["start_time"][()])
@@ -1149,8 +1156,14 @@ def noise_error(y):
 
 
 def get_xy(scan, xcol, ycol, moncol=None, errcol=None, mon_norm=1.0, wa=1.0, wb=0.0,
-           return_counts=False):
+           return_counts=False, pol="xmcd"):
     """Return x, y, err arrays, sorted in x and monitor-normalized.
+
+    A dichro scan (rows of both helicities at every point, dichro.row_signs)
+    gives one point per group of rows, as ``pol`` says: 'xmcd' (P - M, the
+    default), 'xas', 'asym', 'plus', 'minus', or 'all' for the rows as they are;
+    each row is normalized by its own monitor before.  Other scans are not
+    touched by ``pol``; with it, the counts returned are None.
 
     Without an error column, Poisson errors sqrt(counts) are used, unless all values
     are below 1 in magnitude (currents, ratios: no counts); those get one error for
@@ -1177,12 +1190,18 @@ def get_xy(scan, xcol, ycol, moncol=None, errcol=None, mon_norm=1.0, wa=1.0, wb=
         m = np.where(m == 0, np.nan, m)
         y = y / m * mon_norm
         e = e / m * mon_norm
+    pol = pol_key(pol)
+    signs = row_signs(scan) if pol != "all" else None
+    if signs is not None:
+        # grouped by the rows' order: before anything is dropped or sorted
+        x, y, e = combine_helicities(x, y, e, signs, pol, scan.meta.get("num_points"))
+        counts = np.full(len(y), np.nan)
     good = np.isfinite(x) & np.isfinite(y) & np.isfinite(e)
     x, y, e, counts = x[good], y[good], e[good], counts[good]
     order = np.argsort(x, kind="stable")
     out = (x[order], y[order], e[order])
     if return_counts:
-        out += (counts[order],)
+        out += (None if signs is not None else counts[order],)
     return out
 
 

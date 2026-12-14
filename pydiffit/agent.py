@@ -27,6 +27,7 @@ from . import common
 from .batch import match_peaks
 from .common import BG_NAMES, scan_number
 from .dataops import COMBINE_OPS
+from .dichro import pattern
 from .models import PEAK_TYPES
 from .readers import temperature_columns
 from .results import SUM_KEY
@@ -182,6 +183,7 @@ class GuiTools:
                    metadata_filter: str = ""):
         """Scans with number, name, title, scanned motor (x), detector (y), points and
         mean temperatures, optionally limited to scan numbers first..last.
+        dichro: the helicities of each point ('+--+') of a dichro scan, else ''.
         metadata_filter (e.g. "phi" or "energy") adds the matching metadata and
         column means (the keys usable as x in results_plot)."""
         a = self.app
@@ -198,7 +200,7 @@ class GuiTools:
             cols = sc.columns
             d = {"number": n, "name": sc.name, "title": str(sc.meta.get("title", "")),
                  "x": sc.default_x, "y": sc.default_y, "monitor": sc.default_mon,
-                 "npts": len(next(iter(cols.values()), []))}
+                 "npts": len(next(iter(cols.values()), [])), "dichro": pattern(sc)}
             if cols and sc.default_x in cols:
                 x = np.asarray(cols[sc.default_x], float)
                 if x.size:
@@ -233,6 +235,19 @@ class GuiTools:
             a.cb[key].set(val)
             a.column_chosen(key)
         return dict(zip(("x", "y", "monitor", "error"), a.current_columns()))
+
+    def set_polarization(self, mode: str = "xmcd"):
+        """Dichro scans (both helicities at each point, e.g. + - - +): how the
+        rows of a point are combined, each divided by its monitor first.  mode:
+        "xmcd" (P - M, the default), "xas" ((P + M)/2), "asym" ((P - M)/(P + M)),
+        "plus" or "minus" (one helicity), "all" (off: every row as it is, the plain
+        scan).  P / M: the mean of the + / - rows, + where the phase retarder's
+        positioner is high (Bluesky's sign).  Kept for the following scans; scans
+        that are not dichro are not affected (pattern "" says so)."""
+        a = self.app
+        a.set_pol_mode(mode)
+        return {"polarization": a.pol_mode(),
+                "pattern": pattern(a.scan) if a.scan is not None else ""}
 
     def show_scan(self, scan: int):
         """Show one scan (by number) in the main window."""
@@ -843,12 +858,14 @@ class GuiTools:
         a = self.app
         d = {"path": a.path, "scans": len(a.scans), "scan": a.scan.name if a.scan else None,
              "columns": dict(zip(("x", "y", "monitor", "error"), a.current_columns())),
+             "polarization": {"mode": a.pol_mode(),
+                              "pattern": pattern(a.scan) if a.scan is not None else ""},
              "range": dict(zip(("xmin", "xmax"), a.get_range()))}
         d.update(self._params())
         return d
 
     NAMES = ("open_path", "recent_files", "list_scans", "select_scans", "show_scan",
-             "set_columns", "set_fit_range", "average_scans", "exclude_region",
+             "set_columns", "set_polarization", "set_fit_range", "average_scans", "exclude_region",
              "remove_points", "clear_exclusions", "transform_data", "peak_types",
              "estimate", "add_peak", "remove_peak", "reorder_peaks", "clear_model",
              "set_parameter", "cancel_constraints", "set_user_function", "set_corrections",

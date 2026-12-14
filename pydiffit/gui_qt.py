@@ -41,6 +41,7 @@ from .common import (  # noqa: E402
     set_backend,
 )
 from .core import Core  # noqa: E402
+from .dichro import NOT_DICHRO, POL_LABELS, POL_MODES  # noqa: E402
 from .results import BatchCore  # noqa: E402
 from .models import PEAK_TYPES  # noqa: E402
 from . import uiscale  # noqa: E402
@@ -974,9 +975,24 @@ class App(Core, W.QMainWindow):
             grid.addWidget(W.QLabel(lab), i, 0)
             grid.addWidget(c, i, 1)
             self.cb[key] = Combo(c)
+        pol = W.QComboBox()
+        pol.addItems(list(POL_MODES))
+        pol.setMinimumContentsLength(18)
+        pol.setSizeAdjustPolicy(W.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        pol.setToolTip("dichro scans (both helicities at every point, e.g. + - - +): how "
+                       "the rows of a point are combined, each divided by its monitor "
+                       "first.\nP, M: the mean of the + and the - rows (+ where the phase "
+                       "retarder's positioner is high, as Bluesky's dichro_xmcd).\n'off "
+                       "(all rows)': every row as it is, as before.\nGreyed 'none' "
+                       "while a scan that is not dichro is shown; the choice is kept.")
+        pol.activated.connect(lambda _i: self.pol_changed())
+        grid.addWidget(W.QLabel("Polarization"), 4, 0)
+        grid.addWidget(pol, 4, 1)
+        self.cb_pol = Combo(pol)
+        self.show_pol_state(False)
         for r, (lab, attr, val) in enumerate([("Mon. norm", "var_norm", "1"),
                                               ("Weight A", "var_wa", "1"),
-                                              ("Weight B", "var_wb", "0")], start=4):
+                                              ("Weight B", "var_wb", "0")], start=5):
             e = line(val, width=90, on_return=lambda: self.load_xy())
             grid.addWidget(W.QLabel(lab), r, 0)
             grid.addWidget(e, r, 1, alignment=Qt.AlignLeft)
@@ -1410,6 +1426,24 @@ class App(Core, W.QMainWindow):
 
     def schedule(self, fn):
         QtCore.QTimer.singleShot(0, fn)  # next round of the event loop
+
+    def show_pol_state(self, dichro):
+        """Polarization drop-down: the choice, enabled, while a dichro scan is shown;
+        greyed 'none (not a dichro scan)' for any other (the choice is kept)."""
+        w = self.cb_pol.w
+        w.blockSignals(True)
+        i = w.findText(NOT_DICHRO)
+        if dichro:
+            if i >= 0:
+                w.removeItem(i)
+            w.setCurrentIndex(w.findText(POL_LABELS[self.pol_choice]))
+        else:
+            if i < 0:
+                w.addItem(NOT_DICHRO)
+                i = w.count() - 1
+            w.setCurrentIndex(i)
+        w.setEnabled(dichro)
+        w.blockSignals(False)
 
     def update_avg_button(self, n):
         """'Average ON (n)' in bold red while the average of n scans is shown."""

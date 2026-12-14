@@ -19,6 +19,7 @@ import numpy as np
 from .batch import match_peaks
 from .common import scan_number
 from .dataops import COMBINE_OPS, combine
+from .dichro import pattern, pol_key
 from .estimate import find_peak_guesses
 from .models import PEAK_TYPES, SHAPE_PARAMS, FitModel
 from .readers import get_xy, read_file, read_folder, temperature_columns
@@ -51,10 +52,10 @@ def _num(v):
     return v if np.isfinite(v) else None
 
 
-def _xy(s, x=None, y=None, monitor=None, xmin=None, xmax=None):
+def _xy(s, x=None, y=None, monitor=None, xmin=None, xmax=None, polarization="xmcd"):
     xc, yc = x or s.default_x, y or s.default_y
     mc = s.default_mon if monitor is None else (monitor or None)
-    xs, ys, es = get_xy(s, xc, yc, mc)
+    xs, ys, es = get_xy(s, xc, yc, mc, pol=polarization)
     m = np.ones(len(xs), bool)
     if xmin is not None:
         m &= xs >= xmin
@@ -65,7 +66,8 @@ def _xy(s, x=None, y=None, monitor=None, xmin=None, xmax=None):
 
 # ---------------------------------------------------------------- tools
 def list_scans(path):
-    """List the scans of a data file (SPEC, ASCII, HDF5/NeXus, FIO) or scan folder."""
+    """List the scans of a data file (SPEC, ASCII, HDF5/NeXus, FIO) or scan folder.
+    dichro: the helicities of each point ('+--+', '+-') of a dichro scan, else ''."""
     out = []
     for i, s in enumerate(_scans(path)):
         meta = getattr(s, "meta", {}) or {}
@@ -77,14 +79,22 @@ def list_scans(path):
         out.append({"number": scan_number(s, i), "name": s.name,
                     "title": str(meta.get("title", "")), "npts": len(next(iter(s.columns.values()), [])),
                     "x": s.default_x, "y": s.default_y, "monitor": s.default_mon,
-                    "columns": s.labels(), "temperatures": temps})
+                    "dichro": pattern(s), "columns": s.labels(), "temperatures": temps})
     return out
 
 
-def get_scan_data(path, scan, x=None, y=None, monitor=None, xmin=None, xmax=None):
-    """x, y, error arrays of one scan, monitor-normalized (monitor="" for none)."""
-    xs, ys, es, (xc, yc, mc) = _xy(_find(path, scan), x, y, monitor, xmin, xmax)
+def get_scan_data(path, scan, x=None, y=None, monitor=None, xmin=None, xmax=None,
+                  polarization="xmcd"):
+    """x, y, error arrays of one scan, monitor-normalized (monitor="" for none).
+    A dichro scan (both helicities at each point, e.g. + - - +) gives one point
+    per group of rows, each row divided by its monitor first: polarization
+    "xmcd" (P - M, + where the phase retarder's positioner is high), "xas"
+    ((P + M)/2), "asym", "plus", "minus", or "all" (off: every row, the plain
+    scan).  Other scans ignore it; the reply's polarization is then ""."""
+    s = _find(path, scan)
+    xs, ys, es, (xc, yc, mc) = _xy(s, x, y, monitor, xmin, xmax, polarization)
     return {"x_column": xc, "y_column": yc, "monitor": mc,
+            "polarization": pattern(s) and pol_key(polarization),
             "x": xs.tolist(), "y": ys.tolist(), "err": es.tolist()}
 
 
@@ -121,25 +131,28 @@ def _fit(xs, ys, es, kind, npeaks, bg_order, method):
 
 
 def fit_peaks(path, scan, peak_type="gauss", npeaks=0, xmin=None, xmax=None, x=None, y=None,
-              monitor=None, bg_order=1, method="leastsq"):
+              monitor=None, bg_order=1, method="leastsq", polarization="xmcd"):
     """Fit peaks to one scan with automatic starting values.
 
     npeaks=0 lets the peak finder decide.  bg_order: 0 constant, 1 linear,
     2 quadratic, polynomial in (x - background_x0).  method: "leastsq" or "poisson".
+    polarization: dichro scans only, as get_scan_data ("all": every row).
     """
     if peak_type not in PEAK_TYPES or peak_type in ("uf", "kiessig"):
         raise ValueError(f"unknown peak_type {peak_type!r}; see peak_types")
-    xs, ys, es, cols = _xy(_find(path, scan), x, y, monitor, xmin, xmax)
+    xs, ys, es, cols = _xy(_find(path, scan), x, y, monitor, xmin, xmax, polarization)
     out = _fit(xs, ys, es, peak_type, int(npeaks), int(bg_order), method)
     out["x_column"], out["y_column"], out["monitor"] = cols
     return out
 
 
 def batch_fit(path, scans=None, peak_type="gauss", npeaks=0, xmin=None, xmax=None, x=None,
-              y=None, monitor=None, bg_order=1, method="leastsq", temperature=None):
+              y=None, monitor=None, bg_order=1, method="leastsq", temperature=None,
+              polarization="xmcd"):
     """Fit many scans the same way; peaks are matched across scans into tracks
     (p1 = leftmost track ...).  scans: list of numbers/names, default all.
-    temperature: column whose mean is reported per scan (default: first found)."""
+    temperature: column whose mean is reported per scan (default: first found).
+    polarization: dichro scans only, as get_scan_data ("all": every row)."""
     all_scans = _scans(path)
     if scans is None:
         chosen = list(enumerate(all_scans))
@@ -152,7 +165,7 @@ def batch_fit(path, scans=None, peak_type="gauss", npeaks=0, xmin=None, xmax=Non
         if tcol and tcol in s.columns:
             row["temperature"] = _num(np.nanmean(np.asarray(s.columns[tcol], float)))
         try:
-            xs, ys, es, _ = _xy(s, x, y, monitor, xmin, xmax)
+            xs, ys, es, _ = _xy(s, x, y, monitor, xmin, xmax, polarization)
             r = _fit(xs, ys, es, peak_type, int(npeaks), int(bg_order), method)
         except Exception as exc:
             row.update(ok=False, error=str(exc), peaks="")
@@ -172,14 +185,15 @@ def batch_fit(path, scans=None, peak_type="gauss", npeaks=0, xmin=None, xmax=Non
 
 
 def combine_scans(path, scan_a, scan_b, op, x=None, y=None, monitor=None, fit=False,
-                  peak_type="gauss", npeaks=0, xmin=None, xmax=None):
+                  peak_type="gauss", npeaks=0, xmin=None, xmax=None, polarization="xmcd"):
     """Combine two scans (b interpolated onto a's x): op is one of
     add (sum), average, subtract, multiply, divide, append.  With fit=True the
-    result is fitted like fit_peaks, otherwise the data are returned."""
+    result is fitted like fit_peaks, otherwise the data are returned.
+    polarization: dichro scans only, as get_scan_data ("all": every row)."""
     if op not in COMBINE_OPS or op == "none":
         raise ValueError(f"op must be one of {COMBINE_OPS[1:]}")
-    a = _xy(_find(path, scan_a), x, y, monitor)[:3]
-    b = _xy(_find(path, scan_b), x, y, monitor)[:3]
+    a = _xy(_find(path, scan_a), x, y, monitor, polarization=polarization)[:3]
+    b = _xy(_find(path, scan_b), x, y, monitor, polarization=polarization)[:3]
     xs, ys, es = combine(a, b, op)
     m = np.isfinite(ys) & np.isfinite(es)
     if xmin is not None:

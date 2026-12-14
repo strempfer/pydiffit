@@ -24,6 +24,7 @@ import sys
 import time
 
 from . import tiledsource
+from .dichro import polarization_meta
 from .tiledsource import TiledRuns
 
 DEFAULT_CATALOG = "4id_polar"
@@ -453,6 +454,8 @@ class LazyDBScan:
             self._meta["start_time"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t))
         if start.get("sample"):
             self._meta["sample"] = str(start["sample"])
+        self._meta.update(polarization_meta(hints, start.get("session_state"),
+                                            start.get("num_points")))
         self._columns = None
 
     @property

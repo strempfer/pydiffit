@@ -59,6 +59,7 @@ from .procedure import ProcedureMixin
 from .session import SessionMixin
 from .dataops import (COMBINE_OPS, average, average_scans, combine, mu_from_fluorescence,
                       tabulated_mu, transform)
+from .dichro import POL_LABELS, POL_MODES, POL_WHAT, pattern, pol_key
 from .estimate import edge_guess, edge_guesses, find_peak_guesses, kiessig_guess, power_guess
 from .models import (PARAM_SUFFIXES, SHAPE_PARAMS, STEP_RISE, STEP_TYPES, FitModel,
                      atan_derivative, compile_user_function, edge_derivative,
@@ -156,6 +157,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
         self.roi_columns = {}
         self.extra_roi_columns = {}  # '<det>_roi2' -> ('pad' | 'vortex', k): ROI k + 2
         self.x = self.y = self.e = self.counts = None
+        # how the helicities of a dichro scan are combined: kept here, not in the
+        # drop-down, which shows 'none' (greyed) while another scan is shown
+        self.pol_choice = "xmcd"
+        self.var_pol = _PolVar(self)
         self.model = FitModel(peaks=[], bg_order=1)
         self.params = self.model.make_params()
         self.undo_stack = []
@@ -1675,9 +1680,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
         data operations and data corrections applied.  use_avg: the shown data
         is the average of the marked scans (if set) instead of the scan alone."""
         xc, yc, mc, ec = self.current_columns()
+        pol = self.pol_mode()
         x, y, e, counts = get_xy(scan, xc, yc, mc, ec, self._float(self.var_norm, 1.0),
                                  self._float(self.var_wa, 1.0), self._float(self.var_wb, 0.0),
-                                 return_counts=True)
+                                 return_counts=True, pol=pol)
         ops = self.ops
         modified = False
         avg_idx = self.avg_indices() if use_avg else []
@@ -1708,14 +1714,14 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
                     sets.append(get_xy(member, xc, yc, mc, ec,
                                        self._float(self.var_norm, 1.0),
                                        self._float(self.var_wa, 1.0),
-                                       self._float(self.var_wb, 0.0)))
+                                       self._float(self.var_wb, 0.0), pol=pol))
             x, y, e = average_scans(sets)
             modified = True
         if ops["op"] != "none" and ops["other"] is not None and ops["other"] < len(self.scans):
             other = self.scans[ops["other"]]
             b = get_xy(other, *self.other_columns(other, xc, yc, mc, ec),
                        self._float(self.var_norm, 1.0), self._float(self.var_wa, 1.0),
-                       self._float(self.var_wb, 0.0))
+                       self._float(self.var_wb, 0.0), pol=pol)
             x, y, e = combine((x, y, e), b, ops["op"])
             modified = True
         if ops["xexpr"].strip() not in ("", "x") or ops["yexpr"].strip() not in ("", "y"):
@@ -1731,9 +1737,30 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
             f = self.model.corr.factor(x)
             y, e = y / f, e / f
             modified = True
-        if modified or len(counts) != len(x):
+        if modified or counts is None or len(counts) != len(x):
             counts = None
         return x, y, e, counts
+
+    def pol_mode(self):
+        """'xmcd', 'xas', 'asym', 'plus', 'minus' or 'all': how the helicities of a
+        dichro scan are combined (Polarization drop-down); other scans ignore it."""
+        return self.pol_choice
+
+    def set_pol_mode(self, mode, reload=True):
+        """Choose how dichro scans are shown ('xmcd', 'all', or a drop-down text)."""
+        self.pol_choice = pol_key(mode)
+        self.show_pol_state(bool(self.scan is not None and pattern(self.scan)))
+        if reload:
+            self.load_xy()
+
+    def pol_changed(self):
+        """The drop-down was changed (it is enabled for dichro scans only)."""
+        text = self.cb_pol.get()
+        if text in POL_MODES:
+            self.set_pol_mode(text)
+
+    def show_pol_state(self, dichro):
+        """The drop-down: the choice for a dichro scan, else greyed 'none'."""
 
     def load_xy(self, keep_range=True):
         if self.scan is None:
@@ -1838,6 +1865,10 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
         self.update_avg_button(n if n > 1 else 0)
         if n > 1:
             parts.append(f"average of {n} marked scans")
+        pat = pattern(self.scan) if self.scan is not None else ""
+        self.show_pol_state(bool(pat))
+        if pat and self.pol_mode() != "all":
+            parts.insert(0, f"{POL_WHAT[self.pol_mode()]} of the {pat} rows at each point")
         if o["avg"]:
             parts.append(f"averaged to {o['avg']} pts")
         if o["op"] != "none" and o["other"] is not None:
@@ -3271,6 +3302,14 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
             messagebox.showinfo("Absorption from fluorescence",
                                 "Show the fluorescence energy scan first.")
             return
+        if pattern(self.scan) and self.pol_mode() in ("xmcd", "asym"):
+            # the edge step is in the sum of the helicities, not in their difference
+            messagebox.showinfo("Absorption from fluorescence",
+                                f"The shown data are the {POL_WHAT[self.pol_mode()]} of a "
+                                "dichro scan, which has no edge step. Choose XAS (P+M)/2 "
+                                "under Polarization first; the mu(E) found corrects the "
+                                "XMCD of other scans afterwards.")
+            return
         st = self.settings.get("absorption", {})
         x = self.x
         d = FormDialog(self, "Absorption coefficient from fluorescence", [
@@ -4239,3 +4278,20 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
         self.refresh_overlay()
         self.set_status(f"Summation of {len(rows)} scans or groups ({su[0]}+{su[1]} background points)")
         self.merge_rows(rows, kind="sum")
+
+
+class _PolVar:
+    """get/set of the polarization choice as its drop-down text, for sessions and
+    procedures (the drop-down itself shows 'none' while another scan is shown)."""
+
+    def __init__(self, core):
+        self.core = core
+
+    def get(self):
+        return POL_LABELS[self.core.pol_choice]
+
+    def set(self, v):
+        try:
+            self.core.set_pol_mode(v, reload=False)
+        except ValueError:
+            pass
