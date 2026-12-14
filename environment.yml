@@ -18,8 +18,10 @@ dependencies:
   - pip
   - pytest        # only for running the tests
 # optional: mcp (Ask Claude), xraydb (absorption from fluorescence),
-#           pyqtgraph + hdf5plugin (detector images / ROI)
+#           pyqtgraph + hdf5plugin (detector images / ROI),
+#           pymongo (experiments from the beamline's Bluesky database)
 #  - mcp
 #  - xraydb
 #  - pyqtgraph
 #  - hdf5plugin
+#  - pymongo<4.17      (4.17 and newer refuse the beamline's MongoDB 4.2)

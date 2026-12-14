@@ -4385,6 +4385,596 @@ def test_marked_scans_left_out_of_the_overlay_are_named(monkeypatch):
         w.close()
 
 
+# ---------------------------------------------------------------- Bluesky database
+class _FakeCollection:
+    """The bit of a pymongo collection pydiffit.database uses: find with equality,
+    $in and $gt, a projection and a sort."""
+
+    def __init__(self, docs, database=None):
+        self.docs, self.database = docs, database
+
+    @staticmethod
+    def _match(doc, query):
+        for k, want in query.items():
+            v = doc.get(k)
+            if isinstance(want, dict):
+                if "$in" in want and v not in want["$in"]:
+                    return False
+                for op, ok in (("$gt", lambda a, b: a > b), ("$gte", lambda a, b: a >= b),
+                               ("$lt", lambda a, b: a < b)):
+                    if op in want and not (v is not None and ok(v, want[op])):
+                        return False
+            elif v != want:
+                return False
+        return True
+
+    def aggregate(self, pipeline):
+        """Only database.file_detectors' pipeline: the external keys' detectors."""
+        docs = self.find(pipeline[0]["$match"])
+        return [{"run_start": d["run_start"],
+                 "ext": [v["object_name"] for v in d.get("data_keys", {}).values()
+                         if v.get("external")]} for d in docs]
+
+    def count_documents(self, query):
+        return len(self.find(query))
+
+    def find_one(self, query, projection=None):
+        got = self.find(query)
+        return got[0] if got else None
+
+    def find(self, query, projection=None, sort=None):
+        out = [d for d in self.docs if self._match(d, query)]
+        if sort:
+            out.sort(key=lambda d: d.get(sort[0][0]))
+        return [dict(d) for d in out]
+
+
+class _FakeDB(dict):
+    def __getitem__(self, k):
+        return self.setdefault(k, _FakeCollection([], self))
+
+
+def _fake_run(db, k, path="/gdata/x/exp_26-3/data/lineup", ended=True, npts=11):
+    uid = f"run{k}"
+    start = {"uid": uid, "time": 1000.0 + k, "scan_id": k, "plan_name": "scan",
+             "motors": ["energy"], "detectors": ["scaler1"], "num_points": npts,
+             "hints": {"dimensions": [[["energy"], "primary"]], "detectors": ["I0"],
+                       "monitor": "Time"},
+             "master_file_path": f"{path}/scan_{k:06d}_master.hdf",
+             "experiment_name": "exp_26-3", "experiment_path": path, "sample": "Fe"}
+    db["run_start"].docs.append(start)
+    db["event_descriptor"].docs += [{"uid": f"{uid}p", "run_start": uid, "name": "primary",
+                                     "data_keys": {
+                                         "energy": {"object_name": "energy"},
+                                         "lamb_image": {"object_name": "lamb",
+                                                        "external": "FILESTORE:"}}},
+                                    {"uid": f"{uid}b", "run_start": uid, "name": "baseline"}]
+    x = np.linspace(7.0, 7.1, npts)
+    for i, e in enumerate(x):
+        db["event"].docs.append({"descriptor": f"{uid}p", "seq_num": i + 1, "time": 2000.0 + i,
+                                 "data": {"energy": e, "I0": 100 + 1e4 * np.exp(
+                                     -((e - 7.05) / 0.01) ** 2), "lamb_image": "ref/0",
+                                          "label": "text", "busy": False}})
+    for i, t in enumerate((10.0, 10.4)):
+        db["event"].docs.append({"descriptor": f"{uid}b", "seq_num": i + 1, "time": 3000.0 + i,
+                                 "data": {"lakeshore_temp": t, "energy_setpoint": 7.0}})
+    if ended:
+        db["run_stop"].docs.append({"run_start": uid, "exit_status": "success",
+                                    "num_events": {"primary": npts, "baseline": 2}})
+    return start
+
+
+class _FakeTiledValues(list):
+    def first(self):
+        return self[0]
+
+
+class _FakeTiledStream:
+    def __init__(self, descs, events):
+        self.metadata = {"descriptors": descs}
+        self.events = events
+
+    def read(self):
+        import xarray as xr
+
+        keys = list(dict.fromkeys(k for ev in self.events for k in ev["data"]))
+        return xr.Dataset({k: ("time", [ev["data"].get(k) for ev in self.events])
+                           for k in keys})
+
+
+class _FakeTiledRun:
+    def __init__(self, start, stop, streams):
+        self.metadata = {"start": start, "stop": stop}
+        self.streams = streams
+
+    def __getitem__(self, name):
+        return self.streams[name]
+
+
+class _FakeTiledNode:
+    """A tiled catalogue of runs as far as tiledsource uses one: Eq and TimeRange
+    searches, distinct, values(), lookup by uid."""
+
+    def __init__(self, runs):
+        self.runs = sorted(runs, key=lambda r: r.metadata["start"]["time"])
+
+    @classmethod
+    def from_db(cls, db):
+        runs = []
+        for st in db["run_start"].docs:
+            uid = st["uid"]
+            stop = next((d for d in db["run_stop"].docs if d["run_start"] == uid), None)
+            streams = {}
+            for d in db["event_descriptor"].docs:
+                if d["run_start"] == uid:
+                    evs = sorted((e for e in db["event"].docs if e["descriptor"] == d["uid"]),
+                                 key=lambda e: e["time"])
+                    streams[d["name"]] = _FakeTiledStream([d], evs)
+            runs.append(_FakeTiledRun(dict(st), stop, streams))
+        return cls(runs)
+
+    def search(self, q):
+        def ok(run):
+            st = run.metadata["start"]
+            if type(q).__name__ == "TimeRange":
+                return (q.since is None or st["time"] >= q.since) and \
+                    (q.until is None or st["time"] < q.until)
+            return st.get(q.key[len("start."):]) == q.value
+        return _FakeTiledNode([r for r in self.runs if ok(r)])
+
+    def distinct(self, key, counts=False):
+        n = {}
+        for r in self.runs:
+            v = r.metadata["start"].get(key[len("start."):])
+            n[v] = n.get(v, 0) + 1
+        return {"metadata": {key: [{"value": v, "count": c} for v, c in n.items()]}}
+
+    def values(self):
+        return _FakeTiledValues(self.runs)
+
+    def __getitem__(self, uid):
+        for r in self.runs:
+            if r.metadata["start"]["uid"] == uid:
+                return r
+        raise KeyError(uid)
+
+
+def test_database_from_tiled(monkeypatch):
+    """A tiled profile stands in where no catalogue file gives a MongoDB address:
+    listed with the catalogues, its experiments and runs read as from MongoDB."""
+    pytest.importorskip("tiled.client")
+    pytest.importorskip("bluesky_tiled_plugins")
+    pytest.importorskip("xarray")
+    import tiled.client
+
+    from pydiffit import database, tiledsource
+
+    db = _FakeDB()
+    for k in (1, 2):
+        _fake_run(db, k)
+    _fake_run(db, 3, ended=False, npts=5)
+    _fake_run(db, 4, path="/gdata/x/exp_26-3/data/other")
+    db["run_start"].docs[-1]["sample"] = "Co"
+    cat = _FakeTiledNode.from_db(db)
+    monkeypatch.setattr(database, "catalog_files", lambda: [])
+    monkeypatch.delenv(database.ENV_URI, raising=False)
+    monkeypatch.setattr(tiledsource, "profile_names", lambda: ["polar_tiled"])
+    monkeypatch.setattr(tiled.client, "from_profile", lambda name: {"raw": cat})
+    assert database.catalog_names() == ["polar_tiled"]
+    coll = database.run_starts("polar_tiled")
+    assert isinstance(coll, tiledsource.TiledRuns) and coll.cat is cat
+
+    rows = database.experiments(coll)
+    assert [(r["path"].rsplit("/", 1)[1], r["runs"]) for r in rows] == [("other", 1),
+                                                                        ("lineup", 3)]
+    lineup = rows[1]
+    assert (lineup["first"], lineup["last"], lineup["scan_lo"], lineup["scan_hi"]) == \
+        (1001.0, 1003.0, 1, 3)
+    assert lineup["name"] == "exp_26-3" and lineup["samples"] == ["Fe"]
+    assert [r["path"] for r in database.experiments(coll, since=1003.5)] == \
+        ["/gdata/x/exp_26-3/data/other"]
+
+    scans = database.experiment_scans(coll, lineup["path"])
+    assert [s.name for s in scans] == ["scan_000001  scan energy  (11 pts)",
+                                       "scan_000002  scan energy  (11 pts)",
+                                       "scan_000003  scan energy  (5 pts)  (running)"]
+    s = scans[0]
+    assert sorted(s.columns) == ["I0", "energy"] and len(s.columns["energy"]) == 11
+    assert s.meta["md:lakeshore_temp"] == pytest.approx(10.2)
+    assert s.file_detectors == ("lamb",)
+    assert scans[2].progress() == (5, None)
+    assert [s.uid for s in database.experiment_scans(coll, lineup["path"], since=1001.5)] \
+        == ["run2", "run3"]
+    cat["run3"].metadata["stop"] = {"run_start": "run3", "exit_status": "success",
+                                    "num_events": {"primary": 5}}
+    assert list(database.stopped(coll, ["run2", "run3"])) == ["run2", "run3"]
+    assert database.experiment_scans(coll, "day:2024-03-05") == []
+
+
+def test_database_catalog_address(tmp_path, monkeypatch):
+    """The address is read from the databroker catalogue by hand (no PyYAML),
+    skipping commented lines and stopping at the next entry."""
+    from pydiffit import database, tiledsource
+    monkeypatch.setattr(tiledsource, "profile_names", lambda: [])
+
+    text = """sources:
+  4id_polar:
+    args:
+      # metadatastore_db: mongodb://old/db
+      metadatastore_db: mongodb://u:p@host/4id_polar-bluesky
+    driver: bluesky-mongo-normalized-catalog
+  other:
+    args:
+      metadatastore_db: mongodb://elsewhere/db
+"""
+    assert database.catalog_uri(text) == "mongodb://u:p@host/4id_polar-bluesky"
+    assert database.catalog_uri(text, "other") == "mongodb://elsewhere/db"
+    assert database.catalog_uri(text, "missing") is None
+    assert database.catalog_names_in(text) == ["4id_polar", "other"]
+    (tmp_path / "cat.yml").write_text(text)
+    monkeypatch.setenv("INTAKE_PATH", str(tmp_path))
+    monkeypatch.delenv("PYDIFFIT_MONGO_URI", raising=False)
+    assert database.find_uri() == "mongodb://u:p@host/4id_polar-bluesky"
+    # this computer's own catalogue files left out
+    monkeypatch.setattr(database, "catalog_files", lambda: [str(tmp_path / "cat.yml")])
+    assert database.catalog_names() == ["4id_polar", "other"]
+    assert database.default_catalog("other") == "other"
+    assert database.default_catalog("gone") == "4id_polar"
+    monkeypatch.setenv("PYDIFFIT_MONGO_URI", "mongodb://env/db")
+    assert database.find_uri() == "mongodb://env/db"
+    assert database.catalog_names() == ["PYDIFFIT_MONGO_URI"]
+
+
+def test_database_runs_without_experiment_by_day():
+    """Runs that record no experiment (other beamlines, older runs) are opened
+    by the day they were taken."""
+    import time as _time
+
+    from pydiffit import database
+
+    db = _FakeDB()
+    t0 = _time.mktime(_time.strptime("2024-03-05", "%Y-%m-%d"))
+    for k, dt in ((1, 3600.0), (2, 7200.0), (3, 90000.0)):
+        s = _fake_run(db, k)
+        s["time"] = t0 + dt
+        for key in ("experiment_name", "experiment_path", "master_file_path"):
+            del s[key]
+    _fake_run(db, 4)["time"] = t0 + 4000.0  # with an experiment: not among them
+    assert database.day_span("day:2024-03-05") == (t0, pytest.approx(t0 + 86400, abs=3600))
+    scans = database.experiment_scans(db["run_start"], "day:2024-03-05")
+    assert [s.name for s in scans] == ["scan_000001  scan energy  (11 pts)",
+                                       "scan_000002  scan energy  (11 pts)"]
+    assert scans[0].path == "db:run1" and len(scans[0].columns["I0"]) == 11
+
+
+def test_database_runs_as_lazy_scans():
+    """Runs are listed from their start documents and named as from their master
+    files; the numeric scalars of the primary stream become the columns (image
+    references, strings and flags left out), the baseline md: metadata."""
+    from pydiffit import database
+
+    db = _FakeDB()
+    for k in (1, 2):
+        _fake_run(db, k)
+    _fake_run(db, 3, ended=False, npts=5)
+    _fake_run(db, 4, path="/gdata/x/exp_26-3/data/other")
+    _fake_run(db, 6, ended=False)  # cut off: no end, and runs came after it
+    db["run_start"].docs[-1]["time"] = 1001.2
+    _fake_run(db, 5, ended=False)  # failed before its first point: left out
+    db["run_start"].docs[-1]["time"] = 1001.4  # before run3, which may still be going
+    db["run_stop"].docs.append({"run_start": "run5", "exit_status": "fail",
+                                "num_events": {"baseline": 2}})
+    scans = database.experiment_scans(db["run_start"], "/gdata/x/exp_26-3/data/lineup")
+    assert [s.name for s in scans] == ["scan_000001  scan energy  (11 pts)",
+                                       "scan_000006  scan energy  (11 pts)  (no end recorded)",
+                                       "scan_000002  scan energy  (11 pts)",
+                                       "scan_000003  scan energy  (5 pts)  (running)"]
+    assert scans[1].done and not scans[3].done
+    del scans[1]
+    s = scans[0]
+    assert s._columns is None and s.path.endswith("scan_000001_master.hdf")
+    assert sorted(s.columns) == ["I0", "energy"] and len(s.columns["energy"]) == 11
+    assert (s.default_x, s.default_y, s.default_mon) == ("energy", "I0", "")
+    assert s.meta["md:lakeshore_temp"] == pytest.approx(10.2)
+    assert s.meta["md:lakeshore_temp_err"] == pytest.approx(0.2)
+    assert "T_lakeshore_temp (baseline)" in s.meta and "md:energy_setpoint" not in s.meta
+    assert s.meta["sample"] == "Fe" and s.meta["format"] == "database"
+    assert not scans[2].done
+    assert s.file_detectors == ("lamb",) and not s.files_here  # /gdata/x: not here
+    assert s.detector_kinds() == (False, False)  # images out of reach: no colour
+    s.files_here = True
+    assert s.detector_kinds() == (True, False)  # no lamb/ folder: as the database says
+    newer = database.experiment_scans(db["run_start"], "/gdata/x/exp_26-3/data/lineup",
+                                      since=1001.5)
+    assert [s.uid for s in newer] == ["run2", "run3"]  # run6 started before
+    # the columns in the order of the master file's (by name)
+    assert list(s.columns) == sorted(s.columns)
+
+
+def test_database_colours_from_detector_folders(tmp_path):
+    """A run of the database is coloured when its detector file is in the
+    detector folder (one listing per folder, no file opened)."""
+    from pydiffit import database
+
+    db = _FakeDB()
+    path = str(tmp_path)
+    for k in (1, 2):
+        _fake_run(db, k, path)
+    (tmp_path / "lamb").mkdir()
+    (tmp_path / "lamb" / "scan_000001.h5").write_bytes(b"")
+    s1, s2 = database.experiment_scans(db["run_start"], path)
+    assert s1.files_here and s1.detector_file("lamb") == "lamb/scan_000001.h5"
+    assert s1.detector_kinds() == (True, False)
+    assert s2.detector_kinds() == (False, False)  # its file not there (yet)
+    s1.start["detectors_file_relative_path"] = {"lamb": "lamb/other.h5"}
+    assert s1.detector_kinds() == (False, False)  # the start document's word wins
+
+
+def test_database_experiment_in_window(monkeypatch, tmp_path):
+    """An experiment whose folder is out of reach opens from the database; fit,
+    Reload, Follow new scans (a run added once it has ended, a running one taking
+    its final name) and a session saved and opened again all work."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    db = _FakeDB()
+    path = str(tmp_path / "gone" / "lineup")  # not on this computer
+    for k in (1, 2):
+        _fake_run(db, k, path)
+    _fake_run(db, 3, path, ended=False)
+    w = make_app()
+    monkeypatch.setattr(w, "db_collection", lambda catalog=None: db["run_start"])
+    try:
+        w.open_experiment(path, "exp_26-3")
+        assert w.db_source["path"] == path and w.folder_mode
+        assert len(w.scans) == 3 and w.scans.index(w.scan) == 2
+        w.show_scan_index(1)
+        assert w.x is not None and len(w.x) == 11
+        w.estimate(quiet=True, n=1)
+        res = w.do_fit(quiet=True)
+        assert res.success and abs(res.params["p1_center"].value - 7.05) < 1e-3
+        w.reload()
+        assert len(w.scans) == 3 and w.scans.index(w.scan) == 1
+        w.var_follow.set(True)
+        w.var_follow_fit.set(True)  # fit + add: only once a run has ended
+        w.follow_tick()  # nothing new
+        assert w.scans.index(w.scan) == 1
+        _fake_run(db, 4, path, ended=False)
+        ev4 = [e for e in db["event"].docs if e["descriptor"] == "run4p"]
+        db["event"].docs = [e for e in db["event"].docs if e["descriptor"] != "run4p"]
+        w.follow_tick()  # a run started: shown at once, before its first point
+        assert len(w.scans) == 4 and w.scan is w.scans[3] and w.x is None
+        assert "no points yet" in w.status_text() and "fitted and added when it ends" \
+            in w.status_text()
+        db["event"].docs += ev4[:5]
+        w.follow_live()  # the scan shown, point by point
+        assert len(w.x) == 5 and w.scans[3].name.endswith("(5/11 pts)  (running)")
+        assert w.results_window is None  # not fitted while it goes on
+        w.cb["mon"].set("<none>")  # chosen by hand: kept while the run goes on
+        w.column_chosen("mon")
+        db["event"].docs += ev4[5:]
+        w.follow_heartbeat()  # beat 1 of 3: the scan shown only
+        assert len(w.x) == 11 and w.cb["mon"].get() == "<none>"
+        for uid in ("run3", "run4"):
+            db["run_stop"].docs.append({"run_start": uid, "exit_status": "success",
+                                        "num_events": {"primary": 11}})
+        w.follow_live()  # it has ended: in its final place
+        assert [s.name.split()[0] for s in w.scans] == [f"scan_{k:06d}" for k in (1, 2, 3, 4)]
+        assert not any("(running)" in s.name for s in w.scans)
+        assert w.scans.index(w.scan) == 3 and len(w.x) == 11
+        # fitted and added now that it has ended (the newest new scan, as always)
+        rows = w.results_window.raw_rows
+        assert [r["scan"].split()[0] for r in rows][-1] == "scan_000004"
+        assert "added to the batch results" in w.status_text()
+        w.var_follow_fit.set(False)
+        w.var_follow.set(False)
+        w.show_scan_index(1)
+        p = tmp_path / "s.json"
+        w.save_session(str(p))
+        w.db_source = None
+        w.scans = []
+        w.open_session(str(p))
+        assert w.db_source["path"] == path and w.scan.name.startswith("scan_000002")
+        assert "not found" not in w.status_text()
+    finally:
+        w.close()
+
+
+class _DeadCollection:
+    """A run-start collection whose server does not answer."""
+
+    calls = 0
+
+    def __getattr__(self, name):
+        def fail(*a, **k):
+            type(self).calls += 1
+            raise ConnectionError("server not reachable")
+        return fail
+
+
+def test_database_bad_address_is_a_message(monkeypatch):
+    """A malformed address gives the RuntimeError the windows show, not a crash."""
+    pytest.importorskip("pymongo")
+    from pydiffit import database
+
+    monkeypatch.setenv(database.ENV_URI, "mongodb://bad uri:xx/")
+    with pytest.raises(RuntimeError, match="could not be read"):
+        database.run_starts(database.ENV_URI)
+
+
+def test_database_down_folder_instead(monkeypatch, tmp_path):
+    """The database does not answer but the folder is here: its files are
+    opened instead, with a note, no error dialog."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    for k in (1, 2):
+        _bluesky_file(tmp_path / f"scan_{k:06d}_master.hdf", "energy", 11, 10.0)
+    w = make_app()
+
+    def down(catalog=None):
+        raise RuntimeError("The database could not be read: server not reachable")
+
+    monkeypatch.setattr(w, "db_collection", down)
+    try:
+        w.open_experiment(str(tmp_path), "exp", from_db=True)
+        while w.pending_count():
+            w._qapp.processEvents()
+        assert w.db_source is None and len(w.scans) == 2
+        # a day of runs has no folder: the message as before (quiet: the status)
+        w.open_experiment("day:2026-12-01", from_db=True, quiet=True)
+        assert "server not reachable" in w.status_text()
+    finally:
+        w.close()
+
+
+def test_database_follow_backs_off_and_says_why(monkeypatch, tmp_path):
+    """Follow leaves a database that stopped answering alone for a while (every
+    attempt would freeze the window for the timeout) and tries again after;
+    a run whose data could not be read says why, not 'no points yet'."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core, dbsource
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    db = _FakeDB()
+    path = str(tmp_path / "gone" / "lineup")
+    for k in (1, 2):
+        _fake_run(db, k, path)
+    w = make_app()
+    monkeypatch.setattr(w, "db_collection", lambda catalog=None: db["run_start"])
+    now = [1000.0]
+    monkeypatch.setattr(dbsource.time, "monotonic", lambda: now[0])
+    try:
+        w.open_experiment(path, "exp_26-3")
+        assert len(w.scans) == 2
+        # the shown run read again while the server is gone
+        dead = _DeadCollection()
+        w.scans[0].db = dead
+        w.scans[0].forget()
+        w.show_scan_index(0)
+        assert "could not be read" in w.status_text() and "no points yet" not in w.status_text()
+        assert "Reload tries again" in w.status_text()
+        # Follow: the first look fails, then the database is left alone
+        tries = []
+
+        def gone(catalog=None):
+            tries.append(1)
+            raise RuntimeError("The database could not be read: server not reachable")
+
+        monkeypatch.setattr(w, "db_collection", gone)
+        w.var_follow.set(True)
+        for _ in range(3):
+            w.follow_heartbeat()  # the 3rd beat looks for new runs
+        assert len(tries) == 1 and "next try in 30 s" in w.status_text()
+        for _ in range(9):
+            w.follow_heartbeat()
+        assert len(tries) == 1 and "not reachable" in w.status_text()
+        now[0] += 31
+        for _ in range(3):
+            w.follow_heartbeat()
+        assert len(tries) == 2
+        # back again: answered, Follow asks every few seconds as before
+        monkeypatch.setattr(w, "db_collection", lambda catalog=None: db["run_start"])
+        now[0] += 31
+        for _ in range(3):
+            w.follow_heartbeat()
+        assert not w.db_waiting()
+        w.var_follow.set(False)
+    finally:
+        w.close()
+
+
+def test_database_runs_bring_the_phase_retarder(monkeypatch):
+    """Runs are read with session_state.pr_setup only (not the scan settings), so a
+    dichro run of the database knows its helicities as its master file does."""
+    from pydiffit import database
+    from pydiffit.dichro import pattern
+
+    db = _FakeDB()
+    st = _fake_run(db, 1, npts=12)
+    st["hints"]["polarization"] = "dichro"
+    st["hints"]["detectors"] = ["I0"]
+    st["num_points"] = 3
+    st["session_state"] = {"pr_setup": {"positioner": "pr2_pzt_localdc"}, "qxscan": {}}
+    for i, ev in enumerate(e for e in db["event"].docs if e["descriptor"] == "run1p"):
+        ev["data"]["pr2_pzt_localdc"] = 19.7 if i % 4 in (0, 3) else 10.3
+    seen = []
+    find = db["run_start"].find
+    monkeypatch.setattr(db["run_start"], "find",
+                        lambda q, proj=None, sort=None: seen.append(proj) or find(q, proj, sort))
+    (sc,) = database.experiment_scans(db["run_start"], st["experiment_path"])
+    assert seen[0].get(database.SESSION_FIELD) == 1 and "session_state" not in seen[0]
+    assert sc.meta["pol_positioner"] == "pr2_pzt_localdc" and pattern(sc) == "+--+"
+    x, y, e = get_xy(sc, "energy", "I0", "")
+    assert len(x) == 3
+
+
+def test_prefetch_reads_ahead_and_stops(tmp_path):
+    """The masters' first bytes are read in threads ahead of the folder fill;
+    a prefetch can be stopped, and a missing file does no harm."""
+    from pydiffit import readers
+
+    paths = []
+    for k in range(5):
+        p = tmp_path / f"scan_{k:06d}_master.hdf"
+        p.write_bytes(b"x" * 10000)
+        paths.append(str(p))
+    assert readers.prefetch(paths[:1]) is None  # one file: read as it comes
+    ex = readers.prefetch(paths + [str(tmp_path / "gone.hdf")])
+    readers.stop_prefetch(ex)
+    readers.stop_prefetch(None)
+    ex = readers.prefetch(paths)
+    ex.shutdown(wait=True)  # all read without errors
+    assert len(readers.read_folder(str(tmp_path))) == 0  # no HDF5: all skipped, no hang
+
+
+def test_follow_rereads_the_shown_file_when_it_changes(monkeypatch, tmp_path):
+    """With Follow new scans the scan shown is read again once its file changed
+    on disk (checked every second), as the same scan: the columns picked stay."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    for k in (1, 2):
+        _bluesky_file(tmp_path / f"scan_{k:06d}_master.hdf", "huber_euler_mu", 21, 10.0 * k)
+    w = make_app()
+    try:
+        w.open_folder(str(tmp_path))
+        while w.pending_count():
+            w._qapp.processEvents()
+        w.show_scan_index(1)
+        assert len(w.x) == 21
+        w.var_follow.set(True)
+        w.follow_live()  # first look: the reference
+        w.follow_live()  # unchanged
+        assert len(w.x) == 21
+        time.sleep(0.01)
+        _bluesky_file(tmp_path / "scan_000002_master.hdf", "huber_euler_mu", 41, 20.0)
+        w.follow_live()
+        assert len(w.x) == 41 and w.scans.index(w.scan) == 1 and len(w.scans) == 2
+        w.var_follow.set(False)
+    finally:
+        w.close()
+
+
 # ---------------------------------------------------------------- dichro scans
 def _dichro_file(path, npts=5, unit=(1, -1, -1, 1), rows=None, positioner=True):
     """A POLAR dichro master: every energy measured as + - - + (or + -), the phase
@@ -4622,8 +5212,9 @@ def test_dichro_absorption_needs_xas(tmp_path, monkeypatch):
 
 
 def test_recent_list_with_entries_of_a_newer_version(monkeypatch):
-    """~/.pydiffit.json shared with a newer pydiffit: its 'database' entries (kind,
-    folder, catalogue) are left out of Open recent instead of stopping the start."""
+    """~/.pydiffit.json shared with another pydiffit: entries of kinds it does not
+    know are left out of Open recent instead of stopping the start; 'database'
+    entries (kind, folder, catalogue) are known here."""
     pytest.importorskip("PySide6")
     monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
     from pydiffit import common
@@ -4631,10 +5222,10 @@ def test_recent_list_with_entries_of_a_newer_version(monkeypatch):
     from pydiffit.gui_qt import make_app
 
     common.save_settings({"recent": [["database", "/gdata/x/lineup", "4id_polar"],
-                                     ["folder", "/tmp"], ["file", "/tmp/a.spec", "extra"]]})
+                                     ["folder", "/tmp"], ["future", "/tmp/b"]]})
     w = make_app()
     try:
-        assert w.recent_entries() == [("folder", "/tmp"), ("file", "/tmp/a.spec")]
-        assert [r["kind"] for r in GuiTools(w).recent_files()] == ["folder", "file"]
+        assert w.recent_entries() == [("database", "/gdata/x/lineup"), ("folder", "/tmp")]
+        assert [r["kind"] for r in GuiTools(w).recent_files()] == ["database", "folder"]
     finally:
         w.close()

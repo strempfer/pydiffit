@@ -32,6 +32,7 @@ class SessionMixin:
             ops["other_name"] = self.scans[ops["other"]].name
         st = {"pydiffit_session": 1, "version": __version__, "path": self.path,
               "folder_mode": bool(self.folder_mode),
+              "database": getattr(self, "db_source", None),
               "scan": self.scan.name if self.scan else None,
               "scan_path": getattr(self.scan, "path", None),
               "columns": self.current_columns(), "user_cols": sorted(self.user_cols),
@@ -80,7 +81,16 @@ class SessionMixin:
             return
         src = st.get("path")
         missing = ""
-        if src and os.path.exists(src):
+        db = st.get("database")
+        if (db or st.get("folder_mode")) and src and not os.path.exists(src):
+            # from the database: as saved, or a scan folder this computer does not see
+            db = db or {}
+            self.open_experiment(src, db.get("name"), from_db=True, catalog=db.get("catalog"),
+                                 select_path=st.get("scan_path"), select_name=st.get("scan"),
+                                 quiet=True)
+            if (self.db_source or {}).get("path") != src:
+                missing = f"  (data not found: {src})"
+        elif src and os.path.exists(src):
             if st.get("folder_mode"):
                 self.open_folder(src, select_path=st.get("scan_path"), select_name=st.get("scan"))
             else:

@@ -5,6 +5,8 @@ import os
 from .common import END
 from .readers import EMPTY, PendingScan, list_scan_files
 
+FOLLOW_TICK_BEATS = 3  # new scans looked for every 3rd beat (3 s); the scan shown every beat
+
 
 def _key(scan):
     return scan.name, getattr(scan, "path", None)
@@ -77,6 +79,75 @@ class FollowMixin:
                 changed |= self.resolve_scan(i, retry=True)  # written since: read again
         return changed
 
+    def follow_heartbeat(self):
+        """Called by the GUI every second while Follow new scans is on: the scan
+        shown is brought up to date every time (follow_live), new scans are
+        looked for every FOLLOW_TICK_BEATS-th time (follow_tick)."""
+        if getattr(self, "db_source", None) and self.db_waiting():
+            return  # the database did not answer: not asked again for a while
+        n = self.__dict__.get("_beats", 0) + 1
+        self._beats = n
+        if n % FOLLOW_TICK_BEATS == 0:
+            self.follow_tick()
+        else:
+            self.follow_live()
+
+    def follow_live(self):
+        """The scan shown, brought up to date: from the database a run still
+        going gets its new points; from a folder a file that changed on disk is
+        read again.  Columns, fit range and model stay; nothing is fitted."""
+        scan = self.scan
+        if scan is None or not self.path:
+            return
+        i = next((k for k, s in enumerate(self.scans) if s is scan), None)
+        if i is None:
+            return
+        if getattr(self, "db_source", None):
+            if getattr(scan, "done", True) or not hasattr(scan, "progress"):
+                return
+            try:
+                n, stop = scan.progress()
+            except Exception as exc:  # connection lost: tried again after a while
+                self.db_failed(exc)
+                return
+            if stop is not None:
+                self.follow_tick()  # it has ended: in its final place, fitted if asked
+                return
+            if n and n != scan.points():
+                scan.forget()
+                scan.relabel(n)
+                self.lst.set_text(i, scan.name)
+                self.refresh_shown()
+        elif self.folder_mode and getattr(scan, "path", None):
+            sig = _signature(scan.path)
+            ref = getattr(self, "_live_sig", None)
+            self._live_sig = (scan.path, sig)
+            if ref is None or ref[0] != scan.path or sig is None or sig == ref[1]:
+                return  # first look at this file, or unchanged
+            getattr(self, "_scan_cache", {}).pop(scan.path, None)
+            if getattr(scan, "pending", False):
+                if self.resolve_scan(i, retry=True):  # its first data
+                    self.refresh_shown(new=self.scans[i])
+                return
+            got = self.read_scan_file(scan.path)
+            same = [s for s in got if s.name.split()[0] == scan.name.split()[0]] \
+                if isinstance(got, list) else []
+            if same:
+                self.scans[i] = same[0]
+                self.lst.set_text(i, same[0].name)
+                self.refresh_shown(new=same[0])
+
+    def refresh_shown(self, new=None):
+        """Show the scan in the list again with its data read anew, as the same
+        scan: columns, fit range, removed points and model stay, no auto fit."""
+        if new is not None:
+            self.scan = new
+        self._no_auto = True
+        try:
+            self.select_scan()
+        finally:
+            self._no_auto = False
+
     def follow_tick(self):
         """Show the newest new scan and, with 'fit + add', fit it and add it to the
         batch results: estimated first with 'auto estimate' (or without a model),
@@ -84,7 +155,10 @@ class FollowMixin:
         if not self.path:
             return
         before = {_key(s) for s in self.scans if not getattr(s, "pending", False)}
-        if self.folder_mode:
+        if getattr(self, "db_source", None):
+            if not self.update_database():
+                return
+        elif self.folder_mode:
             if not self.update_folder():
                 return
         else:
@@ -106,7 +180,13 @@ class FollowMixin:
         finally:
             self._no_auto = False
         msg = f"New scan {self.scan.name}"
-        if self.var_follow_fit.get() and self.x is not None:
+        if not getattr(self.scan, "done", True):  # a run still going: shown live
+            if self.x is None:
+                msg += ": no points yet"
+            if self.var_follow_fit.get():
+                msg += ("; " if self.x is None else ": ") + \
+                    "shown as it is measured, fitted and added when it ends"
+        elif self.var_follow_fit.get() and self.x is not None:
             if self.var_auto_est.get() or not self.model.peaks:
                 self.estimate(quiet=True)
             res = self.do_fit(quiet=True) if self.model.peaks else None
@@ -120,5 +200,7 @@ class FollowMixin:
     def follow_changed(self, on):
         """Follow switched on or off: the current state is the reference."""
         self._follow_retry = {}
+        self._live_sig = None
+        self._beats = 0
         self._follow_sig = self.file_signature() if on and self.path and not self.folder_mode \
             else None

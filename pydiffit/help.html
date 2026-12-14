@@ -129,7 +129,8 @@ python -m pip install -e .               # optional: a 'pydiffit' command
 
 <h2 id="quick">Quick start</h2>
 <ol>
-  <li><b>Open</b> a file (SPEC, ASCII, NeXus) or a folder of HDF5/FIO scans; one scan file opens its folder.</li>
+  <li><b>Open</b> a file (SPEC, ASCII, NeXus) or a folder of HDF5/FIO scans; one scan file opens its folder.
+      <i>Database...</i> lists the beamline's experiments (<a href="#database">below</a>).</li>
   <li><b>Pick a scan.</b> X, Y and monitor are preset; change them in the dropdowns.</li>
   <li><b>Estimate</b> with a peak type and N = 0 (found automatically).</li>
   <li><b>FIT</b> (<kbd>Ctrl</kbd>+<kbd>F</kbd>); results in the parameter table and report.</li>
@@ -145,9 +146,24 @@ python -m pip install -e .               # optional: a 'pydiffit' command
 <ul>
   <li>Large folders open at once; files are read in the background, a selected scan right away. Files still being
       written show <i>(no data yet)</i>; empty and non-scan files are left out.</li>
-  <li><i>Reload</i> (<kbd>Ctrl</kbd>+<kbd>R</kbd>) adds new scans. <i>Follow new scans</i> checks every 3 s and
-      shows each new scan; with <i>fit + add to results</i> it is fitted (estimated first with <i>auto estimate</i>,
-      otherwise from the current model) and added to the batch results.</li>
+  <li><i>Reload</i> (<kbd>Ctrl</kbd>+<kbd>R</kbd>) adds new scans. <i>Follow new scans</i> checks every 3 s, shows
+      each new scan and re-reads the shown one when its file changes; with <i>fit + add to results</i> it is fitted
+      (estimated first with <i>auto estimate</i>, otherwise from the current model) and added to the batch results.</li>
+</ul>
+<h3 id="database">Experiments from the beamline database (APS POLAR)</h3>
+<p><i>Database...</i> (<kbd>Ctrl</kbd>+<kbd>D</kbd>) lists the experiment folders of the Bluesky database for a time
+span, newest first, with a filter; <i>Open</i> loads one.</p>
+<ul>
+  <li>Runs come from the database: every counter, detector statistic, motor and the baseline, named as from their
+      files, so sessions and batch results work either way. Detector images stay in the files (opened where the
+      folder is reachable; unreachable folders are grey). <i>open from: folder if reachable</i> prefers the files.</li>
+  <li>The whole list, with colours, appears at once. <i>Reload</i> and <i>Follow new scans</i> ask the database; a
+      running run is shown point by point (<code>(12/31 pts)  (running)</code>) and fitted once it ends.</li>
+  <li>Runs without an experiment are listed by day (type e.g. <code>2024-11</code> in the filter).</li>
+  <li>If the database does not answer, a reachable folder opens from its files; Follow waits 30 s before asking
+      again.</li>
+  <li><i>catalogue</i>: the MongoDB catalogues in <code>~/.local/share/intake/*.yml</code> (or
+      <code>PYDIFFIT_MONGO_URI</code>) and tiled profiles. Needs <code>pymongo&lt;4.17</code>. Read only.</li>
 </ul>
 <h3 id="spec">SPEC files</h3>
 <p>SPEC files and Bluesky <code>.dat</code> files, one scan per <code>#S</code>, recognized by content. Aborted scans

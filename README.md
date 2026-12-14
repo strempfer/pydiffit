@@ -39,7 +39,8 @@ display (Qt ≥ 6.5 needs `libxcb-cursor0`).
 * Batch fits of scan series with peak matching; results plotted against scan number,
   temperature or any metadata; simultaneous fits with shared parameters; procedures
   repeated without the window (`pydiffit --run`).
-* Large scan folders open at once; *Follow new scans* during the experiment.
+* Large scan folders open at once, or experiments straight from the beamline's Bluesky
+  database; *Follow new scans* during the experiment.
 * PAD (Eiger, Lambda) and Vortex ROIs re-summed from the detector files; dichro scans as
   XMCD; absorption from fluorescence; Stokes parameters.
 * `pydiffit.nb` for Jupyter notebooks and scripts; *Ask Claude* for plain-language
