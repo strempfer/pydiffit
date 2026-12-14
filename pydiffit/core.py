@@ -1564,6 +1564,13 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
             self.set_status(f"{os.path.basename(self.scan.path)}: no data (yet)")
             return
         scan = self.scans[sel[0]]
+        if not scan.labels():  # a run of the database before its first point
+            self.scan = scan
+            self.x = self.y = self.e = self.counts = None
+            self._overlay = []
+            self.redraw()
+            self.set_status(f"{scan.name}: no points yet")
+            return
         # 'use ROI': re-sum the detector frames into eiger_roi before the column
         # lists are built, so it is offered and can be picked like any column.
         # Every route that shows a scan comes through here, the batch loop too.

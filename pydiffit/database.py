@@ -14,12 +14,17 @@ Any databroker catalogue of the normalized MongoDB kind can be used: they are
 listed from the catalogue files the beamline computers already have
 (``~/.local/share/intake/*.yml``) and chosen by name; pydiffit itself never
 stores an address.  It needs ``pymongo`` (optional), not databroker.  Only reads.
+Where a beamline serves its runs through tiled instead, its tiled profiles are
+offered too and read through tiledsource.TiledRuns.
 """
 
 import os
 import re
 import sys
 import time
+
+from . import tiledsource
+from .tiledsource import TiledRuns
 
 DEFAULT_CATALOG = "4id_polar"
 CONNECT_TIMEOUT_MS = 5000
@@ -75,7 +80,8 @@ ENV_URI = "PYDIFFIT_MONGO_URI"
 
 def catalog_names():
     """The catalogues there are to choose from: every MongoDB catalogue of the
-    catalogue files, or only the address in PYDIFFIT_MONGO_URI if that is set."""
+    catalogue files, then the tiled profiles; or only the address in
+    PYDIFFIT_MONGO_URI if that is set."""
     if os.environ.get(ENV_URI):
         return [ENV_URI]
     names = []
@@ -85,7 +91,7 @@ def catalog_names():
                 names += catalog_names_in(f.read())
         except OSError:
             continue
-    return list(dict.fromkeys(names))
+    return list(dict.fromkeys(names + tiledsource.profile_names()))
 
 
 def default_catalog(preferred=None):
@@ -146,18 +152,28 @@ def no_catalog_text(name=None):
             f"{', '.join(catalog_files()) or 'no catalogue files'}).\n\n"
             "Beamline computers have their catalogues in ~/.local/share/intake/"
             "databroker_catalogs.yml: copy the entry of the beamline there (its "
-            f"metadatastore_db address), or give the address in {ENV_URI}.")
+            f"metadatastore_db address), or give the address in {ENV_URI}.  "
+            "A beamline that serves its runs through tiled: put its tiled "
+            "profile in ~/.config/tiled/profiles/.")
 
 
 def run_starts(name=DEFAULT_CATALOG, uri=None):
     """The run-start collection of catalogue ``name`` (pymongo).  Raises
     RuntimeError with what to do when pymongo or the catalogue is missing or
-    the database cannot be reached."""
+    the database cannot be reached.  A tiled profile of that name, where no
+    catalogue file gives a MongoDB address: a TiledRuns in its place."""
+    uri = uri or find_uri(name)
+    if not uri and name in tiledsource.profile_names():
+        try:
+            return TiledRuns(name)
+        except RuntimeError:
+            raise
+        except Exception as exc:  # unreachable server, refused login, ...
+            raise read_error(exc) from exc
     try:
         import pymongo
     except ImportError as exc:
         raise RuntimeError(PYMONGO_HINT) from exc
-    uri = uri or find_uri(name)
     if not uri:
         raise RuntimeError(no_catalog_text(name))
     client = pymongo.MongoClient(uri, serverSelectionTimeoutMS=CONNECT_TIMEOUT_MS,
@@ -174,7 +190,15 @@ def experiments(collection, since=None, until=None):
     seconds; None: open), newest first, as dicts: name, path, runs, first and
     last (epoch seconds), scan_lo, scan_hi, esaf, proposal, samples (up to a
     few).  Grouped by the database itself, so one round trip; only runs that
-    record an experiment."""
+    record an experiment (from tiled: no rows by day)."""
+    if isinstance(collection, TiledRuns):
+        try:
+            rows = collection.experiments(since, until)
+        except Exception as exc:
+            raise read_error(exc) from exc
+        rows = [experiment_row(r) for r in rows]
+        rows.sort(key=lambda r: r["last"] or 0, reverse=True)
+        return rows
     match = {"experiment_name": {"$exists": True, "$nin": [None, ""]},
              "experiment_path": {"$exists": True, "$nin": [None, ""]}}
     if since is not None or until is not None:
@@ -279,14 +303,21 @@ class FolderListings(dict):
 
 
 def database_of(collection):
-    """The database a run-start collection belongs to."""
-    return collection.database
+    """The database a run-start collection belongs to (a TiledRuns: itself)."""
+    return collection if isinstance(collection, TiledRuns) else collection.database
 
 
 def runs(collection, path, name=None, since=None):
     """The start documents of an experiment folder (its ``experiment_path``, as
     listed by ``experiments``; the name too if given), oldest first, with
     START_FIELDS only; ``since``: only runs started after (epoch seconds)."""
+    if isinstance(collection, TiledRuns):
+        if path.startswith(DAY):
+            return []  # tiled lists no runs by day
+        try:
+            return [st for st, _sp in collection.runs(path, name, since, START_FIELDS)]
+        except Exception as exc:
+            raise read_error(exc) from exc
     if path.startswith(DAY):  # the runs of a day that record no experiment
         t0, t1 = day_span(path)
         query = {"experiment_path": {"$in": [None, ""]}, "time": {"$gte": t0, "$lt": t1}}
@@ -307,6 +338,8 @@ def runs(collection, path, name=None, since=None):
 
 def stops(db, uids):
     """uid -> stop document (exit_status, num_events) for those runs that ended."""
+    if isinstance(db, TiledRuns):
+        return db.stops(uids)
     out = {}
     for doc in db["run_stop"].find({"run_start": {"$in": list(uids)}},
                                    {"_id": 0, "run_start": 1, "exit_status": 1,
@@ -326,6 +359,8 @@ def _number(v):
 def stream(db, uid, name):
     """The events of stream ``name`` of run ``uid``: (seq_nums, {key: values}) with
     the numeric scalar keys only, in measurement order; ([], {}) without events."""
+    if isinstance(db, TiledRuns):
+        return db.stream(uid, name)
     descs = [d["uid"] for d in db["event_descriptor"].find(
         {"run_start": uid, "name": name}, {"_id": 0, "uid": 1})]
     if not descs:
@@ -502,6 +537,34 @@ class LazyDBScan:
         if self.default_mon and self.default_mon not in cols:
             self.default_mon = ""
 
+    def points(self):
+        """Points read so far (0 before the data are read)."""
+        cols = self._columns or {}
+        return len(next(iter(cols.values()))) if cols else 0
+
+    def progress(self):
+        """(points measured so far, stop document or None) of a running run:
+        two small queries, for following it point by point."""
+        db = self.db
+        if isinstance(db, TiledRuns):
+            return db.progress(self.uid)
+        if not hasattr(self, "_descs"):
+            self._descs = [d["uid"] for d in db["event_descriptor"].find(
+                {"run_start": self.uid, "name": "primary"}, {"_id": 0, "uid": 1})]
+        if not self._descs:  # the stream starts with the first point
+            del self._descs
+            n = 0
+        else:
+            n = db["event"].count_documents({"descriptor": {"$in": self._descs}})
+        stop = db["run_stop"].find_one({"run_start": self.uid},
+                                       {"_id": 0, "run_start": 1, "exit_status": 1,
+                                        "num_events": 1})
+        return n, stop
+
+    def relabel(self, npts):
+        """The list label of a running run with the points measured so far."""
+        self.name = run_label(self.start, npts) + "  (running)"
+
     def forget(self):
         """Read the data again when next used (a run that was still going)."""
         self._columns = None
@@ -558,6 +621,8 @@ def file_detectors(db, uids):
     keeps in files of their own (``external`` in the descriptor: images,
     spectra).  One aggregation for all runs, the names picked out on the server
     (0.4 s for 450 runs)."""
+    if isinstance(db, TiledRuns):
+        return db.file_detectors(uids)
     out = {}
     for doc in db["event_descriptor"].aggregate([
             {"$match": {"run_start": {"$in": list(uids)}, "name": "primary"}},

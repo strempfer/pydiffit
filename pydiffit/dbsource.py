@@ -127,9 +127,10 @@ class DatabaseMixin:
 
     def update_database(self):
         """Follow new scans from the database: runs started since the newest one
-        listed, and those listed as running that have ended (they take their final
-        name, with all their points).  A new run is added once it has ended, as a
-        scan file is once written.  Returns True if anything changed."""
+        listed -- also while they are going, shown point by point (follow_live) --
+        and those listed as running that have ended (they take their final name,
+        with all their points, and count as new: shown, and fitted with 'fit +
+        add').  Returns True if anything changed."""
         src = self.db_source
         try:
             coll = self.db_collection(src.get("catalog"))
@@ -157,11 +158,11 @@ class DatabaseMixin:
                 del self.scans[i]
                 self.lst.remove(i)
                 changed = True
-            # runs started since the newest listed; those still going come again
-            # on the next ticks, until they end
+            # runs started since the newest listed, also those still going: they
+            # are shown as they are measured (follow_live), fitted when they end
             known = {s.uid for s in listed}
             for sc in database.experiment_scans(coll, src["path"], src.get("name"), since=last):
-                if sc.done and sc.uid not in known:
+                if sc.uid not in known:
                     self.scans.append(sc)
                     self.lst.insert(END, sc.name)
                     self.mark_frames(END, sc)

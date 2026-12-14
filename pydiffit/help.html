@@ -161,7 +161,8 @@ any one of them, lists the folder:</p>
       as the network storage makes each file's first read wait: some 5&nbsp;ms a scan instead of 35&nbsp;ms. Files still being written show <i>(no data yet)</i>; files
       without data (aborted scans) and other files are left out &mdash; open SPEC files with <i>Open file...</i>.</li>
   <li><i>Reload</i> (<kbd>Cmd</kbd>+<kbd>R</kbd>) picks up new scans and keeps the selection.</li>
-  <li><i>Follow new scans</i> checks every 3 s and shows each new scan. With <i>fit + add to results</i> it is also
+  <li><i>Follow new scans</i> checks every 3 s and shows each new scan; the scan shown is read again within a second
+      when its file changes on disk. With <i>fit + add to results</i> it is also
       fitted (estimated first with <i>auto estimate</i>, otherwise from the current model) and added to the batch
       results.</li>
 </ul>
@@ -185,7 +186,10 @@ newest first: experiment, folder, number of runs, scan numbers, last run and sam
       for detector files, from what the database records (each file looked up in a listing of its detector folder,
       no file opened). A folder's files are read in the background instead, a few seconds for hundreds of scans. Where the files are reachable, the PAD and spectra windows open them for
       scans from the database too.</li>
-  <li><i>Reload</i> and <i>Follow new scans</i> ask the database; a new run is shown once it has ended.</li>
+  <li><i>Reload</i> and <i>Follow new scans</i> ask the database. With <i>Follow new scans</i> a new run is shown as
+      soon as it starts, and the run shown gets its new points every second, its label counting them
+      (<code>(12/31 pts)  (running)</code>); columns, fit range and model stay. <i>fit + add to results</i> fits
+      it and adds it once it has ended.</li>
   <li>Runs that record no experiment (other beamlines, POLAR before 2025-04) are listed by day,
       <i>(no experiment)</i>; type a date such as <code>2024-11</code> into the filter to find them.</li>
   <li><i>catalogue</i> chooses the database: every databroker catalogue of this computer that names a MongoDB

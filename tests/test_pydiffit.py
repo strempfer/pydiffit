@@ -4397,6 +4397,13 @@ class _FakeCollection:
                  "ext": [v["object_name"] for v in d.get("data_keys", {}).values()
                          if v.get("external")]} for d in docs]
 
+    def count_documents(self, query):
+        return len(self.find(query))
+
+    def find_one(self, query, projection=None):
+        got = self.find(query)
+        return got[0] if got else None
+
     def find(self, query, projection=None, sort=None):
         out = [d for d in self.docs if self._match(d, query)]
         if sort:
@@ -4439,10 +4446,138 @@ def _fake_run(db, k, path="/gdata/x/exp_26-3/data/lineup", ended=True, npts=11):
     return start
 
 
+class _FakeTiledValues(list):
+    def first(self):
+        return self[0]
+
+
+class _FakeTiledStream:
+    def __init__(self, descs, events):
+        self.metadata = {"descriptors": descs}
+        self.events = events
+
+    def read(self):
+        import xarray as xr
+
+        keys = list(dict.fromkeys(k for ev in self.events for k in ev["data"]))
+        return xr.Dataset({k: ("time", [ev["data"].get(k) for ev in self.events])
+                           for k in keys})
+
+
+class _FakeTiledRun:
+    def __init__(self, start, stop, streams):
+        self.metadata = {"start": start, "stop": stop}
+        self.streams = streams
+
+    def __getitem__(self, name):
+        return self.streams[name]
+
+
+class _FakeTiledNode:
+    """A tiled catalogue of runs as far as tiledsource uses one: Eq and TimeRange
+    searches, distinct, values(), lookup by uid."""
+
+    def __init__(self, runs):
+        self.runs = sorted(runs, key=lambda r: r.metadata["start"]["time"])
+
+    @classmethod
+    def from_db(cls, db):
+        runs = []
+        for st in db["run_start"].docs:
+            uid = st["uid"]
+            stop = next((d for d in db["run_stop"].docs if d["run_start"] == uid), None)
+            streams = {}
+            for d in db["event_descriptor"].docs:
+                if d["run_start"] == uid:
+                    evs = sorted((e for e in db["event"].docs if e["descriptor"] == d["uid"]),
+                                 key=lambda e: e["time"])
+                    streams[d["name"]] = _FakeTiledStream([d], evs)
+            runs.append(_FakeTiledRun(dict(st), stop, streams))
+        return cls(runs)
+
+    def search(self, q):
+        def ok(run):
+            st = run.metadata["start"]
+            if type(q).__name__ == "TimeRange":
+                return (q.since is None or st["time"] >= q.since) and \
+                    (q.until is None or st["time"] < q.until)
+            return st.get(q.key[len("start."):]) == q.value
+        return _FakeTiledNode([r for r in self.runs if ok(r)])
+
+    def distinct(self, key, counts=False):
+        n = {}
+        for r in self.runs:
+            v = r.metadata["start"].get(key[len("start."):])
+            n[v] = n.get(v, 0) + 1
+        return {"metadata": {key: [{"value": v, "count": c} for v, c in n.items()]}}
+
+    def values(self):
+        return _FakeTiledValues(self.runs)
+
+    def __getitem__(self, uid):
+        for r in self.runs:
+            if r.metadata["start"]["uid"] == uid:
+                return r
+        raise KeyError(uid)
+
+
+def test_database_from_tiled(monkeypatch):
+    """A tiled profile stands in where no catalogue file gives a MongoDB address:
+    listed with the catalogues, its experiments and runs read as from MongoDB."""
+    pytest.importorskip("tiled.client")
+    pytest.importorskip("bluesky_tiled_plugins")
+    pytest.importorskip("xarray")
+    import tiled.client
+
+    from pydiffit import database, tiledsource
+
+    db = _FakeDB()
+    for k in (1, 2):
+        _fake_run(db, k)
+    _fake_run(db, 3, ended=False, npts=5)
+    _fake_run(db, 4, path="/gdata/x/exp_26-3/data/other")
+    db["run_start"].docs[-1]["sample"] = "Co"
+    cat = _FakeTiledNode.from_db(db)
+    monkeypatch.setattr(database, "catalog_files", lambda: [])
+    monkeypatch.delenv(database.ENV_URI, raising=False)
+    monkeypatch.setattr(tiledsource, "profile_names", lambda: ["polar_tiled"])
+    monkeypatch.setattr(tiled.client, "from_profile", lambda name: {"raw": cat})
+    assert database.catalog_names() == ["polar_tiled"]
+    coll = database.run_starts("polar_tiled")
+    assert isinstance(coll, tiledsource.TiledRuns) and coll.cat is cat
+
+    rows = database.experiments(coll)
+    assert [(r["path"].rsplit("/", 1)[1], r["runs"]) for r in rows] == [("other", 1),
+                                                                        ("lineup", 3)]
+    lineup = rows[1]
+    assert (lineup["first"], lineup["last"], lineup["scan_lo"], lineup["scan_hi"]) == \
+        (1001.0, 1003.0, 1, 3)
+    assert lineup["name"] == "exp_26-3" and lineup["samples"] == ["Fe"]
+    assert [r["path"] for r in database.experiments(coll, since=1003.5)] == \
+        ["/gdata/x/exp_26-3/data/other"]
+
+    scans = database.experiment_scans(coll, lineup["path"])
+    assert [s.name for s in scans] == ["scan_000001  scan energy  (11 pts)",
+                                       "scan_000002  scan energy  (11 pts)",
+                                       "scan_000003  scan energy  (5 pts)  (running)"]
+    s = scans[0]
+    assert sorted(s.columns) == ["I0", "energy"] and len(s.columns["energy"]) == 11
+    assert s.meta["md:lakeshore_temp"] == pytest.approx(10.2)
+    assert s.file_detectors == ("lamb",)
+    assert scans[2].progress() == (5, None)
+    assert [s.uid for s in database.experiment_scans(coll, lineup["path"], since=1001.5)] \
+        == ["run2", "run3"]
+    cat["run3"].metadata["stop"] = {"run_start": "run3", "exit_status": "success",
+                                    "num_events": {"primary": 5}}
+    assert list(database.stopped(coll, ["run2", "run3"])) == ["run2", "run3"]
+    assert database.experiment_scans(coll, "day:2024-03-05") == []
+
+
 def test_database_catalog_address(tmp_path, monkeypatch):
     """The address is read from the databroker catalogue by hand (no PyYAML),
     skipping commented lines and stopping at the next entry."""
-    from pydiffit import database
+    from pydiffit import database, tiledsource
+    monkeypatch.setattr(tiledsource, "profile_names", lambda: [])
 
     text = """sources:
   4id_polar:
@@ -4588,17 +4723,37 @@ def test_database_experiment_in_window(monkeypatch, tmp_path):
         w.reload()
         assert len(w.scans) == 3 and w.scans.index(w.scan) == 1
         w.var_follow.set(True)
+        w.var_follow_fit.set(True)  # fit + add: only once a run has ended
         w.follow_tick()  # nothing new
         assert w.scans.index(w.scan) == 1
         _fake_run(db, 4, path, ended=False)
-        w.follow_tick()  # still going: not yet
-        assert len(w.scans) == 3
+        ev4 = [e for e in db["event"].docs if e["descriptor"] == "run4p"]
+        db["event"].docs = [e for e in db["event"].docs if e["descriptor"] != "run4p"]
+        w.follow_tick()  # a run started: shown at once, before its first point
+        assert len(w.scans) == 4 and w.scan is w.scans[3] and w.x is None
+        assert "no points yet" in w.status_text() and "fitted and added when it ends" \
+            in w.status_text()
+        db["event"].docs += ev4[:5]
+        w.follow_live()  # the scan shown, point by point
+        assert len(w.x) == 5 and w.scans[3].name.endswith("(5/11 pts)  (running)")
+        assert w.results_window is None  # not fitted while it goes on
+        w.cb["mon"].set("<none>")  # chosen by hand: kept while the run goes on
+        w.column_chosen("mon")
+        db["event"].docs += ev4[5:]
+        w.follow_heartbeat()  # beat 1 of 3: the scan shown only
+        assert len(w.x) == 11 and w.cb["mon"].get() == "<none>"
         for uid in ("run3", "run4"):
             db["run_stop"].docs.append({"run_start": uid, "exit_status": "success",
                                         "num_events": {"primary": 11}})
-        w.follow_tick()
+        w.follow_live()  # it has ended: in its final place
         assert [s.name.split()[0] for s in w.scans] == [f"scan_{k:06d}" for k in (1, 2, 3, 4)]
-        assert "(running)" not in w.scans[2].name and w.scans.index(w.scan) == 3
+        assert not any("(running)" in s.name for s in w.scans)
+        assert w.scans.index(w.scan) == 3 and len(w.x) == 11
+        # fitted and added now that it has ended (the newest new scan, as always)
+        rows = w.results_window.raw_rows
+        assert [r["scan"].split()[0] for r in rows][-1] == "scan_000004"
+        assert "added to the batch results" in w.status_text()
+        w.var_follow_fit.set(False)
         w.var_follow.set(False)
         w.show_scan_index(1)
         p = tmp_path / "s.json"
@@ -4629,3 +4784,36 @@ def test_prefetch_reads_ahead_and_stops(tmp_path):
     ex = readers.prefetch(paths)
     ex.shutdown(wait=True)  # all read without errors
     assert len(readers.read_folder(str(tmp_path))) == 0  # no HDF5: all skipped, no hang
+
+
+def test_follow_rereads_the_shown_file_when_it_changes(monkeypatch, tmp_path):
+    """With Follow new scans the scan shown is read again once its file changed
+    on disk (checked every second), as the same scan: the columns picked stay."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    for k in (1, 2):
+        _bluesky_file(tmp_path / f"scan_{k:06d}_master.hdf", "huber_euler_mu", 21, 10.0 * k)
+    w = make_app()
+    try:
+        w.open_folder(str(tmp_path))
+        while w.pending_count():
+            w._qapp.processEvents()
+        w.show_scan_index(1)
+        assert len(w.x) == 21
+        w.var_follow.set(True)
+        w.follow_live()  # first look: the reference
+        w.follow_live()  # unchanged
+        assert len(w.x) == 21
+        time.sleep(0.01)
+        _bluesky_file(tmp_path / "scan_000002_master.hdf", "huber_euler_mu", 41, 20.0)
+        w.follow_live()
+        assert len(w.x) == 41 and w.scans.index(w.scan) == 1 and len(w.scans) == 2
+        w.var_follow.set(False)
+    finally:
+        w.close()

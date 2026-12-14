@@ -914,15 +914,17 @@ class App(Core, W.QMainWindow):
                                     "folders are out of reach"),
                          button("Reload", self.reload)))
         fol = W.QCheckBox("Follow new scans")
-        fol.setToolTip("check the file or folder every 3 s; show each new scan")
+        fol.setToolTip("check the file, folder or database every 3 s and show each new "
+                       "scan; the scan shown is updated every second (a run still going "
+                       "point by point, a file when it changed on disk)")
         fit = W.QCheckBox("fit + add to results")
         fit.setToolTip("fit each new scan and add it to the batch results; with 'auto "
                        "estimate' (fit panel) it is estimated first, else fitted from the "
                        "current model")
         self.var_follow, self.var_follow_fit = CheckVar(fol), CheckVar(fit)
         self._follow_timer = QtCore.QTimer(self)
-        self._follow_timer.setInterval(3000)
-        self._follow_timer.timeout.connect(self.follow_tick)
+        self._follow_timer.setInterval(1000)  # the scan shown: every second; new scans: 3 s
+        self._follow_timer.timeout.connect(self.follow_heartbeat)
         fol.toggled.connect(lambda on: (self._follow_timer.start() if on
                                         else self._follow_timer.stop(), self.follow_changed(on)))
         L.addWidget(hbox(fol, fit))
