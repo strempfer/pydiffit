@@ -4785,6 +4785,144 @@ def test_database_experiment_in_window(monkeypatch, tmp_path):
         w.close()
 
 
+class _DeadCollection:
+    """A run-start collection whose server does not answer."""
+
+    calls = 0
+
+    def __getattr__(self, name):
+        def fail(*a, **k):
+            type(self).calls += 1
+            raise ConnectionError("server not reachable")
+        return fail
+
+
+def test_database_bad_address_is_a_message(monkeypatch):
+    """A malformed address gives the RuntimeError the windows show, not a crash."""
+    pytest.importorskip("pymongo")
+    from pydiffit import database
+
+    monkeypatch.setenv(database.ENV_URI, "mongodb://bad uri:xx/")
+    with pytest.raises(RuntimeError, match="could not be read"):
+        database.run_starts(database.ENV_URI)
+
+
+def test_database_down_folder_instead(monkeypatch, tmp_path):
+    """The database does not answer but the folder is here: its files are
+    opened instead, with a note, no error dialog."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    for k in (1, 2):
+        _bluesky_file(tmp_path / f"scan_{k:06d}_master.hdf", "energy", 11, 10.0)
+    w = make_app()
+
+    def down(catalog=None):
+        raise RuntimeError("The database could not be read: server not reachable")
+
+    monkeypatch.setattr(w, "db_collection", down)
+    try:
+        w.open_experiment(str(tmp_path), "exp", from_db=True)
+        while w.pending_count():
+            w._qapp.processEvents()
+        assert w.db_source is None and len(w.scans) == 2
+        # a day of runs has no folder: the message as before (quiet: the status)
+        w.open_experiment("day:2026-12-01", from_db=True, quiet=True)
+        assert "server not reachable" in w.status_text()
+    finally:
+        w.close()
+
+
+def test_database_follow_backs_off_and_says_why(monkeypatch, tmp_path):
+    """Follow leaves a database that stopped answering alone for a while (every
+    attempt would freeze the window for the timeout) and tries again after;
+    a run whose data could not be read says why, not 'no points yet'."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core, dbsource
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    db = _FakeDB()
+    path = str(tmp_path / "gone" / "lineup")
+    for k in (1, 2):
+        _fake_run(db, k, path)
+    w = make_app()
+    monkeypatch.setattr(w, "db_collection", lambda catalog=None: db["run_start"])
+    now = [1000.0]
+    monkeypatch.setattr(dbsource.time, "monotonic", lambda: now[0])
+    try:
+        w.open_experiment(path, "exp_26-3")
+        assert len(w.scans) == 2
+        # the shown run read again while the server is gone
+        dead = _DeadCollection()
+        w.scans[0].db = dead
+        w.scans[0].forget()
+        w.show_scan_index(0)
+        assert "could not be read" in w.status_text() and "no points yet" not in w.status_text()
+        assert "Reload tries again" in w.status_text()
+        # Follow: the first look fails, then the database is left alone
+        tries = []
+
+        def gone(catalog=None):
+            tries.append(1)
+            raise RuntimeError("The database could not be read: server not reachable")
+
+        monkeypatch.setattr(w, "db_collection", gone)
+        w.var_follow.set(True)
+        for _ in range(3):
+            w.follow_heartbeat()  # the 3rd beat looks for new runs
+        assert len(tries) == 1 and "next try in 30 s" in w.status_text()
+        for _ in range(9):
+            w.follow_heartbeat()
+        assert len(tries) == 1 and "not reachable" in w.status_text()
+        now[0] += 31
+        for _ in range(3):
+            w.follow_heartbeat()
+        assert len(tries) == 2
+        # back again: answered, Follow asks every few seconds as before
+        monkeypatch.setattr(w, "db_collection", lambda catalog=None: db["run_start"])
+        now[0] += 31
+        for _ in range(3):
+            w.follow_heartbeat()
+        assert not w.db_waiting()
+        w.var_follow.set(False)
+    finally:
+        w.close()
+
+
+def test_database_runs_bring_the_phase_retarder(monkeypatch):
+    """Runs are read with session_state.pr_setup only (not the scan settings), so a
+    dichro run of the database knows its helicities as its master file does."""
+    from pydiffit import database
+    from pydiffit.dichro import pattern
+
+    db = _FakeDB()
+    st = _fake_run(db, 1, npts=12)
+    st["hints"]["polarization"] = "dichro"
+    st["hints"]["detectors"] = ["I0"]
+    st["num_points"] = 3
+    st["session_state"] = {"pr_setup": {"positioner": "pr2_pzt_localdc"}, "qxscan": {}}
+    for i, ev in enumerate(e for e in db["event"].docs if e["descriptor"] == "run1p"):
+        ev["data"]["pr2_pzt_localdc"] = 19.7 if i % 4 in (0, 3) else 10.3
+    seen = []
+    find = db["run_start"].find
+    monkeypatch.setattr(db["run_start"], "find",
+                        lambda q, proj=None, sort=None: seen.append(proj) or find(q, proj, sort))
+    (sc,) = database.experiment_scans(db["run_start"], st["experiment_path"])
+    assert seen[0].get(database.SESSION_FIELD) == 1 and "session_state" not in seen[0]
+    assert sc.meta["pol_positioner"] == "pr2_pzt_localdc" and pattern(sc) == "+--+"
+    x, y, e = get_xy(sc, "energy", "I0", "")
+    assert len(x) == 3
+
+
 def test_prefetch_reads_ahead_and_stops(tmp_path):
     """The masters' first bytes are read in threads ahead of the folder fill;
     a prefetch can be stopped, and a missing file does no harm."""

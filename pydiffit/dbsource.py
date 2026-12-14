@@ -9,8 +9,11 @@ the database instead of the folder.
 """
 
 import os
+import time
 
 from . import database
+
+DB_RETRY_S = 30  # Follow: after a failed read, the database is asked again only after this
 from .common import END, messagebox
 
 
@@ -30,6 +33,21 @@ class DatabaseMixin:
         if catalog not in cache:
             cache[catalog] = database.run_starts(catalog)
         return cache[catalog]
+
+    def db_failed(self, exc):
+        """Follow could not read the database: leave it alone for DB_RETRY_S, as
+        every attempt waits for the connection timeout with the window frozen."""
+        self._db_down_until = time.monotonic() + DB_RETRY_S
+        self.set_status(f"Follow: {exc}  (next try in {DB_RETRY_S} s)")
+
+    def db_waiting(self):
+        """True while Follow leaves an unreachable database alone (db_failed);
+        the status says how long."""
+        left = self.__dict__.get("_db_down_until", 0) - time.monotonic()
+        if left <= 0:
+            return False
+        self.set_status(f"Follow: the database is not reachable, next try in {left:.0f} s")
+        return True
 
     def db_catalog(self):
         """The catalogue chosen last, else POLAR's, else the first there is."""
@@ -78,11 +96,19 @@ class DatabaseMixin:
         try:
             scans = database.experiment_scans(self.db_collection(catalog), path, name)
         except RuntimeError as exc:
+            if not path.startswith(database.DAY) and os.path.isdir(path):
+                # the database is down, but the folder is here: its files instead
+                self.open_folder(path, select_path=select_path, select_name=select_name,
+                                 quiet=quiet)
+                first = str(exc).splitlines()[0]
+                self.set_status(f"{first}  -- opened the folder's files instead")
+                return
             if quiet:
                 self.set_status(f"Database: {exc}")
             else:
                 messagebox.showerror("Open experiment from database", str(exc))
             return
+        self._db_down_until = 0  # answered: Follow may ask it again
         if not scans:
             if not quiet:
                 messagebox.showinfo("Open experiment from database",
@@ -135,7 +161,7 @@ class DatabaseMixin:
         try:
             coll = self.db_collection(src.get("catalog"))
         except RuntimeError as exc:
-            self.set_status(f"Follow: {exc}")
+            self.db_failed(exc)
             return False
         listed = [s for s in self.scans if isinstance(s, database.LazyDBScan)]
         last = max((s.start.get("time") or 0 for s in listed), default=None)
@@ -168,5 +194,5 @@ class DatabaseMixin:
                     self.mark_frames(END, sc)
                     changed = True
         except RuntimeError as exc:
-            self.set_status(f"Follow: {exc}")
+            self.db_failed(exc)
         return changed

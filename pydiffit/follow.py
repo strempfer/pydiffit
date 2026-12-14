@@ -83,6 +83,8 @@ class FollowMixin:
         """Called by the GUI every second while Follow new scans is on: the scan
         shown is brought up to date every time (follow_live), new scans are
         looked for every FOLLOW_TICK_BEATS-th time (follow_tick)."""
+        if getattr(self, "db_source", None) and self.db_waiting():
+            return  # the database did not answer: not asked again for a while
         n = self.__dict__.get("_beats", 0) + 1
         self._beats = n
         if n % FOLLOW_TICK_BEATS == 0:
@@ -105,8 +107,8 @@ class FollowMixin:
                 return
             try:
                 n, stop = scan.progress()
-            except Exception as exc:  # connection lost: try again next time
-                self.set_status(f"Follow: {exc}")
+            except Exception as exc:  # connection lost: tried again after a while
+                self.db_failed(exc)
                 return
             if stop is not None:
                 self.follow_tick()  # it has ended: in its final place, fitted if asked

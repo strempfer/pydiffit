@@ -97,7 +97,11 @@ class TiledRuns:
             if since is not None and (start.get("time") or 0) <= since:
                 continue  # TimeRange includes 'since'
             if fields:
+                pr = (start.get("session_state") or {}).get("pr_setup") \
+                    if isinstance(start.get("session_state"), dict) else None
                 start = {k: start[k] for k in fields if k in start}
+                if pr:  # as database.SESSION_FIELD: the phase retarder only
+                    start["session_state"] = {"pr_setup": pr}
             out.append((start, md.get("stop") or None))
         out.sort(key=lambda r: r[0].get("time") or 0)
         return out

@@ -177,8 +177,11 @@ def run_starts(name=DEFAULT_CATALOG, uri=None):
         raise RuntimeError(PYMONGO_HINT) from exc
     if not uri:
         raise RuntimeError(no_catalog_text(name))
-    client = pymongo.MongoClient(uri, serverSelectionTimeoutMS=CONNECT_TIMEOUT_MS,
-                                 connectTimeoutMS=CONNECT_TIMEOUT_MS)
+    try:
+        client = pymongo.MongoClient(uri, serverSelectionTimeoutMS=CONNECT_TIMEOUT_MS,
+                                     connectTimeoutMS=CONNECT_TIMEOUT_MS)
+    except Exception as exc:  # a malformed address: ValueError, ConfigurationError, ...
+        raise read_error(exc) from exc
     try:
         db = client.get_default_database()
     except Exception:  # no database named in the address
@@ -286,6 +289,9 @@ START_FIELDS = ("uid", "time", "scan_id", "plan_name", "motors", "detectors", "h
                 "num_points", "master_file_path", "sample", "experiment_name",
                 "experiment_path", "detectors_file_relative_path")
 # (not plan_args: list scans keep all their positions there, 9 MB for 800 runs)
+# of the session state only the phase retarder (the helicity of dichro scans), not
+# the scan settings with their energy lists
+SESSION_FIELD = "session_state.pr_setup"
 
 
 class FolderListings(dict):
@@ -331,8 +337,8 @@ def runs(collection, path, name=None, since=None):
         if since is not None:
             query["time"] = {"$gt": float(since)}
     try:
-        return list(collection.find(query, {k: 1 for k in START_FIELDS} | {"_id": 0},
-                                    sort=[("time", 1)]))
+        return list(collection.find(query, {k: 1 for k in START_FIELDS}
+                                    | {SESSION_FIELD: 1, "_id": 0}, sort=[("time", 1)]))
     except Exception as exc:
         raise read_error(exc) from exc
 
