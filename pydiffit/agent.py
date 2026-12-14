@@ -164,7 +164,7 @@ class GuiTools:
         path = os.path.abspath(os.path.expanduser(path))
         if not os.path.exists(path):
             raise FileNotFoundError(path)
-        kinds = {p: k for k, p in a.settings.get("recent", [])}
+        kinds = {p: k for k, p in a.recent_entries()}
         if kinds.get(path) == "session":
             a.open_session(path)
         else:
@@ -177,7 +177,7 @@ class GuiTools:
         e.g. an experiment or user name."""
         f = filter.lower()
         return [{"kind": k, "path": p, "exists": os.path.exists(p)}
-                for k, p in self.app.settings.get("recent", []) if f in p.lower()]
+                for k, p in self.app.recent_entries() if f in p.lower()]
 
     def list_scans(self, first: Optional[int] = None, last: Optional[int] = None,
                    metadata_filter: str = ""):

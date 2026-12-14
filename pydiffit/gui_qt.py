@@ -721,13 +721,13 @@ class App(Core, W.QMainWindow):
     def update_recent_menu(self):
         m = self.recent_menu
         m.clear()
-        for kind, path in self.settings.get("recent", []):
+        for kind, path in self.recent_entries():
             label = (f"{os.path.basename(path)}/   ({os.path.dirname(path)})" if kind == "folder"
                      else f"{os.path.basename(path)}   ({os.path.dirname(path)})")
             if kind == "session":
                 label = "session: " + label
             self._action(m, label, lambda k=kind, p=path: self.open_recent(k, p))
-        if not self.settings.get("recent"):
+        if not self.recent_entries():
             a = m.addAction("(empty)")
             a.setEnabled(False)
 

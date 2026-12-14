@@ -4619,3 +4619,22 @@ def test_dichro_absorption_needs_xas(tmp_path, monkeypatch):
         assert w.y == pytest.approx((P - M) * np.linspace(1, 2, 5) * 2, rel=1e-3)
     finally:
         w.close()
+
+
+def test_recent_list_with_entries_of_a_newer_version(monkeypatch):
+    """~/.pydiffit.json shared with a newer pydiffit: its 'database' entries (kind,
+    folder, catalogue) are left out of Open recent instead of stopping the start."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import common
+    from pydiffit.agent import GuiTools
+    from pydiffit.gui_qt import make_app
+
+    common.save_settings({"recent": [["database", "/gdata/x/lineup", "4id_polar"],
+                                     ["folder", "/tmp"], ["file", "/tmp/a.spec", "extra"]]})
+    w = make_app()
+    try:
+        assert w.recent_entries() == [("folder", "/tmp"), ("file", "/tmp/a.spec")]
+        assert [r["kind"] for r in GuiTools(w).recent_files()] == ["folder", "file"]
+    finally:
+        w.close()
