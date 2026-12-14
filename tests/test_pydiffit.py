@@ -5288,3 +5288,19 @@ def test_dichro_unpaired_shows_rows_and_no_dialog(tmp_path, monkeypatch):
     finally:
         w.close()
 
+
+
+def test_database_event_stored_twice_is_read_once():
+    """An event in the database twice (same descriptor and seq_num, as in
+    Sohn_26-3 scan 52) gives one row: else every row after it moves by one, and
+    a dichro scan's + - - + groups no longer line up."""
+    from pydiffit import database
+
+    db = _FakeDB()
+    _fake_run(db, 1, npts=5)
+    dup = dict(next(e for e in db["event"].docs if e["seq_num"] == 3
+                    and e["descriptor"] == "run1p"))
+    dup["time"] += 0.5
+    db["event"].docs.append(dup)
+    seq, cols = database.stream(db, "run1", "primary")
+    assert seq == [1, 2, 3, 4, 5] and len(cols["energy"]) == 5

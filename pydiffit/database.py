@@ -372,9 +372,19 @@ def stream(db, uid, name):
         {"run_start": uid, "name": name}, {"_id": 0, "uid": 1})]
     if not descs:
         return [], {}
-    events = list(db["event"].find({"descriptor": {"$in": descs}},
-                                   {"_id": 0, "seq_num": 1, "time": 1, "data": 1},
-                                   sort=[("time", 1)]))
+    found = db["event"].find({"descriptor": {"$in": descs}},
+                             {"_id": 0, "descriptor": 1, "seq_num": 1, "time": 1, "data": 1},
+                             sort=[("time", 1)])
+    # an event can be in the database twice (same descriptor and seq_num, seen in
+    # Sohn_26-3 scan 52): once only, or every row after it moves by one -- and
+    # the helicities of a dichro scan no longer come in groups
+    seen, events = set(), []
+    for ev in found:
+        key = (ev.get("descriptor"), ev.get("seq_num"))
+        if key[1] is not None and key in seen:
+            continue
+        seen.add(key)
+        events.append(ev)
     keys = {}
     for ev in events:
         for k, v in ev["data"].items():

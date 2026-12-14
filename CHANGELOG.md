@@ -6,7 +6,7 @@ credits*) gives the short history; release tags are on
 
 ## Unreleased
 
-dichro scans whose phase retarder angle follows the energy (e.g. `pr3_th` in `list_scan` energy scans) are read again: the helicities are told point by point, from each point's own rows, not from one threshold for the whole scan (0.10.0 could not show them); a dichro scan whose helicities do not repeat in groups shows its rows, with a note; a scan that cannot be shown says why under the columns and in the status bar, with an empty plot, instead of a dialog to close.
+dichro scans whose phase retarder angle follows the energy (e.g. `pr3_th` in `list_scan` energy scans) are read again: the helicities are told point by point, from each point's own rows, not from one threshold for the whole scan (0.10.0 could not show them); a dichro scan whose helicities do not repeat in groups shows its rows, with a note; a scan that cannot be shown says why under the columns and in the status bar, with an empty plot, instead of a dialog to close; an event stored twice in the database is read once (every row after it moved by one).
 
 ## 0.10.0 (Dec 2026)
 
