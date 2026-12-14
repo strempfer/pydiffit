@@ -115,7 +115,7 @@ conda env create -f environment.yml      # once
 conda activate pydiffit
 python -m pip install -e .               # optional: a 'pydiffit' command
 ./pydiffit.sh [file or folder]</pre>
-<p>Update with <code>git pull</code>; <code>git checkout v0.9.9</code> for a release. Without git:
+<p>Update with <code>git pull</code>; <code>git checkout v0.10.0</code> for a release. Without git:
 <i>Code &gt; Download ZIP</i> on GitHub. Without conda:
 <code>python -m pip install -r requirements.txt</code>. One step: <code>conda env create -f environment-git.yml</code>.</p>
 <h3 id="install-optional">Optional packages and checks</h3>
@@ -702,7 +702,7 @@ first column, Y the second.</p>
   <tr><td>Mar 1996</td><td>HASYLAB version DIFFIT 03/96 with xSPECTRA (Thorsten Kracht): FIO reader, AUTO_FIT, FITRES.</td></tr>
   <tr><td>1999–2002</td><td>Jörg Strempfer: SPEC reader (March 1999), ASCII (July 2001), Igor (November 2002).</td></tr>
   <tr><td>Nov 2026</td><td>pydiffit (Jörg Strempfer, Argonne): Python port with Bluesky HDF5, batch fits with peak matching, plots against metadata; 0.4&ndash;0.7: Qt interface, results window, <code>edge</code>, averages, summation, Ask Claude.</td></tr>
-  <tr><td>Dec 2026</td><td>0.8: <a href="#absorption">absorption from fluorescence</a>, GitHub. 0.9: PyPI, <a href="#global">simultaneous fits</a>, <a href="#procedure">procedures</a>, <a href="#images">PAD</a> and <a href="#spectra">Vortex</a> ROIs, Stokes fit, <code>atan</code>, <a href="#xrr"><code>kiessig</code></a>, <a href="#mda">.mda</a>, <code>pydiffit.nb</code>, Windows.</td></tr>
+  <tr><td>Dec 2026</td><td>0.8: <a href="#absorption">absorption from fluorescence</a>, GitHub. 0.9: PyPI, <a href="#global">simultaneous fits</a>, <a href="#procedure">procedures</a>, <a href="#images">PAD</a> and <a href="#spectra">Vortex</a> ROIs, Stokes fit, <code>atan</code>, <a href="#xrr"><code>kiessig</code></a>, <a href="#mda">.mda</a>, <code>pydiffit.nb</code>, Windows. 0.10: experiments from the <a href="#database">Bluesky database</a> and tiled, runs followed point by point, dichro scans (XMCD).</td></tr>
 </table>
 <p>Details: <a href="https://github.com/strempfer/pydiffit/blob/main/CHANGELOG.md">CHANGELOG.md</a>. pydiffit keeps
 DIFFIT's peak definitions, background, resolution and corrections, so results compare with the Fortran program.
