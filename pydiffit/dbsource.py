@@ -9,9 +9,12 @@ the database instead of the folder.
 """
 
 import os
+import time
 
 from . import database
 from .common import END, messagebox
+
+DB_RETRY_S = 30  # Follow: pause after the database failed
 
 
 class DatabaseMixin:
@@ -78,6 +81,13 @@ class DatabaseMixin:
         try:
             scans = database.experiment_scans(self.db_collection(catalog), path, name)
         except RuntimeError as exc:
+            if not path.startswith(database.DAY) and os.path.isdir(path):
+                # no database here: the folder's files instead
+                self.open_folder(path, select_path=select_path, select_name=select_name,
+                                 quiet=quiet)
+                self.set_status(f"Database unavailable, opened the folder: "
+                                f"{str(exc).splitlines()[0]}")
+                return
             if quiet:
                 self.set_status(f"Database: {exc}")
             else:
@@ -132,10 +142,12 @@ class DatabaseMixin:
         with all their points, and count as new: shown, and fitted with 'fit +
         add').  Returns True if anything changed."""
         src = self.db_source
+        if self.db_offline():
+            return False
         try:
             coll = self.db_collection(src.get("catalog"))
         except RuntimeError as exc:
-            self.set_status(f"Follow: {exc}")
+            self.db_failed(exc)
             return False
         listed = [s for s in self.scans if isinstance(s, database.LazyDBScan)]
         last = max((s.start.get("time") or 0 for s in listed), default=None)
@@ -168,5 +180,15 @@ class DatabaseMixin:
                     self.mark_frames(END, sc)
                     changed = True
         except RuntimeError as exc:
-            self.set_status(f"Follow: {exc}")
+            self.db_failed(exc)
         return changed
+
+    def db_failed(self, exc):
+        """Follow: the database did not answer; leave it alone for a while
+        (each try blocks up to the connect timeout)."""
+        self._db_retry_at = time.monotonic() + DB_RETRY_S
+        self.set_status(f"Follow: {str(exc).splitlines()[0]}  (retry in {DB_RETRY_S} s)")
+
+    def db_offline(self):
+        """True while Follow waits to retry the database."""
+        return time.monotonic() < getattr(self, "_db_retry_at", 0)

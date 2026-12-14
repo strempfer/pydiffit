@@ -1574,7 +1574,9 @@ class Core(SessionMixin, FollowMixin, ProcedureMixin, DatabaseMixin):
             self.x = self.y = self.e = self.counts = None
             self._overlay = []
             self.redraw()
-            self.set_status(f"{scan.name}: no points yet")
+            err = scan.meta.get("error") if hasattr(scan, "meta") else None
+            self.set_status(f"{scan.name}: {err.splitlines()[0]}  (Reload retries)" if err
+                            else f"{scan.name}: no points yet")
             return
         # 'use ROI': re-sum the detector frames into eiger_roi before the column
         # lists are built, so it is offered and can be picked like any column.

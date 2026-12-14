@@ -101,12 +101,13 @@ class FollowMixin:
         if i is None:
             return
         if getattr(self, "db_source", None):
-            if getattr(scan, "done", True) or not hasattr(scan, "progress"):
+            if getattr(scan, "done", True) or not hasattr(scan, "progress") \
+                    or self.db_offline():
                 return
             try:
                 n, stop = scan.progress()
-            except Exception as exc:  # connection lost: try again next time
-                self.set_status(f"Follow: {exc}")
+            except Exception as exc:  # connection lost: retried after a pause
+                self.db_failed(exc)
                 return
             if stop is not None:
                 self.follow_tick()  # it has ended: in its final place, fitted if asked

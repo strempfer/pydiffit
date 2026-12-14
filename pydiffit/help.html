@@ -199,6 +199,8 @@ newest first: experiment, folder, number of runs, scan numbers, last run and sam
       <code>PYDIFFIT_MONGO_URI</code> (then that one alone). It needs the optional package <code>pymongo</code>,
       older than 4.17 (newer ones refuse the beamline's MongoDB 4.2):
       <code>pip install "pymongo&lt;4.17"</code>. pydiffit only reads from the database.</li>
+  <li>No database (offline, no <code>pymongo</code>): a reachable folder opens from its files; <i>Follow</i> retries
+      every 30 s.</li>
 </ul>
 <h3 id="spec">SPEC files</h3>
 <p>Files written by SPEC and the <code>.dat</code> files written by Bluesky; each <code>#S</code> block is one scan:</p>

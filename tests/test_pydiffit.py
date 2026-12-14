@@ -4785,6 +4785,36 @@ def test_database_experiment_in_window(monkeypatch, tmp_path):
         w.close()
 
 
+def test_database_unavailable(monkeypatch, tmp_path):
+    """No database: a reachable folder opens from its files; Follow pauses."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    _bluesky_file(tmp_path / "scan_000001_master.hdf", "huber_euler_mu", 41, 10.0)
+    calls = []
+
+    def down(catalog=None):
+        calls.append(1)
+        raise RuntimeError("The database could not be read: timeout")
+
+    w = make_app()
+    monkeypatch.setattr(w, "db_collection", down)
+    try:
+        w.open_experiment(str(tmp_path), "exp", from_db=True)
+        assert w.db_source is None and len(w.scans) == 1
+        assert "Database unavailable" in w.status_text()
+        w.db_source = {"path": str(tmp_path), "catalog": "x"}
+        assert not w.update_database() and "retry in" in w.status_text()
+        assert not w.update_database() and len(calls) == 2  # paused: not asked again
+    finally:
+        w.close()
+
+
 def test_prefetch_reads_ahead_and_stops(tmp_path):
     """The masters' first bytes are read in threads ahead of the folder fill;
     a prefetch can be stopped, and a missing file does no harm."""
