@@ -6,7 +6,7 @@ credits*) gives the short history; release tags are on
 
 ## Unreleased
 
-fits with limits on free parameters are done with scipy's `least_squares`: with lmfit's `leastsq` a fit starting on or just below a limit (e.g. a width at its maximum, handed on from scan to scan in a batch run) stopped at once and returned the start values unchanged as a success, and fits running into a limit could end as failed without errors.
+fits with limits on free parameters are done with scipy's `least_squares`: with lmfit's `leastsq` a fit starting on or just below a limit (e.g. a width at its maximum, handed on from scan to scan in a batch run) stopped at once and returned the start values unchanged as a success, and fits running into a limit could end as failed without errors. Dichro scans (helicity switched at every point, + − − + or + −): *Polarization* shows and fits the XMCD P − M of each point by default, or XAS (P + M)/2, the asymmetry, one helicity or all rows; each row by its own monitor, + where the phase retarder's positioner is high (Bluesky's sign), errors propagated; from HDF5 and SPEC files alike, in batch runs, sessions and procedures, `pol=` in `pydiffit.nb`, `set_polarization` for Claude.
 
 ## 0.9.9 (Dec 2026)
 

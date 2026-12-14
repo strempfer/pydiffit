@@ -17,7 +17,7 @@ from dataclasses import asdict
 from . import __version__
 from .common import NONE, FormDialog, filedialog, messagebox, scan_number
 
-PROC_FIELDS = ("var_norm", "var_wa", "var_wb", "cb_type", "var_nest", "cb_method",
+PROC_FIELDS = ("var_norm", "var_pol", "var_wa", "var_wb", "cb_type", "var_nest", "cb_method",
                "var_maxfev", "var_su_left", "var_su_right",
                "var_use_roi", "var_roi_cx", "var_roi_cy", "var_roi_w", "var_roi_h",
                "var_use_vortex", "var_vortex_lo", "var_vortex_hi", "var_vortex_el")

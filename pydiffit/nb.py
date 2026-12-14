@@ -170,19 +170,23 @@ OPS = {"+": "add (sum)", "add": "add (sum)", "-": "subtract", "subtract": "subtr
        "avg": "average", "average": "average", "append": "append", "add (sum)": "add (sum)"}
 
 
-def _xy(scan, x, y, mon, err, mon_norm):
+def _xy(scan, x, y, mon, err, mon_norm, pol="xmcd"):
     xc, yc = x or scan.default_x, y or scan.default_y
     mc = scan.default_mon if mon is None else (mon or None)
     if err is None and scan.meta.get("error_column") == f"{yc}_err" and f"{yc}_err" in scan.columns:
         err = f"{yc}_err"  # an ROI column brings its errors (as in the window)
-    return get_xy(scan, xc, yc, mc, err or None, mon_norm)
+    return get_xy(scan, xc, yc, mc, err or None, mon_norm, pol=pol)
 
 
 def data(scan, x=None, y=None, mon=None, err=None, xmin=None, xmax=None, mon_norm=1.0,
-         average=None, other=None, op="-", xexpr="x", yexpr="y", avg=0):
+         average=None, other=None, op="-", xexpr="x", yexpr="y", avg=0, pol="xmcd"):
     """x, y, error of a scan as in the window: sorted in x, y divided by the monitor
     (times mon_norm), Poisson errors unless an error column is given (an ROI column
     brings its own).  Default columns: the scan's; mon="" for no monitor.
+    A dichro scan (both helicities at each point, e.g. + - - +) gives one point
+    per group of rows, each row divided by its monitor first: pol="xmcd" (P - M,
+    + where the phase retarder's positioner is high), "xas" ((P + M)/2), "asym",
+    "plus", "minus", or "all" for every row as it is.
 
     Data operations, in the window's order (Data menu):
       average=[s2, s3, ...]  point-by-point average with these scans (Average marked)
@@ -193,14 +197,14 @@ def data(scan, x=None, y=None, mon=None, err=None, xmin=None, xmax=None, mon_nor
                              xexpr="x - 0.05" (errors carried through)
       avg=n                  average adjacent points down to n points
     then the range xmin..xmax on the final x."""
-    xs, ys, es = _xy(scan, x, y, mon, err, mon_norm)
+    xs, ys, es = _xy(scan, x, y, mon, err, mon_norm, pol)
     if average:
-        sets = [(xs, ys, es)] + [_xy(o, x, y, mon, err, mon_norm) for o in average]
+        sets = [(xs, ys, es)] + [_xy(o, x, y, mon, err, mon_norm, pol) for o in average]
         xs, ys, es = average_scans(sets)
     if other is not None:
         if op not in OPS:
             raise ValueError(f"op {op!r}: one of " + ", ".join(sorted(set(OPS))))
-        xs, ys, es = combine((xs, ys, es), _xy(other, x, y, mon, err, mon_norm), OPS[op])
+        xs, ys, es = combine((xs, ys, es), _xy(other, x, y, mon, err, mon_norm, pol), OPS[op])
     if (xexpr or "x").strip() != "x" or (yexpr or "y").strip() != "y":
         xs, ys, es = transform(xs, ys, es, xexpr, yexpr)
     if avg:

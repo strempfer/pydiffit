@@ -4383,3 +4383,239 @@ def test_marked_scans_left_out_of_the_overlay_are_named(monkeypatch):
         assert w.scans[2].name.split()[0] in msg
     finally:
         w.close()
+
+
+# ---------------------------------------------------------------- dichro scans
+def _dichro_file(path, npts=5, unit=(1, -1, -1, 1), rows=None, positioner=True):
+    """A POLAR dichro master: every energy measured as + - - + (or + -), the phase
+    retarder's positioner high for + and low for -, its own I0 in every row.
+    Returns (energy of each point, P, M) as the rows give them (det / I0)."""
+    k = len(unit)
+    n = npts * k if rows is None else rows
+    E = np.repeat(np.linspace(7.0, 7.1, npts), k)[:n] + RNG.normal(0, 1e-5, n)  # readback
+    sign = np.tile(unit, npts)[:n]
+    i0 = RNG.uniform(900, 1100, n)
+    P_true = np.linspace(0.50, 0.60, npts)
+    M_true = P_true - np.linspace(0.01, 0.03, npts)
+    ratio = np.where(sign > 0, np.repeat(P_true, k)[:n], np.repeat(M_true, k)[:n])
+    with h5py.File(path, "w") as f:
+        f.attrs["default"] = "entry"
+        e = f.create_group("entry")
+        e.attrs["default"] = "data"
+        d = e.create_group("data")
+        d["energy"] = E
+        d["det"] = ratio * i0 * 100
+        d["I0"] = i0
+        if positioner:
+            d["pr2_pzt_localdc"] = np.where(sign > 0, 19.7, 10.3)
+        md = e.create_group("instrument/bluesky/metadata")
+        md["hints"] = ("detectors:\n- det\ndimensions:\n- !!python/tuple\n  - - energy\n"
+                       "  - primary\nmonitor: I0\npolarization: dichro\n"
+                       "scan_type: qxscan dichro\n")
+        md["session_state"] = ("counters:\n  monitor:\n  - scaler2\npr_setup:\n  offset: x\n"
+                               "  oscillate_pzt: true\n  positioner: pr2_pzt_localdc\n"
+                               "qxscan:\n  params: {}\n")
+        md["plan_name"] = "list_scan"
+        md["num_points"] = npts
+    return np.linspace(7.0, 7.1, npts), P_true * 100, M_true * 100
+
+
+def test_dichro_metadata_from_yaml_dict_and_spec_text():
+    from pydiffit.dichro import polarization_meta
+
+    yaml = polarization_meta("monitor: hI0\npolarization: dichro\n",
+                             "pr_setup:\n  offset: a\n  positioner: pr2_pzt_localdc\n"
+                             "qxscan:\n  positioner: wrong\n", 89)
+    assert yaml == {"polarization": "dichro", "pol_positioner": "pr2_pzt_localdc",
+                    "num_points": 89}
+    spec = polarization_meta("#MD hints = {'monitor': 'hI0', 'polarization': 'dichro'}",
+                             " {'counters': {}, 'pr_setup': {'positioner': 'pr2_pzt_localdc',"
+                             " 'oscillate_pzt': True}, 'qxscan': {'positioner': 'no'}}", " 30")
+    assert spec == {"polarization": "dichro", "pol_positioner": "pr2_pzt_localdc",
+                    "num_points": 30}
+    db = polarization_meta({"polarization": "lockin"}, {"pr_setup": {"positioner": "pr1"}})
+    assert db == {"polarization": "lockin", "pol_positioner": "pr1"}
+    assert polarization_meta("", None) == {}
+
+
+def test_dichro_group_size():
+    from pydiffit.dichro import group_size
+
+    assert group_size([1, -1, -1, 1] * 3) == 4
+    assert group_size([1, -1] * 5) == 2
+    assert group_size([1, -1, -1, 1, 1, -1, -1]) == 4  # stopped within a point
+    assert group_size([1, -1, -1]) == 4
+    assert group_size([1]) is None
+    assert group_size([1, -1, -1, 1] * 3, num_points=3) == 4
+
+
+def test_dichro_xmcd_per_point(tmp_path):
+    """P - M (and (P+M)/2, the asymmetry, one helicity) of the rows of each point,
+    each row by its own monitor: as Bluesky's live dichro_xmcd / dichro_xas; the
+    point at the mean energy of its rows; 'all rows' leaves the scan as it is."""
+    from pydiffit.dichro import pattern
+    from pydiffit.readers import read_folder
+
+    E, P, M = _dichro_file(tmp_path / "scan_000001_master.hdf")
+    (s,) = read_folder(str(tmp_path))
+    assert s.meta["polarization"] == "dichro" and pattern(s) == "+--+"
+    x, y, e = get_xy(s, "energy", "det", "I0")
+    assert len(x) == 5
+    assert x == pytest.approx(E, abs=1e-4)
+    assert y == pytest.approx(P - M)
+    assert np.all(e > 0)
+    assert get_xy(s, "energy", "det", "I0", pol="xas")[1] == pytest.approx((P + M) / 2)
+    assert get_xy(s, "energy", "det", "I0", pol="asym")[1] == pytest.approx((P - M) / (P + M))
+    assert get_xy(s, "energy", "det", "I0", pol="plus")[1] == pytest.approx(P)
+    assert get_xy(s, "energy", "det", "I0", pol="minus")[1] == pytest.approx(M)
+    xa, ya, ea, counts = get_xy(s, "energy", "det", "I0", pol="all", return_counts=True)
+    assert len(xa) == 20 and counts is not None
+    assert get_xy(s, "energy", "det", "I0", return_counts=True)[3] is None
+
+
+def test_dichro_errors_propagated(tmp_path):
+    from pydiffit.dichro import combine_helicities
+
+    x = np.array([1.0, 1.0, 1.0, 1.0])
+    y = np.array([4.0, 2.0, 1.0, 3.0])
+    e = np.array([0.3, 0.4, 0.0, 0.0])
+    xm, d, ed = combine_helicities(x, y, e, [1, -1, -1, 1], "xmcd")
+    assert d == pytest.approx([3.5 - 1.5])
+    assert ed == pytest.approx([np.hypot(0.3 / 2, 0.4 / 2)])
+    _, a, ea = combine_helicities(x, y, e, [1, -1, -1, 1], "asym")
+    assert a == pytest.approx([2 / 5])
+    assert ea == pytest.approx([2 / 25 * np.hypot(1.5 * 0.15, 3.5 * 0.2)])
+
+
+def test_dichro_incomplete_and_other_patterns(tmp_path):
+    """A scan stopped within a point keeps its complete points; + - scans pair
+    two rows; without the positioner column a complete scan follows POLAR's
+    pattern; lock-in and fixed scans are not touched."""
+    from pydiffit.readers import probe_scan_file
+
+    _dichro_file(tmp_path / "a.hdf", npts=5, rows=18)
+    s = probe_scan_file(str(tmp_path / "a.hdf"))
+    assert len(get_xy(s, "energy", "det", "I0")[0]) == 4
+    E, P, M = _dichro_file(tmp_path / "b.hdf", npts=6, unit=(1, -1))
+    s = probe_scan_file(str(tmp_path / "b.hdf"))
+    assert get_xy(s, "energy", "det", "I0")[1] == pytest.approx(P - M)
+    E, P, M = _dichro_file(tmp_path / "c.hdf", npts=5, positioner=False)
+    s = probe_scan_file(str(tmp_path / "c.hdf"))
+    assert get_xy(s, "energy", "det", "I0")[1] == pytest.approx(P - M)
+    _bluesky_file(tmp_path / "d.hdf", "energy", 11, 10.0)
+    with h5py.File(tmp_path / "d.hdf", "a") as f:
+        md = f["entry/instrument/bluesky/metadata"]
+        hints = md["hints"][()].decode() + "polarization: lockin\n"
+        del md["hints"]
+        md["hints"] = hints
+    s = probe_scan_file(str(tmp_path / "d.hdf"))
+    assert s.meta["polarization"] == "lockin"
+    assert len(get_xy(s, "energy", "APD", "gI0")[0]) == 11
+
+
+def test_dichro_spec_file(tmp_path):
+    f = tmp_path / "d.dat"
+    rows = "".join(f"{7 + i // 4 * 0.01:.3f} {19.7 if i % 4 in (0, 3) else 10.3} "
+                   f"{110 if i % 4 in (0, 3) else 100} 1000\n" for i in range(12))
+    f.write_text("#S 5  count(detectors=['det'], num=3)\n"
+                 "#MD hints = {'monitor': 'I0', 'detectors': ['det'], 'polarization': 'dichro',"
+                 " 'dimensions': [(('energy',), 'primary')]}\n"
+                 "#MD num_points = 3\n"
+                 "#MD session_state = {'pr_setup': {'positioner': 'pr2_pzt_localdc'}}\n"
+                 "#L energy  pr2_pzt_localdc  det  I0\n" + rows)
+    (s,) = read_file(str(f))
+    x, y, e = get_xy(s, "energy", "det", "I0")
+    assert y == pytest.approx([0.01] * 3)
+
+
+def test_dichro_gui_polarization(tmp_path, monkeypatch):
+    """The main window shows the XMCD of a dichro scan; 'all rows' every row;
+    the agent's set_polarization does the same; the choice is in the session."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.agent import GuiTools
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    for name in ("showinfo", "showerror"):
+        monkeypatch.setattr(QtBackend, name, lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    E, P, M = _dichro_file(tmp_path / "scan_000001_master.hdf")
+    _bluesky_file(tmp_path / "scan_000002_master.hdf", "energy", 11, 10.0)
+    w = make_app()
+    try:
+        w.open_folder(str(tmp_path))
+        while w.pending_count():
+            w._qapp.processEvents()
+        w.show_scan_index(0)
+        assert w.current_columns()[:3] == ("energy", "det", "I0")
+        assert w.y == pytest.approx(P - M)
+        assert "XMCD (P-M) of the +--+ rows" in w.lbl_ops.cget("text")
+        assert w.cb_pol.w.isEnabled() and w.cb_pol.get() == "XMCD (P-M)"
+        tools = GuiTools(w)
+        assert tools.list_scans()[0]["dichro"] == "+--+"
+        assert tools.set_polarization("all") == {"polarization": "all", "pattern": "+--+"}
+        assert len(w.x) == 20 and w.cb_pol.get() == "off (all rows)"
+        assert w.session_dict()["fields"]["var_pol"] == "off (all rows)"
+        tools.set_polarization("xas")
+        assert w.y == pytest.approx((P + M) / 2)
+        assert tools.status()["polarization"]["mode"] == "xas"
+        # a scan that is not dichro: 'none', greyed; the choice comes back after it
+        w.show_scan_index(1)
+        assert len(w.x) == 11
+        assert not w.cb_pol.w.isEnabled() and w.cb_pol.get() == "none (not a dichro scan)"
+        assert w.session_dict()["fields"]["var_pol"] == "XAS (P+M)/2"
+        w.show_scan_index(0)
+        assert w.cb_pol.w.isEnabled() and w.cb_pol.get() == "XAS (P+M)/2"
+        assert "none (not a dichro scan)" not in w.cb_pol["values"]
+        # the drop-down by hand
+        w.cb_pol.set("off (all rows)")
+        w.pol_changed()
+        assert len(w.x) == 20
+    finally:
+        w.close()
+
+
+def test_dichro_mcp_server_tools(tmp_path):
+    """The MCP server's tools take polarization= (XMCD by default, 'all' the
+    plain rows) and list_scans names the pattern."""
+    from pydiffit import mcp_server
+
+    E, P, M = _dichro_file(tmp_path / "scan_000001_master.hdf")
+    folder = str(tmp_path)
+    assert mcp_server.list_scans(folder)[0]["dichro"] == "+--+"
+    d = mcp_server.get_scan_data(folder, 1)
+    assert d["polarization"] == "xmcd" and d["y"] == pytest.approx(P - M)
+    d = mcp_server.get_scan_data(folder, 1, polarization="all")
+    assert len(d["x"]) == 20
+    assert mcp_server.combine_scans(folder, 1, 1, "subtract", polarization="xas")["y"] == \
+        pytest.approx(np.zeros(5), abs=1e-9)
+
+
+
+def test_dichro_absorption_needs_xas(tmp_path, monkeypatch):
+    """mu(E) from fluorescence needs the edge step: refused while the XMCD of a
+    dichro scan is shown; the correction then scales the XMCD point by point."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    from pydiffit import core
+    from pydiffit.gui_qt import QtBackend, make_app
+
+    said = []
+    monkeypatch.setattr(QtBackend, "showinfo", lambda *a, **k: said.append(a))
+    monkeypatch.setattr(QtBackend, "showerror", lambda *a, **k: pytest.fail(f"dialog: {a}"))
+    monkeypatch.setattr(core, "save_settings", lambda s: None)
+    E, P, M = _dichro_file(tmp_path / "scan_000001_master.hdf")
+    w = make_app()
+    try:
+        w.open_folder(str(tmp_path))
+        while w.pending_count():
+            w._qapp.processEvents()
+        w.show_scan_index(0)
+        w.absorption_dialog()
+        assert said and "XAS (P+M)/2" in said[-1][-1]
+        w.ops["abs"] = {"E": E, "mu": np.linspace(1, 2, 5), "g": 1.0, "name": "mu"}
+        w.load_xy()
+        assert w.y == pytest.approx((P - M) * np.linspace(1, 2, 5) * 2, rel=1e-3)
+    finally:
+        w.close()
